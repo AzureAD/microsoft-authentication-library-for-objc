@@ -1,8 +1,9 @@
 #TBD
+* Connect the experimental MFA APIs to the original legacy SAS network stack, including activation, push validation, challenge retrieval/decisions, APNs token updates, Keychain persistence and Graph deletion.
 * Validate Native Auth responses against the original request targets before replacing cached accounts; expose terminal validation failures without retry or browser fallback.
 * Preserve cleared property-only claims and capability-merged additional info through the updated IdentityCore dependency. Receipt mismatches fail closed without automatic reacquisition; recovery guidance remains an SDK-owner release gate.
 * Report ID-token age-assurance receipt failures as MSALInternalErrorAgeAssuranceTargetMismatch, using the accompanying IdentityCore validation update. With no requested ID-token targets, accept only an absent/empty receipt or one +all/-all entry (case-insensitive); operations without an ID token remain valid. Explicit targets require an exact identity set.
-* Add an experimental MFA sample app with camera/manual enrollment UI, APNs handling, challenge presentation and a browser-based token provider. The MFA SDK remains an API stub.
+* Add an experimental MFA sample app with camera/manual enrollment UI, APNs handling, challenge presentation and a browser-based token provider.
 * Add defaulted caller isolation to experimental `handlePushNotification` so actor-isolated callers can pass raw Apple payloads safely. Existing calls are unchanged; requires a Swift 6 compiler (Xcode 16+).
 * Preserve Native Auth claims across asynchronous entry points and flow continuations, and expose underlying SDK errors.
 * Bundle matching dSYMs in SwiftPM integration-test XCFrameworks and validate per-architecture UUIDs before packaging #3211
