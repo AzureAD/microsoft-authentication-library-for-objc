@@ -13,7 +13,7 @@ Existing Application (client) ID: `aa29617f-81ca-4adb-8e22-77e090bc40da`
 - Add a **Web** platform redirect URI: `http://localhost:3000/v1/integrations/onedrive/callback`
 - Keep existing iOS/MSAL redirect URIs. Do not replace them.
 
-The callback URI above is the planned server-side callback. This configuration commit does not implement that callback yet.
+The callback URI above is the planned server-side callback. The environment template uses a separate `ONEDRIVE_REDIRECT_URI` and `ONEDRIVE_CLIENT_SECRET`; do not overwrite `MICROSOFT_REDIRECT_URI` or other existing Microsoft sign-in settings. The callback implementation is not included yet.
 
 ## Delegated Graph permissions
 
@@ -21,7 +21,7 @@ The intended delegated scopes are `openid profile offline_access User.Read Files
 
 ## Secrets
 
-Never commit the Microsoft client secret or token encryption key. Supply them through a secure local secret store or runtime environment settings. The encryption key must be a randomly generated 32-byte key, Base64-encoded. Do not reuse the client secret as the encryption key.
+Use `ONEDRIVE_CLIENT_ID`, `ONEDRIVE_CLIENT_SECRET`, `ONEDRIVE_AUTHORITY`, `ONEDRIVE_REDIRECT_URI`, `ONEDRIVE_SCOPES`, and `ONEDRIVE_TOKEN_ENCRYPTION_KEY` for this separate integration. Never commit the client secret or token encryption key. Supply them through a secure local secret store or runtime environment settings. The encryption key must be a randomly generated 32-byte key, Base64-encoded. Do not reuse the client secret as the encryption key.
 
 Before placing secrets in a local `.env`, verify Git ignores it:
 
