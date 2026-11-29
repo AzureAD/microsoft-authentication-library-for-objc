@@ -199,11 +199,19 @@ private func oneDriveGraphRequest(
     }
 }
 
+func isValidOneDriveName(_ name: String) -> Bool {
+    !name.isEmpty && name.utf8.count <= 180 && name != "." && name != ".."
+        && name.range(of: #"^[A-Za-z0-9][A-Za-z0-9._ -]*$"#, options: .regularExpression) != nil
+}
+
+func isValidOneDriveBackupIdentifier(_ name: String) -> Bool {
+    isValidOneDriveBackupIdentifier(name)
+}
+
 private func oneDriveSafeName(_ name: String) throws -> String {
-    guard !name.isEmpty, name.utf8.count <= 180,
-          name.range(of: #"^[A-Za-z0-9][A-Za-z0-9._ -]*$"#, options: .regularExpression) != nil,
-          name != ".", name != ".."
-    else { throw Abort(.badRequest, reason: "Use a simple file or folder name with letters, numbers, spaces, dots, underscores, or hyphens.") }
+    guard isValidOneDriveName(name) else {
+        throw Abort(.badRequest, reason: "Use a simple file or folder name with letters, numbers, spaces, dots, underscores, or hyphens.")
+    }
     return name
 }
 
@@ -420,6 +428,21 @@ func oneDriveRoutes(_ app: Application) throws {
         let response = try await oneDriveGraphRequest(request, userID: userID, method: .POST, path: "/me/drive/root/children", body: body, contentType: "application/json")
         guard response.status == .created else { throw Abort(.badGateway, reason: "Microsoft Graph folder creation failed.") }
         return .created
+    }
+
+    app.get("v1", "integrations", "onedrive", "files", ":itemID", "content") { request async throws -> Response in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id, let itemID = request.parameters.get("itemID"),
+              itemID.range(of: #"^[A-Za-z0-9_-]{8,256}$"#, options: .regularExpression) != nil
+        else { throw Abort(.badRequest, reason: "Invalid OneDrive item identifier.") }
+        let graph = try await oneDriveGraphRequest(request, userID: userID, method: .GET, path: "/me/drive/items/\(itemID)/content")
+        guard graph.status == .ok, let body = graph.body else { throw Abort(.notFound, reason: "OneDrive file content was not found.") }
+        var response = Response(status: .ok)
+        response.body = .init(buffer: body)
+        if let type = graph.headers.first(name: .contentType) {
+            response.headers.replaceOrAdd(name: .contentType, value: type)
+        }
+        return response
     }
 
     app.post("v1", "integrations", "onedrive", "backups") { request async throws -> OneDriveBackupResponse in
