@@ -31,6 +31,28 @@ git check-ignore -v .env
 
 If no ignore rule is printed, do not put secrets in that file until the ignore rule is fixed.
 
+## Local secret setup
+
+The repository-root `.gitignore` ignores `.env` and `.env.*` while explicitly allowing example templates. Keep the real local file at `AuthPlatform/Server/.env`; verify the rule from the repository root before adding any values:
+
+```sh
+git check-ignore -v AuthPlatform/Server/.env
+```
+
+A matching ignore rule must be printed. If it is not, stop and do not write secrets into the file.
+
+Generate the independent 32-byte token-encryption key in a trusted shell (do not use the client secret for this):
+
+```sh
+openssl rand -base64 32
+```
+
+Copy the output directly into the local secret store as `ONEDRIVE_TOKEN_ENCRYPTION_KEY`. Do not paste it into chat, source code, documentation, or a committed file. If OpenSSL is unavailable, generate the key in a trusted password manager or secret manager that can create 32 random bytes and Base64-encode them.
+
+The OneDrive client secret is a separate value created under **Entra app registration → Certificates & secrets → Client secrets**. Copy the secret **Value** once when Microsoft displays it and store it as `ONEDRIVE_CLIENT_SECRET`. Never share it in chat or commit it.
+
+Do not set `ONEDRIVE_ENABLED=true` yet. The current branch is still configuration/documentation groundwork: the OAuth callback, encrypted token persistence, Graph file operations, and automated tests must be implemented and reviewed before enabling the integration. No production configuration should be changed during this setup.
+
 ## Planned endpoints
 
 - `GET /v1/integrations/onedrive/connect`
