@@ -476,8 +476,10 @@ func oneDriveRoutes(_ app: Application) throws {
         guard graph.status == .ok, var body = graph.body else { throw Abort(.notFound, reason: "Backup not found.") }
         let bytes = body.readData(length: body.readableBytes) ?? Data()
         let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-        if let expected = request.query[String.self, at: "sha256"], expected.lowercased() != digest {
-            throw Abort(.unprocessableEntity, reason: "Backup checksum verification failed; restore was not returned.")
+        guard let expected = request.query[String.self, at: "sha256"],
+              expected.range(of: #"^[a-f0-9]{64}$"#, options: .regularExpression) != nil,
+              expected == digest else {
+            throw Abort(.unprocessableEntity, reason: "A matching 64-character SHA-256 checksum is required; restore was not returned.")
         }
         var response = Response(status: .ok)
         response.headers.replaceOrAdd(name: .contentType, value: "application/json")
