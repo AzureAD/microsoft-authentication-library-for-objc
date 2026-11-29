@@ -412,9 +412,8 @@ func oneDriveRoutes(_ app: Application) throws {
         let encodedName = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
         let response = try await oneDriveGraphRequest(request, userID: userID, method: .PUT, path: "/me/drive/root:/\(encodedName):/content", body: buffer, contentType: "application/octet-stream")
         guard response.status == .created || response.status == .ok else { throw Abort(.badGateway, reason: "Microsoft Graph upload failed.") }
-        let id = UUID().uuidString.lowercased()
         let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-        return OneDriveBackupResponse(id: id, name: name, sha256: digest, bytes: bytes.count)
+        return OneDriveBackupResponse(id: name, name: name, sha256: digest, bytes: bytes.count)
     }
 
     app.post("v1", "integrations", "onedrive", "folders") { request async throws -> HTTPStatus in
