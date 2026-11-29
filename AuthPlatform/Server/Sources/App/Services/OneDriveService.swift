@@ -6,7 +6,7 @@ import Vapor
 
 private struct OneDriveTokenResponse: Decodable {
     let accessToken: String
-    let refreshToken: String
+    let refreshToken: String?
     let expiresIn: Int
     let scope: String?
 
@@ -75,6 +75,138 @@ private func oneDriveFormComponent(_ value: String) -> String {
     return String((components.percentEncodedQuery ?? "v=").dropFirst(2))
 }
 
+
+private func decryptOneDriveSecret(_ value: String) throws -> String {
+    guard let combined = Data(base64Encoded: value),
+          let box = try? AES.GCM.SealedBox(combined: combined),
+          let clear = try? AES.GCM.open(box, using: oneDriveEncryptionKey()),
+          let result = String(data: clear, encoding: .utf8)
+    else { throw Abort(.unauthorized, reason: "Stored OneDrive credentials cannot be decrypted. Reconnect the account.") }
+    return result
+}
+
+private struct OneDriveFilePage: Content {
+    struct Item: Content {
+        let id: String
+        let name: String
+        let size: Int64?
+        let webUrl: String?
+        let folder: [String: String]?
+        let file: [String: String]?
+    }
+    let value: [Item]
+    let nextLink: String?
+    enum CodingKeys: String, CodingKey { case value; case nextLink = "@odata.nextLink" }
+}
+
+private struct OneDriveUploadInput: Content {
+    let name: String
+    let contentBase64: String
+}
+
+private struct OneDriveFolderInput: Content { let name: String }
+
+private struct OneDriveBackupInput: Content {
+    let contentBase64: String
+    let expectedSHA256: String?
+}
+
+private struct OneDriveBackupResponse: Content {
+    let id: String
+    let name: String
+    let sha256: String
+    let bytes: Int
+}
+
+private func oneDriveTokenEndpoint() throws -> String {
+    let authority = Environment.get("ONEDRIVE_AUTHORITY") ?? "https://login.microsoftonline.com/common"
+    guard let url = URL(string: authority), url.scheme == "https",
+          url.host == "login.microsoftonline.com", url.path.hasSuffix("/common") ||
+          url.path.split(separator: "/").count == 1
+    else { throw Abort(.serviceUnavailable, reason: "Invalid OneDrive authority.") }
+    return authority + "/oauth2/v2.0/token"
+}
+
+private func oneDriveAccessToken(for userID: UUID, on request: Request) async throws -> String {
+    try await request.db.transaction { database in
+        guard let sql = database as? SQLDatabase else {
+            throw Abort(.internalServerError, reason: "OneDrive token rotation requires PostgreSQL.")
+        }
+        _ = try await sql.raw("SELECT id FROM onedrive_connections WHERE user_id = \(bind: userID) FOR UPDATE").all()
+        guard let connection = try await OneDriveConnection.query(on: database)
+            .filter(\.$userID == userID).filter(\.$revokedAt == nil).first()
+        else { throw Abort(.notFound, reason: "No active OneDrive connection exists.") }
+
+        if let expiry = connection.tokenExpiresAt, expiry > Date().addingTimeInterval(120),
+           let encrypted = connection.encryptedAccessToken {
+            return try decryptOneDriveSecret(encrypted)
+        }
+
+        let refreshToken = try decryptOneDriveSecret(connection.encryptedRefreshToken)
+        let clientID = try oneDriveSetting("ONEDRIVE_CLIENT_ID")
+        let clientSecret = try oneDriveSetting("ONEDRIVE_CLIENT_SECRET")
+        var form = URLComponents()
+        form.queryItems = [
+            URLQueryItem(name: "client_id", value: clientID),
+            URLQueryItem(name: "client_secret", value: clientSecret),
+            URLQueryItem(name: "grant_type", value: "refresh_token"),
+            URLQueryItem(name: "refresh_token", value: refreshToken),
+            URLQueryItem(name: "scope", value: Environment.get("ONEDRIVE_SCOPES") ?? "openid profile offline_access User.Read Files.ReadWrite")
+        ]
+        guard let body = form.percentEncodedQuery else { throw Abort(.internalServerError) }
+        let response = try await request.client.post(URI(string: try oneDriveTokenEndpoint())) { outbound in
+            outbound.headers.add(name: "Content-Type", value: "application/x-www-form-urlencoded")
+            outbound.headers.add(name: "Accept", value: "application/json")
+            outbound.body = .init(string: body)
+        }
+        guard response.status == .ok else {
+            request.logger.warning("OneDrive refresh failed with HTTP \(response.status.code).")
+            throw Abort(.unauthorized, reason: "OneDrive authorization expired. Reconnect your Microsoft account.")
+        }
+        let tokens = try response.content.decode(OneDriveTokenResponse.self)
+        guard !tokens.accessToken.isEmpty, tokens.expiresIn > 0, tokens.expiresIn <= 86400 else {
+            throw Abort(.badGateway, reason: "Microsoft returned an invalid refreshed token.")
+        }
+        connection.encryptedAccessToken = try encryptOneDriveSecret(tokens.accessToken)
+        if let rotated = tokens.refreshToken, !rotated.isEmpty {
+            connection.encryptedRefreshToken = try encryptOneDriveSecret(rotated)
+        }
+        connection.tokenExpiresAt = Date().addingTimeInterval(TimeInterval(tokens.expiresIn))
+        if let scopes = tokens.scope, !scopes.isEmpty { connection.grantedScopes = scopes }
+        try await connection.save(on: database)
+        return tokens.accessToken
+    }
+}
+
+private func oneDriveGraphRequest(
+    _ request: Request,
+    userID: UUID,
+    method: HTTPMethod,
+    path: String,
+    body: ByteBuffer? = nil,
+    contentType: String? = nil
+) async throws -> ClientResponse {
+    let base = Environment.get("ONEDRIVE_GRAPH_BASE_URL") ?? "https://graph.microsoft.com/v1.0"
+    guard base == "https://graph.microsoft.com/v1.0",
+          path.hasPrefix("/me/"), !path.contains(".."), !path.contains("\\")
+    else { throw Abort(.badRequest, reason: "Invalid Microsoft Graph path.") }
+    let token = try await oneDriveAccessToken(for: userID, on: request)
+    return try await request.client.send(URI(string: base + path), method: method) { outbound in
+        outbound.headers.add(name: .authorization, value: "Bearer \(token)")
+        outbound.headers.add(name: "Accept", value: "application/json")
+        if let contentType { outbound.headers.add(name: "Content-Type", value: contentType) }
+        if let body { outbound.body = .init(buffer: body) }
+    }
+}
+
+private func oneDriveSafeName(_ name: String) throws -> String {
+    guard !name.isEmpty, name.utf8.count <= 180,
+          name.range(of: #"^[A-Za-z0-9][A-Za-z0-9._ -]*$"#, options: .regularExpression) != nil,
+          name != ".", name != ".."
+    else { throw Abort(.badRequest, reason: "Use a simple file or folder name with letters, numbers, spaces, dots, underscores, or hyphens.") }
+    return name
+}
+
 func oneDriveRoutes(_ app: Application) throws {
     app.get("v1", "integrations", "onedrive", "connect") { request async throws -> OneDriveOAuthStartResponse in
         guard Environment.get("ONEDRIVE_ENABLED")?.lowercased() == "true" else {
@@ -107,7 +239,7 @@ func oneDriveRoutes(_ app: Application) throws {
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "redirect_uri", value: redirectURI),
             URLQueryItem(name: "response_mode", value: "query"),
-            URLQueryItem(name: "scope", value: "openid profile offline_access User.Read Files.ReadWrite"),
+            URLQueryItem(name: "scope", value: Environment.get("ONEDRIVE_SCOPES") ?? "openid profile offline_access User.Read Files.ReadWrite"),
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
@@ -162,7 +294,7 @@ func oneDriveRoutes(_ app: Application) throws {
             URLQueryItem(name: "code", value: code),
             URLQueryItem(name: "redirect_uri", value: redirectURI),
             URLQueryItem(name: "code_verifier", value: transaction.verifier),
-            URLQueryItem(name: "scope", value: "openid profile offline_access User.Read Files.ReadWrite")
+            URLQueryItem(name: "scope", value: Environment.get("ONEDRIVE_SCOPES") ?? "openid profile offline_access User.Read Files.ReadWrite")
         ]
         guard let body = form.percentEncodedQuery else { throw Abort(.internalServerError) }
         let tokenURL = authority + "/oauth2/v2.0/token"
@@ -176,7 +308,7 @@ func oneDriveRoutes(_ app: Application) throws {
             throw Abort(.unauthorized, reason: "Microsoft rejected the OneDrive authorization code. Start the connection again.")
         }
         let tokens = try tokenResponse.content.decode(OneDriveTokenResponse.self)
-        guard !tokens.accessToken.isEmpty, !tokens.refreshToken.isEmpty,
+        guard !tokens.accessToken.isEmpty,
               tokens.expiresIn > 0, tokens.expiresIn <= 86400
         else { throw Abort(.badGateway, reason: "Microsoft returned an invalid token response.") }
 
@@ -193,7 +325,9 @@ func oneDriveRoutes(_ app: Application) throws {
         let profile = try profileResponse.content.decode(OneDriveProfile.self)
         guard !profile.id.isEmpty else { throw Abort(.badGateway, reason: "Microsoft Graph returned an invalid account profile.") }
 
-        let encryptedRefreshToken = try encryptOneDriveSecret(tokens.refreshToken)
+        guard let refreshToken = tokens.refreshToken, !refreshToken.isEmpty else { throw Abort(.badGateway, reason: "Microsoft did not return a refresh token. Ensure offline_access is granted.") }
+        let encryptedRefreshToken = try encryptOneDriveSecret(refreshToken)
+        let encryptedAccessToken = try encryptOneDriveSecret(tokens.accessToken)
         let scopes = (tokens.scope ?? "User.Read Files.ReadWrite offline_access")
         try await request.db.transaction { database in
             let existing = try await OneDriveConnection.query(on: database)
@@ -202,6 +336,7 @@ func oneDriveRoutes(_ app: Application) throws {
             connection.userID = transaction.userID
             connection.providerSubject = profile.id
             connection.encryptedRefreshToken = encryptedRefreshToken
+            connection.encryptedAccessToken = encryptedAccessToken
             connection.grantedScopes = scopes
             connection.tokenExpiresAt = Date().addingTimeInterval(TimeInterval(tokens.expiresIn))
             connection.revokedAt = nil
@@ -247,4 +382,85 @@ func oneDriveRoutes(_ app: Application) throws {
         }
         return .noContent
     }
+
+    app.get("v1", "integrations", "onedrive", "files") { request async throws -> OneDriveFilePage in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id else { throw Abort(.internalServerError) }
+        let response = try await oneDriveGraphRequest(request, userID: userID, method: .GET, path: "/me/drive/root/children")
+        guard response.status == .ok else { throw Abort(.badGateway, reason: "Microsoft Graph file listing failed.") }
+        return try response.content.decode(OneDriveFilePage.self)
+    }
+
+    app.post("v1", "integrations", "onedrive", "upload") { request async throws -> OneDriveBackupResponse in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id else { throw Abort(.internalServerError) }
+        let input = try request.content.decode(OneDriveUploadInput.self)
+        let name = try oneDriveSafeName(input.name)
+        guard let bytes = Data(base64Encoded: input.contentBase64), bytes.count <= 4 * 1024 * 1024 else {
+            throw Abort(.payloadTooLarge, reason: "Upload must be valid Base64 and no larger than 4 MiB.")
+        }
+        var buffer = ByteBufferAllocator().buffer(capacity: bytes.count)
+        buffer.writeBytes(bytes)
+        let encodedName = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        let response = try await oneDriveGraphRequest(request, userID: userID, method: .PUT, path: "/me/drive/root:/\(encodedName):/content", body: buffer, contentType: "application/octet-stream")
+        guard response.status == .created || response.status == .ok else { throw Abort(.badGateway, reason: "Microsoft Graph upload failed.") }
+        let id = UUID().uuidString.lowercased()
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        return OneDriveBackupResponse(id: id, name: name, sha256: digest, bytes: bytes.count)
+    }
+
+    app.post("v1", "integrations", "onedrive", "folders") { request async throws -> HTTPStatus in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id else { throw Abort(.internalServerError) }
+        let input = try request.content.decode(OneDriveFolderInput.self)
+        let name = try oneDriveSafeName(input.name)
+        let json = try JSONSerialization.data(withJSONObject: ["name": name, "folder": [String: Any](), "@microsoft.graph.conflictBehavior": "fail"])
+        var body = ByteBufferAllocator().buffer(capacity: json.count)
+        body.writeBytes(json)
+        let response = try await oneDriveGraphRequest(request, userID: userID, method: .POST, path: "/me/drive/root/children", body: body, contentType: "application/json")
+        guard response.status == .created else { throw Abort(.badGateway, reason: "Microsoft Graph folder creation failed.") }
+        return .created
+    }
+
+    app.post("v1", "integrations", "onedrive", "backups") { request async throws -> OneDriveBackupResponse in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id else { throw Abort(.internalServerError) }
+        let input = try request.content.decode(OneDriveBackupInput.self)
+        guard let bytes = Data(base64Encoded: input.contentBase64), bytes.count <= 5 * 1024 * 1024 else {
+            throw Abort(.payloadTooLarge, reason: "Backup must be valid Base64 and no larger than 5 MiB.")
+        }
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        if let expected = input.expectedSHA256, expected.lowercased() != digest {
+            throw Abort(.unprocessableEntity, reason: "Backup checksum does not match the supplied content.")
+        }
+        let name = "authplatform-\(UUID().uuidString.lowercased()).json"
+        var buffer = ByteBufferAllocator().buffer(capacity: bytes.count)
+        buffer.writeBytes(bytes)
+        let response = try await oneDriveGraphRequest(request, userID: userID, method: .PUT, path: "/me/drive/root:/AuthPlatformBackups/\(name):/content", body: buffer, contentType: "application/json")
+        guard response.status == .created || response.status == .ok else {
+            throw Abort(.badGateway, reason: "Backup upload failed. Create the AuthPlatformBackups folder in OneDrive first.")
+        }
+        return OneDriveBackupResponse(id: name, name: name, sha256: digest, bytes: bytes.count)
+    }
+
+    app.get("v1", "integrations", "onedrive", "backups", ":name") { request async throws -> Response in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id, let name = request.parameters.get("name"),
+              name.range(of: #"^authplatform-[a-f0-9-]{36}\\.json$"#, options: .regularExpression) != nil
+        else { throw Abort(.badRequest, reason: "Invalid backup identifier.") }
+        let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        let graph = try await oneDriveGraphRequest(request, userID: userID, method: .GET, path: "/me/drive/root:/AuthPlatformBackups/\(encoded):/content")
+        guard graph.status == .ok, var body = graph.body else { throw Abort(.notFound, reason: "Backup not found.") }
+        let bytes = body.readData(length: body.readableBytes) ?? Data()
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        if let expected = request.query[String.self, at: "sha256"], expected.lowercased() != digest {
+            throw Abort(.unprocessableEntity, reason: "Backup checksum verification failed; restore was not returned.")
+        }
+        var response = Response(status: .ok)
+        response.headers.replaceOrAdd(name: .contentType, value: "application/json")
+        response.headers.replaceOrAdd(name: "X-Content-SHA256", value: digest)
+        response.body = .init(data: bytes)
+        return response
+    }
+
 }
