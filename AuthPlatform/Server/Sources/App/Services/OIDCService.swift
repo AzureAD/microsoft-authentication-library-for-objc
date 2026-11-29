@@ -255,11 +255,11 @@ func verifyOIDCIdentity(
     case "microsoft":
         let claims = try await keys.verify(idToken, as: MicrosoftIdentityToken.self)
         try claims.expires.verifyNotExpired()
+        let tenantID = claims.tenantId.value
         guard claims.audience.value == [clientID],
               claims.issuedAt.value <= Date().addingTimeInterval(300),
               claims.notBefore.value <= Date(),
               claims.nonce == nonce,
-              let tenantID = claims.tenantId,
               let parsedTenantID = UUID(uuidString: tenantID),
               claims.issuer.value == discovery.issuer.replacingOccurrences(
                 of: "{tenantid}",
