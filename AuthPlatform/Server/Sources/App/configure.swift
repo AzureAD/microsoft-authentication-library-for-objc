@@ -13,6 +13,7 @@ func configure(_ app: Application) async throws {
     app.http.server.configuration.port = Environment.get("PORT").flatMap(Int.init) ?? 8080
 
     app.migrations.add(CreateIdentitySchema())
+    app.migrations.add(AddOAuthTenantID())
     app.migrations.add(AddRefreshTokenHistory())
     app.migrations.add(AddAuthSecurityTables())
     app.middleware.use(AuthRateLimitMiddleware(maximumRequests: 120, windowSeconds: 60))

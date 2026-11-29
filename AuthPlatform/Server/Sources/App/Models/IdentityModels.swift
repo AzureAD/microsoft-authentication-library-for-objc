@@ -60,6 +60,7 @@ final class OAuthAccount: Model, @unchecked Sendable {
     @Field(key: "provider") var provider: String
     @Field(key: "issuer") var issuer: String
     @Field(key: "subject") var subject: String
+    @OptionalField(key: "tenant_id") var tenantID: UUID?
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
 
     init() {}

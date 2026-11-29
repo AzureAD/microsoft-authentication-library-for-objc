@@ -544,6 +544,13 @@ func routes(_ app: Application) throws {
             guard linkedUser.disabledAt == nil else {
                 throw Abort(.forbidden, reason: "This account is disabled.")
             }
+            guard linkedAccount.tenantID == nil || linkedAccount.tenantID == identity.tenantID else {
+                throw Abort(.conflict, reason: "The linked identity tenant does not match.")
+            }
+            if linkedAccount.tenantID == nil, let tenantID = identity.tenantID {
+                linkedAccount.tenantID = tenantID
+                try await linkedAccount.save(on: request.db)
+            }
             user = linkedUser
         } else {
             if try await User.query(on: request.db)
@@ -561,6 +568,7 @@ func routes(_ app: Application) throws {
             account.provider = provider
             account.issuer = identity.issuer
             account.subject = identity.subject
+            account.tenantID = identity.tenantID
             try await account.save(on: request.db)
             user = newUser
         }
