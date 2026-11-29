@@ -6,7 +6,7 @@ This branch adds development configuration only. OneDrive remains disabled. No p
 
 ## Microsoft Entra application
 
-Existing Application (client) ID: `aa29617f-81ca-4adb-8e22-77e090bc40da`
+Dedicated OneDrive Application (client) ID: `969ec24d-a136-4cc5-85a8-363e8cef1973`\n\nThe existing Microsoft sign-in Application (client) ID remains separate: `aa29617f-81ca-4adb-8e22-77e090bc40da`. The OneDrive app registration Object ID is `07da8053-a925-4673-90e2-bae0788b7ff0`; it is an identifier for the registration object and is not used as the OAuth client ID.
 
 - Authority: `https://login.microsoftonline.com/common`
 - Supported accounts: accounts in any organizational directory and personal Microsoft accounts
