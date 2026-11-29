@@ -1,72 +1,74 @@
 # AuthPlatform OneDrive integration
 
-## Current status
+## Implementation status
 
-This branch adds development configuration only. OneDrive remains disabled. No production Render service, production PostgreSQL database, existing sign-in flow, or passkey route is changed.
+The feature branch now contains the first delegated OAuth connection layer:
+- PKCE authorization-code start and callback for personal and work/school Microsoft accounts via the `common` authority.
+- Single-use, short-lived OAuth state bound to the authenticated AuthPlatform user.
+- AES-GCM encryption of the delegated refresh token using a separate 32-byte Base64 key.
+- Connection status and disconnect endpoints.
+- Fluent migrations for OAuth transactions and per-user OneDrive connections.
+
+This is not yet a complete storage or backup integration. Graph file listing, upload, download, folder management, refresh-token rotation, remote token revocation, and backup/restore workflows remain outstanding. Do not enable the feature in production or run backups yet. The checked-in development template intentionally keeps `ONEDRIVE_ENABLED=false`.
 
 ## Microsoft Entra application
 
-Dedicated OneDrive Application (client) ID: `969ec24d-a136-4cc5-85a8-363e8cef1973`\n\nThe existing Microsoft sign-in Application (client) ID remains separate: `aa29617f-81ca-4adb-8e22-77e090bc40da`. The OneDrive app registration Object ID is `07da8053-a925-4673-90e2-bae0788b7ff0`; it is an identifier for the registration object and is not used as the OAuth client ID.
+Dedicated OneDrive Application (client) ID: `969ec24d-a136-4cc5-85a8-363e8cef1973`.
+
+Keep the existing Microsoft sign-in Application (client) ID separate: `aa29617f-81ca-4adb-8e22-77e090bc40da`. The OneDrive app registration Object ID `07da8053-a925-4673-90e2-bae0788b7ff0` is not the OAuth client ID.
 
 - Authority: `https://login.microsoftonline.com/common`
-- Supported accounts: accounts in any organizational directory and personal Microsoft accounts
-- Add a **Web** platform redirect URI: `http://localhost:3000/v1/integrations/onedrive/callback`
-- Keep existing iOS/MSAL redirect URIs. Do not replace them.
+- Supported accounts: organizational directories and personal Microsoft accounts
+- Web redirect URI: `http://localhost:3000/v1/integrations/onedrive/callback`
+- Delegated scopes: `openid profile offline_access User.Read Files.ReadWrite`
 
-The callback URI above is the planned server-side callback. The environment template uses a separate `ONEDRIVE_REDIRECT_URI` and `ONEDRIVE_CLIENT_SECRET`; do not overwrite `MICROSOFT_REDIRECT_URI` or other existing Microsoft sign-in settings. The callback implementation is not included yet.
+Add the callback under the **Web** platform in the dedicated OneDrive app registration. Do not replace existing iOS/MSAL redirect URIs or existing Microsoft sign-in settings.
 
-## Delegated Graph permissions
+## Local secrets
 
-The intended delegated scopes are `openid profile offline_access User.Read Files.ReadWrite`. This gives a signed-in user access to their own OneDrive. Do not use client-credentials `.default` tokens for a personal user's `/me/drive` endpoint.
+Use the separate `ONEDRIVE_*` settings. Keep the client secret and token-encryption key out of Git and chat. The encryption key must be 32 random bytes, Base64-encoded; it is not the client secret.
 
-## Secrets
-
-Use `ONEDRIVE_CLIENT_ID`, `ONEDRIVE_CLIENT_SECRET`, `ONEDRIVE_AUTHORITY`, `ONEDRIVE_REDIRECT_URI`, `ONEDRIVE_SCOPES`, and `ONEDRIVE_TOKEN_ENCRYPTION_KEY` for this separate integration. Never commit the client secret or token encryption key. Supply them through a secure local secret store or runtime environment settings. The encryption key must be a randomly generated 32-byte key, Base64-encoded. Do not reuse the client secret as the encryption key.
-
-Before placing secrets in a local `.env`, verify Git ignores it:
-
-```sh
-git check-ignore -v .env
-```
-
-If no ignore rule is printed, do not put secrets in that file until the ignore rule is fixed.
-
-## Local secret setup
-
-The repository-root `.gitignore` ignores `.env` and `.env.*` while explicitly allowing example templates. Keep the real local file at `AuthPlatform/Server/.env`; verify the rule from the repository root before adding any values:
+From the repository root, verify that the local secrets file is ignored before writing secrets:
 
 ```sh
 git check-ignore -v AuthPlatform/Server/.env
 ```
 
-A matching ignore rule must be printed. If it is not, stop and do not write secrets into the file.
-
-Generate the independent 32-byte token-encryption key in a trusted shell (do not use the client secret for this):
+Generate a separate key in a trusted shell:
 
 ```sh
 openssl rand -base64 32
 ```
 
-Copy the output directly into the local secret store as `ONEDRIVE_TOKEN_ENCRYPTION_KEY`. Do not paste it into chat, source code, documentation, or a committed file. If OpenSSL is unavailable, generate the key in a trusted password manager or secret manager that can create 32 random bytes and Base64-encode them.
+Set the following in `AuthPlatform/Server/.env`:
 
-The OneDrive client secret is a separate value created under **Entra app registration → Certificates & secrets → Client secrets**. Copy the secret **Value** once when Microsoft displays it and store it as `ONEDRIVE_CLIENT_SECRET`. Never share it in chat or commit it.
+```dotenv
+ONEDRIVE_ENABLED=false
+ONEDRIVE_CLIENT_ID=969ec24d-a136-4cc5-85a8-363e8cef1973
+ONEDRIVE_CLIENT_SECRET=your-secret-value
+ONEDRIVE_AUTHORITY=https://login.microsoftonline.com/common
+ONEDRIVE_REDIRECT_URI=http://localhost:3000/v1/integrations/onedrive/callback
+ONEDRIVE_GRAPH_BASE_URL=https://graph.microsoft.com/v1.0
+ONEDRIVE_SCOPES=openid profile offline_access User.Read Files.ReadWrite
+ONEDRIVE_TOKEN_ENCRYPTION_KEY=your-base64-encoded-32-byte-key
+```
 
-Do not set `ONEDRIVE_ENABLED=true` yet. The current branch is still configuration/documentation groundwork: the OAuth callback, encrypted token persistence, Graph file operations, and automated tests must be implemented and reviewed before enabling the integration. No production configuration should be changed during this setup.
+Do not commit this file. Do not paste the secret values into chat.
 
-## Planned endpoints
+## Endpoints in this branch
 
-- `GET /v1/integrations/onedrive/connect`
-- `GET /v1/integrations/onedrive/callback`
-- `GET /v1/integrations/onedrive/status`
-- `DELETE /v1/integrations/onedrive/disconnect`
+- `GET /v1/integrations/onedrive/connect` — requires an AuthPlatform bearer access token; returns the Microsoft authorization URL for the client to open.
+- `GET /v1/integrations/onedrive/callback` — Microsoft redirects here after consent; consumes the one-time state and stores the encrypted refresh token.
+- `GET /v1/integrations/onedrive/status` — requires an AuthPlatform bearer access token.
+- `POST /v1/integrations/onedrive/disconnect` — requires an AuthPlatform bearer access token and locally revokes the connection.
 
-The callback will use short-lived, single-use OAuth state bound to the authenticated AuthPlatform user. Refresh tokens will be encrypted at rest. File listing, upload, download, and folder operations will be added after the connection flow is validated. Backup execution remains separate and disabled until restore testing and authorization checks pass.
+The connection flow requires the new database migration to be applied in the target environment. Do not apply it to production as part of this branch work.
 
 ## Safe rollout
 
-1. Verify the Entra account audience and add the Web redirect URI without removing native redirect URIs.
-2. Implement the delegated flow on this feature branch.
-3. Build and test in GitHub Actions or another Swift-capable environment; the current iSH environment does not have Swift installed.
-4. Test personal and work/school accounts independently.
-5. Deploy to a non-production preview first.
-6. Keep production feature flags off until explicitly approved.
+1. Keep `ONEDRIVE_ENABLED=false` while building and validating.
+2. Run Swift build and tests in GitHub Actions or another Swift-capable environment; iSH does not provide the Swift compiler.
+3. Test OAuth consent with both a personal Microsoft account and a work/school account.
+4. Implement and test Graph file operations and refresh-token lifecycle.
+5. Add backup/restore verification before considering any backup execution.
+6. Keep production deployment, production migrations, and backup execution disabled until separately reviewed and explicitly approved.
