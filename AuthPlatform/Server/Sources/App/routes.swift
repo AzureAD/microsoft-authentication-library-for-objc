@@ -574,7 +574,7 @@ func routes(_ app: Application) throws {
         }
 
         let auth = try await issueSession(for: user, on: request)
-        var response = Response(status: .ok)
+        let response = Response(status: .ok)
         try response.content.encode(auth)
         response.headers.add(
             name: "Set-Cookie",
