@@ -237,7 +237,7 @@ private func bearerToken(from request: Request) -> String? {
     return token.isEmpty ? nil : token
 }
 
-private func authenticatedUser(for request: Request) async throws -> User {
+func authenticatedUser(for request: Request) async throws -> User {
     guard let token = bearerToken(from: request) else {
         throw Abort(.unauthorized, reason: "A bearer access token is required.")
     }
@@ -954,5 +954,7 @@ func routes(_ app: Application) throws {
         try await event.save(on: request.db)
         return .noContent
     }
+
+    try oneDriveRoutes(app)
 
 }
