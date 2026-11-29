@@ -1,0 +1,27 @@
+name: AuthPlatform Swift CI
+
+on:
+  push:
+    branches:
+      - feature/onedrive-graph-delegated-20261129
+  pull_request:
+    paths:
+      - "AuthPlatform/Server/**"
+      - ".github/workflows/authplatform-swift.yml"
+
+jobs:
+  build-and-test:
+    runs-on: macos-14
+    defaults:
+      run:
+        working-directory: AuthPlatform/Server
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Swift 5.10
+        run: swift --version
+      - name: Resolve dependencies
+        run: swift package resolve
+      - name: Build
+        run: swift build
+      - name: Test
+        run: swift test
