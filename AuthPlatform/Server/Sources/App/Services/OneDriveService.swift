@@ -191,12 +191,17 @@ private func oneDriveGraphRequest(
           path.hasPrefix("/me/"), !path.contains(".."), !path.contains("\\")
     else { throw Abort(.badRequest, reason: "Invalid Microsoft Graph path.") }
     let token = try await oneDriveAccessToken(for: userID, on: request)
-    return try await request.client.send(URI(string: base + path), method: method) { outbound in
-        outbound.headers.add(name: .authorization, value: "Bearer \(token)")
-        outbound.headers.add(name: "Accept", value: "application/json")
-        if let contentType { outbound.headers.add(name: "Content-Type", value: contentType) }
-        if let body { outbound.body = .init(buffer: body) }
-    }
+    var headers = HTTPHeaders()
+    headers.add(name: .authorization, value: "Bearer \(token)")
+    headers.add(name: "Accept", value: "application/json")
+    if let contentType { headers.add(name: "Content-Type", value: contentType) }
+    let outbound = ClientRequest(
+        method: method,
+        url: URI(string: base + path),
+        headers: headers,
+        body: body
+    )
+    return try await request.client.send(outbound)
 }
 
 func isValidOneDriveName(_ name: String) -> Bool {
@@ -205,7 +210,8 @@ func isValidOneDriveName(_ name: String) -> Bool {
 }
 
 func isValidOneDriveBackupIdentifier(_ name: String) -> Bool {
-    isValidOneDriveBackupIdentifier(name)
+    !name.isEmpty && name.utf8.count <= 100
+        && name.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]*$"#, options: .regularExpression) != nil
 }
 
 private func oneDriveSafeName(_ name: String) throws -> String {
@@ -436,7 +442,7 @@ func oneDriveRoutes(_ app: Application) throws {
         else { throw Abort(.badRequest, reason: "Invalid OneDrive item identifier.") }
         let graph = try await oneDriveGraphRequest(request, userID: userID, method: .GET, path: "/me/drive/items/\(itemID)/content")
         guard graph.status == .ok, let body = graph.body else { throw Abort(.notFound, reason: "OneDrive file content was not found.") }
-        var response = Response(status: .ok)
+        let response = Response(status: .ok)
         response.body = .init(buffer: body)
         if let type = graph.headers.first(name: .contentType) {
             response.headers.replaceOrAdd(name: .contentType, value: type)
@@ -480,7 +486,7 @@ func oneDriveRoutes(_ app: Application) throws {
               expected == digest else {
             throw Abort(.unprocessableEntity, reason: "A matching 64-character SHA-256 checksum is required; restore was not returned.")
         }
-        var response = Response(status: .ok)
+        let response = Response(status: .ok)
         response.headers.replaceOrAdd(name: .contentType, value: "application/json")
         response.headers.replaceOrAdd(name: "X-Content-SHA256", value: digest)
         response.body = .init(data: bytes)
