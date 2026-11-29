@@ -8,16 +8,22 @@ on:
     paths:
       - "AuthPlatform/Server/**"
       - ".github/workflows/authplatform-swift.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: authplatform-swift-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-and-test:
     runs-on: macos-14
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: AuthPlatform/Server
     steps:
       - uses: actions/checkout@v4
-      - name: Select Swift 5.10
+      - name: Show Swift version
         run: swift --version
       - name: Resolve dependencies
         run: swift package resolve
