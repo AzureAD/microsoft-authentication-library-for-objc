@@ -211,7 +211,7 @@ func isValidOneDriveName(_ name: String) -> Bool {
 
 func isValidOneDriveBackupIdentifier(_ name: String) -> Bool {
     name.range(
-        of: #"^authplatform-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.json$"#,
+        of: #"^authplatform-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$"#,
         options: .regularExpression
     ) != nil
 }
