@@ -27,10 +27,21 @@
 
 import Foundation
 
+/// Activation input passed from the SAS client's registration-parameter conversion to its enrollment request.
+///
+/// This immutable value carries the activation code and destination; it does not parse registration parameters,
+/// validate either value, or perform network requests. Those responsibilities belong to the SAS client.
 internal struct MSALNativeAuthMFAActivation: Equatable, Sendable {
+    /// Sensitive activation material used to initiate enrollment. Do not include it in logs or diagnostics.
     let code: String
+
+    /// The SAS destination for the activation request.
     let endpoint: URL
 
+    /// Creates activation input without modifying or validating the supplied values.
+    /// - Parameters:
+    ///   - code: Activation code obtained from the registration input.
+    ///   - endpoint: Activation destination whose routing and trust requirements must be checked by the SAS client.
     init(code: String, endpoint: URL) {
         self.code = code
         self.endpoint = endpoint
