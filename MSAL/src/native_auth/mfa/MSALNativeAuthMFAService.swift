@@ -230,7 +230,10 @@ internal actor MSALNativeAuthMFAService {
         var current = try load()
         guard let token = current.currentToken else { throw Failure.missingPushRegistration }
         guard validation == nil, !updatingToken, !deletionSubmitted else { throw Failure.operationInProgress }
-        let digest = MSALNativeAuthMFAProof.digest(input.endpoint.absoluteString + "\n" + input.code)
+        let inputData = Data((input.endpoint.absoluteString + "\n" + input.code).utf8) as NSData
+        guard let hash = inputData.msidSHA256(), let digest = (hash as NSData).msidHexString() else {
+            throw Failure.invalidResponse
+        }
         let previous = current.pendingEnrollment
         if let previous, previous.inputDigest != digest { throw Failure.outcomeUnknown }
         if let previous, previous.confirming || previous.activation == nil {
