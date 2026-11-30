@@ -44,7 +44,7 @@ struct VerifiedOIDCIdentity {
     let tenantID: UUID?
 }
 
-struct OIDCTransactionSnapshot {
+struct OIDCTransactionSnapshot: Sendable {
     let provider: String
     let nonce: String
     let codeVerifier: String
@@ -70,7 +70,7 @@ func consumeOIDCTransaction(
     on database: Database
 ) async throws -> OIDCTransactionSnapshot? {
     let stateHash = tokenDigest(state)
-    guard let sql = database as? SQLDatabase else {
+    guard database is SQLDatabase else {
         throw Abort(.internalServerError, reason: "OIDC transactions require PostgreSQL.")
     }
     return try await database.transaction { transactionDatabase in
@@ -78,11 +78,11 @@ func consumeOIDCTransaction(
             throw Abort(.internalServerError, reason: "OIDC transactions require PostgreSQL.")
         }
         _ = try await transactionSQL.raw(
-            "SELECT id FROM oidc_login_transactions WHERE state_hash = \\(bind: stateHash) FOR UPDATE"
+            "SELECT id FROM oidc_login_transactions WHERE state_hash = \(bind: stateHash) FOR UPDATE"
         ).all()
         guard let stored = try await OIDCLoginTransaction.query(on: transactionDatabase)
-            .filter(\\.$stateHash == stateHash)
-            .filter(\\.$provider == provider).first(),
+            .filter(\.$stateHash == stateHash)
+            .filter(\.$provider == provider).first(),
               stored.consumedAt == nil,
               stored.expiresAt > Date(),
               stored.browserSessionHash == tokenDigest(browserSession),
