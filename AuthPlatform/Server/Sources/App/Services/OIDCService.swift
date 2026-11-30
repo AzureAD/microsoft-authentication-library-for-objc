@@ -1,5 +1,7 @@
+import Crypto
 import Foundation
 import JWTKit
+import SQLKit
 import Vapor
 
 struct OIDCDiscoveryDocument: Decodable {
@@ -47,6 +49,55 @@ struct OIDCTransactionSnapshot {
     let nonce: String
     let codeVerifier: String
     let redirectURI: String
+}
+
+func isValidOIDCCodeVerifier(_ verifier: String) -> Bool {
+    (43...128).contains(verifier.utf8.count)
+        && verifier.range(of: #"^[A-Za-z0-9._~-]+$"#, options: .regularExpression) != nil
+}
+
+func oidcPKCEChallenge(for verifier: String) throws -> String {
+    guard isValidOIDCCodeVerifier(verifier) else {
+        throw Abort(.badRequest, reason: "OIDC PKCE verifier is malformed.")
+    }
+    return Data(SHA256.hash(data: Data(verifier.utf8))).base64URLEncodedString().asString()
+}
+
+func consumeOIDCTransaction(
+    state: String,
+    provider: String,
+    browserSession: String,
+    on database: Database
+) async throws -> OIDCTransactionSnapshot? {
+    let stateHash = tokenDigest(state)
+    guard let sql = database as? SQLDatabase else {
+        throw Abort(.internalServerError, reason: "OIDC transactions require PostgreSQL.")
+    }
+    return try await database.transaction { transactionDatabase in
+        guard let transactionSQL = transactionDatabase as? SQLDatabase else {
+            throw Abort(.internalServerError, reason: "OIDC transactions require PostgreSQL.")
+        }
+        _ = try await transactionSQL.raw(
+            "SELECT id FROM oidc_login_transactions WHERE state_hash = \\(bind: stateHash) FOR UPDATE"
+        ).all()
+        guard let stored = try await OIDCLoginTransaction.query(on: transactionDatabase)
+            .filter(\\.$stateHash == stateHash)
+            .filter(\\.$provider == provider).first(),
+              stored.consumedAt == nil,
+              stored.expiresAt > Date(),
+              stored.browserSessionHash == tokenDigest(browserSession),
+              isValidOIDCCodeVerifier(stored.codeVerifier)
+        else { return nil }
+
+        stored.consumedAt = Date()
+        try await stored.save(on: transactionDatabase)
+        return OIDCTransactionSnapshot(
+            provider: stored.provider,
+            nonce: stored.nonce,
+            codeVerifier: stored.codeVerifier,
+            redirectURI: stored.redirectURI
+        )
+    }
 }
 
 private struct OpenAIIdentityToken: JWTPayload {
