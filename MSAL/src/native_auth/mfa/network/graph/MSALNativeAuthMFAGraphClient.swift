@@ -29,8 +29,6 @@ import Foundation
 
 /// Placeholder until the shared-network implementation is included.
 internal struct MSALNativeAuthMFAGraphClient: MSALNativeAuthMFAGraphDeleting {
-    let transport: any MSALNativeAuthMFATransporting
-
     func prepareDeletion(for account: MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest {
         throw MSALNativeAuthMFAError.Reason.networkUnavailable
     }
