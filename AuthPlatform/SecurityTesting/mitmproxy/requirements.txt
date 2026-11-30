@@ -1,0 +1,2 @@
+mitmproxy>=11,<13
+pytest>=8,<10
