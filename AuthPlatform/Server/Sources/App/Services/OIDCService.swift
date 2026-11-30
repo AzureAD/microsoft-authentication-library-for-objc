@@ -141,6 +141,52 @@ private struct OpenAIIdentityToken: JWTPayload {
     }
 }
 
+private struct MicrosoftIdentityToken: JWTPayload {
+    let issuer: IssuerClaim
+    let subject: SubjectClaim
+    let audience: AudienceClaim
+    let expires: ExpirationClaim
+    let issuedAt: IssuedAtClaim
+    let notBefore: NotBeforeClaim?
+    let tenantId: TenantIDClaim
+    let nonce: String?
+    let email: String?
+    let preferredUsername: String?
+    let name: String?
+
+    enum CodingKeys: String, CodingKey {
+        case issuer = "iss"
+        case subject = "sub"
+        case audience = "aud"
+        case expires = "exp"
+        case issuedAt = "iat"
+        case notBefore = "nbf"
+        case tenantId = "tid"
+        case nonce
+        case email
+        case preferredUsername = "preferred_username"
+        case name
+    }
+
+    func verify(using _: some JWTAlgorithm) async throws {
+        try expires.verifyNotExpired()
+        try notBefore?.verifyNotBefore(currentDate: Date())
+
+        guard issuedAt.value <= Date().addingTimeInterval(300) else {
+            throw JWTError.claimVerificationFailure(
+                failedClaim: issuedAt,
+                reason: "Issued-at time is in the future."
+            )
+        }
+        guard !subject.value.isEmpty else {
+            throw JWTError.claimVerificationFailure(
+                failedClaim: subject,
+                reason: "Missing subject."
+            )
+        }
+    }
+}
+
 func oidcClientConfiguration(for provider: String) throws -> OIDCClientConfiguration {
     switch provider.lowercased() {
     case "openai":
@@ -306,11 +352,8 @@ func verifyOIDCIdentity(
         )
     case "microsoft":
         let claims = try await keys.verify(idToken, as: MicrosoftIdentityToken.self)
-        try claims.expires.verifyNotExpired()
         guard let tenantID = claims.tenantId.value,
               claims.audience.value == [clientID],
-              claims.issuedAt.value <= Date().addingTimeInterval(300),
-              claims.notBefore.value <= Date(),
               claims.nonce == nonce,
               let parsedTenantID = UUID(uuidString: tenantID),
               claims.issuer.value == discovery.issuer.replacingOccurrences(
