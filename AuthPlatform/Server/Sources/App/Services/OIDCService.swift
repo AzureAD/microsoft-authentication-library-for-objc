@@ -1,5 +1,6 @@
 import Crypto
 import Foundation
+import Fluent
 import JWTKit
 import SQLKit
 import Vapor
