@@ -31,8 +31,8 @@ jobs:
             pg_isready -h 127.0.0.1 -p 5432 && break
             sleep 2
           done
-          psql -h 127.0.0.1 -d postgres -c "ALTER USER runner WITH PASSWORD 'test-only-password';"
-          createdb -h 127.0.0.1 authplatform_test
+          psql -d postgres -c "ALTER USER runner WITH PASSWORD 'test-only-password';"
+          createdb authplatform_test
           echo "DATABASE_URL=postgres://runner:test-only-password@127.0.0.1:5432/authplatform_test" >> "$GITHUB_ENV"
       - name: Resolve dependencies
         run: swift package resolve
