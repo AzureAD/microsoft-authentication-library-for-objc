@@ -36,7 +36,7 @@ python -m pip install -r mitmproxy/requirements.txt
 Start the reverse proxy in a second terminal:
 
 ```sh
-mitmdump --mode reverse:http://127.0.0.1:3000 \
+mitmdump --quiet --mode reverse:http://127.0.0.1:3000 \
   --listen-host 127.0.0.1 --listen-port 8080 \
   --set flow_detail=0 \
   -s mitmproxy/local_only_proxy.py
