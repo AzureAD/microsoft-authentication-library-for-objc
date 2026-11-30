@@ -1,3 +1,4 @@
+//------------------------------------------------------------------------------
 //
 // Copyright (c) Microsoft Corporation.
 // All rights reserved.
@@ -20,11 +21,26 @@
 // AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-// THE SOFTWARE.  
+// THE SOFTWARE.
+//
+//------------------------------------------------------------------------------
 
-import Foundation
+/// Confirmed registration metadata returned after service confirmation and local persistence, or from local listing.
+///
+/// - Warning: This API is experimental. It may be changed in the future without notice. Do not use in production applications.
+public final class MSALNativeAuthMFARegistrationResult: Sendable {
+    /// Opaque identifier of the confirmed MFA registration, not a user or tenant ID.
+    public let registrationId: String
 
-enum MSALNativeAuthLogMessage {
-    static let privatePreviewLog =
-    "Warning ⚠️: this API is experimental. It may be changed in the future without notice. Do not use in production applications."
+    /// Service-provided display label, not a unique identifier or guaranteed email address. Do not log it.
+    public let accountName: String
+
+    /// Full username supplied by SAS during activation and stored with the registration. Do not log it.
+    public let username: String
+
+    internal init(registrationId: String, accountName: String, username: String) {
+        self.registrationId = registrationId
+        self.accountName = accountName
+        self.username = username
+    }
 }

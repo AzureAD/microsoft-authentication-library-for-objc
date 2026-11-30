@@ -72,7 +72,10 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
 
     // MARK: - Entry points
 
-    func signUp(parameters: MSALNativeAuthSignUpParametersV2) async -> MSALNativeAuthFlowControllerResponse {
+    func signUp(
+        parameters: MSALNativeAuthSignUpParametersV2,
+        claimsRequestJson: String?
+    ) async -> MSALNativeAuthFlowControllerResponse {
         let flowScenario: MSALNativeAuthFlowScenario = .signUp
         let scopes = joinScopes(parameters.scopes)
         let context = MSALNativeAuthRequestContext(correlationId: parameters.correlationId)
@@ -82,7 +85,7 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
         let authorizationChallenge = await performAuthorizeChallengeStart(
             flowScenario: flowScenario,
             scopes: scopes,
-            claimsRequestJson: parameters.claimsRequest?.jsonString(),
+            claimsRequestJson: claimsRequestJson,
             apiId: .telemetryApiIdV2SignUpStart,
             context: context
         )
@@ -106,6 +109,7 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
             continuationToken: nil,
             links: [:],
             scopes: scopes,
+            claimsRequestJson: claimsRequestJson,
             pendingSignUpAttributes: upfrontAttributeValues(parameters)
         )
         let step = MSALNativeAuthFlowStepContext(apiId: .telemetryApiIdV2SignUpStart, event: event, context: context)
@@ -123,7 +127,10 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
     }
 
     // swiftlint:disable:next function_body_length
-    func signIn(parameters: MSALNativeAuthSignInParametersV2) async -> MSALNativeAuthFlowControllerResponse {
+    func signIn(
+        parameters: MSALNativeAuthSignInParametersV2,
+        claimsRequestJson: String?
+    ) async -> MSALNativeAuthFlowControllerResponse {
         let flowScenario: MSALNativeAuthFlowScenario = .signIn
         let scopes = joinScopes(parameters.scopes)
         let context = MSALNativeAuthRequestContext(correlationId: parameters.correlationId)
@@ -134,7 +141,7 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
         let authorizationChallenge = await performAuthorizeChallengeStart(
             flowScenario: flowScenario,
             scopes: scopes,
-            claimsRequestJson: parameters.claimsRequest?.jsonString(),
+            claimsRequestJson: claimsRequestJson,
             apiId: apiId,
             context: context
         )
@@ -171,7 +178,7 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
             continuationToken: challengeContinuationToken,
             links: [:],
             scopes: scopes,
-            claimsRequestJson: parameters.claimsRequest?.jsonString()
+            claimsRequestJson: claimsRequestJson
         )
 
         if methods.count > 1 {
@@ -202,7 +209,10 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
     }
 
     // swiftlint:disable:next function_body_length
-    func resetPassword(parameters: MSALNativeAuthResetPasswordParametersV2) async -> MSALNativeAuthFlowControllerResponse {
+    func resetPassword(
+        parameters: MSALNativeAuthResetPasswordParametersV2,
+        claimsRequestJson: String?
+    ) async -> MSALNativeAuthFlowControllerResponse {
         let flowScenario: MSALNativeAuthFlowScenario = .passwordReset
         let scopes = joinScopes(parameters.scopes)
         let context = MSALNativeAuthRequestContext(correlationId: parameters.correlationId)
@@ -212,7 +222,7 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
         let authorizationChallenge = await performAuthorizeChallengeStart(
             flowScenario: flowScenario,
             scopes: scopes,
-            claimsRequestJson: parameters.claimsRequest?.jsonString(),
+            claimsRequestJson: claimsRequestJson,
             apiId: .telemetryApiIdV2ResetPasswordStart,
             context: context
         )
@@ -252,7 +262,8 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
                 correlationId: context.correlationId(),
                 continuationToken: challengeContinuationToken,
                 links: [:],
-                scopes: scopes
+                scopes: scopes,
+                claimsRequestJson: claimsRequestJson
             )
             let step = MSALNativeAuthFlowStepContext(apiId: .telemetryApiIdV2ResetPasswordStart, event: event, context: context)
             switch makeAuthMethodSelectionContinuation(
@@ -271,7 +282,8 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
                 correlationId: context.correlationId(),
                 continuationToken: challengeContinuationToken,
                 links: [:],
-                scopes: scopes
+                scopes: scopes,
+                claimsRequestJson: claimsRequestJson
             )
             let challengeResult = await performInteraction(context: context) {
                 try self.requestProvider.challenge(
@@ -1131,13 +1143,14 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
     private func signInAfterSignUpResponse(
         flowContinuationState: MSALNativeAuthFlowContinuationState,
         continuationToken: String,
+        href: String,
         step: MSALNativeAuthFlowStepContext
     ) -> MSALNativeAuthFlowControllerResponse {
         let continuation = MSALNativeAuthFlowContinuationState(
             flowScenario: flowContinuationState.flowScenario,
             correlationId: flowContinuationState.correlationId,
             continuationToken: continuationToken,
-            links: [:],
+            links: resolveLinks([.continue: href]),
             scopes: flowContinuationState.scopes,
             claimsRequestJson: flowContinuationState.claimsRequestJson,
             submittedAttributes: flowContinuationState.submittedAttributes
@@ -1341,7 +1354,8 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
             correlationId: flowContinuationState.correlationId,
             continuationToken: nil,
             links: [:],
-            scopes: flowContinuationState.scopes
+            scopes: flowContinuationState.scopes,
+            claimsRequestJson: flowContinuationState.claimsRequestJson
         )
         if supportedMethods.count > 1 {
             switch makeAuthMethodSelectionContinuation(
@@ -1430,8 +1444,8 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
             let error = MSALNativeAuthFlowError(type: .generalError, errorDescription: MSALNativeAuthErrorMessage.generalError)
             stopTelemetryEvent(step.event, context: step.context, error: error)
             return response(.error(error: error), context: step.context, scenario: flowContinuationState.flowScenario)
-        case .readyToComplete(let token):
-            return await completeSignIn(flowContinuationState: flowContinuationState, continuationToken: token, step: step)
+        case .readyToComplete(let token, let href):
+            return await completeSignIn(flowContinuationState: flowContinuationState, continuationToken: token, href: href, step: step)
         default:
             return interactionFailure(result, event: step.event, context: step.context, scenario: flowContinuationState.flowScenario, newState: nil)
         }
@@ -1444,8 +1458,8 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
         step: MSALNativeAuthFlowStepContext
     ) async -> MSALNativeAuthFlowControllerResponse {
         switch result {
-        case .readyToComplete(let token):
-            return await completeSignIn(flowContinuationState: flowContinuationState, continuationToken: token, step: step)
+        case .readyToComplete(let token, let href):
+            return await completeSignIn(flowContinuationState: flowContinuationState, continuationToken: token, href: href, step: step)
         case .registrationRequired(let token, let methods):
             return registrationRequiredResponse(
                 continuationToken: token,
@@ -1667,10 +1681,12 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
     private func completeSignIn(
         flowContinuationState: MSALNativeAuthFlowContinuationState,
         continuationToken: String,
+        href: String,
         step: MSALNativeAuthFlowStepContext
     ) async -> MSALNativeAuthFlowControllerResponse {
+        let next = makeContinuation(from: flowContinuationState, continuationToken: continuationToken, links: [.continue: href])
         return await completeWithToken(
-            flowContinuationState: flowContinuationState,
+            flowContinuationState: next,
             continuationToken: continuationToken,
             step: step
         )
@@ -1735,8 +1751,13 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
             }
             let next = makeContinuation(from: flowContinuationState, continuationToken: token, links: [.verify: verifyHref, .resend: resendHref])
             return codeRequiredResponse(flowContinuationState: next, sentTo: sentTo, channelType: channelType, codeLength: codeLength, step: step)
-        case .readyToComplete(let token):
-            return signInAfterResetPasswordResponse(flowContinuationState: flowContinuationState, continuationToken: token, step: step)
+        case .readyToComplete(let token, let href):
+            return signInAfterResetPasswordResponse(
+                flowContinuationState: flowContinuationState,
+                continuationToken: token,
+                href: href,
+                step: step
+            )
         default:
             return interactionFailure(result, event: step.event, context: step.context, scenario: flowContinuationState.flowScenario, newState: nil)
         }
@@ -1813,12 +1834,17 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
         case (.passwordReset, .updateRequired(let token, let updateHref)):
             let next = makeContinuation(from: flowContinuationState, continuationToken: token, links: [.update: updateHref])
             return newPasswordRequiredResponse(flowContinuationState: next, step: step)
-        case (.signUp, .readyToComplete(let token)):
-            return signInAfterSignUpResponse(flowContinuationState: flowContinuationState, continuationToken: token, step: step)
-        case (.signIn, .readyToComplete(let token)):
-            return await completeSignIn(flowContinuationState: flowContinuationState, continuationToken: token, step: step)
-        case (.passwordReset, .readyToComplete(let token)):
-            return signInAfterResetPasswordResponse(flowContinuationState: flowContinuationState, continuationToken: token, step: step)
+        case (.signUp, .readyToComplete(let token, let href)):
+            return signInAfterSignUpResponse(flowContinuationState: flowContinuationState, continuationToken: token, href: href, step: step)
+        case (.signIn, .readyToComplete(let token, let href)):
+            return await completeSignIn(flowContinuationState: flowContinuationState, continuationToken: token, href: href, step: step)
+        case (.passwordReset, .readyToComplete(let token, let href)):
+            return signInAfterResetPasswordResponse(
+                flowContinuationState: flowContinuationState,
+                continuationToken: token,
+                href: href,
+                step: step
+            )
         case (_, .registrationRequired(let token, let methods)):
             return registrationRequiredResponse(
                 continuationToken: token,
@@ -1861,7 +1887,8 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
             correlationId: flowContinuationState.correlationId,
             continuationToken: continuationToken,
             links: resolveLinks(links),
-            scopes: flowContinuationState.scopes
+            scopes: flowContinuationState.scopes,
+            claimsRequestJson: flowContinuationState.claimsRequestJson
         )
     }
 
@@ -1922,9 +1949,10 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
     private func signInAfterResetPasswordResponse(
         flowContinuationState: MSALNativeAuthFlowContinuationState,
         continuationToken: String,
+        href: String,
         step: MSALNativeAuthFlowStepContext
     ) -> MSALNativeAuthFlowControllerResponse {
-        let continuation = makeContinuation(from: flowContinuationState, continuationToken: continuationToken, links: [:])
+        let continuation = makeContinuation(from: flowContinuationState, continuationToken: continuationToken, links: [.continue: href])
         let internalState = MSALNativeAuthFlowInternalState(continuation: continuation, controller: self)
         stopTelemetryEvent(step.event, context: step.context)
         return response(
@@ -1939,9 +1967,19 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
         continuationToken: String,
         step: MSALNativeAuthFlowStepContext
     ) async -> MSALNativeAuthFlowControllerResponse {
+        guard let href = flowContinuationState.link(.continue)?.absoluteString else {
+            MSALNativeAuthLogger.log(level: .error, context: step.context, format: "Missing authorize-challenge continue link")
+            return failure(
+                .error(MSALNativeAuthFlowError(type: .generalError, errorDescription: "Missing authorize-challenge continue link")),
+                event: step.event,
+                context: step.context,
+                scenario: flowContinuationState.flowScenario
+            )
+        }
         let codeResult = await performAuthorizeChallengeContinue(
             flowScenario: flowContinuationState.flowScenario,
             continuationToken: continuationToken,
+            href: href,
             apiId: step.apiId,
             context: step.context
         )
@@ -1968,7 +2006,11 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
                 stopTelemetryEvent(step.event, context: step.context)
                 return response(.completed(accountResult), context: step.context, scenario: flowContinuationState.flowScenario)
             } catch {
-                let flowError = MSALNativeAuthFlowError(type: .generalError, errorDescription: "Unable to save tokens to the cache")
+                let flowError = MSALNativeAuthFlowError(
+                    type: .generalError,
+                    errorDescription: "Unable to save tokens to the cache",
+                    correlationId: step.context.correlationId()
+                ).withUnderlyingError(error)
                 stopTelemetryEvent(step.event, context: step.context, error: flowError)
                 return response(.error(error: flowError), context: step.context, scenario: flowContinuationState.flowScenario)
             }
@@ -2084,11 +2126,12 @@ final class MSALNativeAuthFlowController: MSALNativeAuthBaseController, MSALNati
     private func performAuthorizeChallengeContinue(
         flowScenario: MSALNativeAuthFlowScenario,
         continuationToken: String,
+        href: String,
         apiId: MSALNativeAuthTelemetryApiId,
         context: MSALNativeAuthRequestContext
     ) async -> MSALNativeAuthV2AuthorizeChallengeParsedResponse {
         let result: Result<MSALNativeAuthHALResponse, Error> = await send(context: context) {
-            try self.requestProvider.authorizeChallengeContinue(continuationToken: continuationToken, apiId: apiId, context: context)
+            try self.requestProvider.authorizeChallengeContinue(continuationToken: continuationToken, href: href, apiId: apiId, context: context)
         }
         return responseParser.parseAuthorizeChallenge(context: context, result, flowScenario: flowScenario)
     }

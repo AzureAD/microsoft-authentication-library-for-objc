@@ -32,6 +32,7 @@ class MSALNativeAuthV2RequestProviderMock: MSALNativeAuthV2RequestProviding {
     var throwError = false
     var responseError: Error?
     var authorizeChallengeStartResponseJSON: [String: Any]?
+    var onAuthorizeChallengeStart: (() throws -> Void)?
     var signUpStartResponseJSON: [String: Any]?
     var challengeResponseJSON: [String: Any]?
     var verifyResponseJSON: [String: Any]?
@@ -53,6 +54,7 @@ class MSALNativeAuthV2RequestProviderMock: MSALNativeAuthV2RequestProviding {
     private(set) var authorizeChallengeStartClaimsRequestJson: String?
     private(set) var authorizeChallengeContinueCalled = false
     private(set) var authorizeChallengeContinueToken: String?
+    private(set) var authorizeChallengeContinueHref: String?
     private(set) var tokenCalled = false
     private(set) var tokenCode: String?
     private(set) var tokenScopes: [String]?
@@ -157,16 +159,19 @@ class MSALNativeAuthV2RequestProviderMock: MSALNativeAuthV2RequestProviding {
         authorizeChallengeStartCalled = true
         authorizeChallengeStartScopes = scopes
         authorizeChallengeStartClaimsRequestJson = claimsRequestJson
+        try onAuthorizeChallengeStart?()
         return try resolveRequest(context: context, responseJSON: authorizeChallengeStartResponseJSON ?? [:])
     }
 
     func authorizeChallengeContinue(
         continuationToken: String,
+        href: String,
         apiId: MSALNativeAuthTelemetryApiId,
         context: MSALNativeAuthRequestContext
     ) throws -> MSIDHttpRequestProtocol {
         authorizeChallengeContinueCalled = true
         authorizeChallengeContinueToken = continuationToken
+        authorizeChallengeContinueHref = href
         return try resolveRequest(context: context)
     }
 
