@@ -50,6 +50,7 @@ final class OIDCStatePKCEIntegrationTests: XCTestCase {
         XCTAssertNil(wrongProvider)
 
         let persisted = try await OIDCLoginTransaction.find(try XCTUnwrap(transaction.id), on: app.db)
+        XCTAssertNotEqual(persisted?.stateHash, state, "Only a digest of OAuth state may be persisted.")
         XCTAssertNil(persisted?.consumedAt, "Rejected attempts must not consume a valid transaction.")
 
         let valid = try await consumeOIDCTransaction(
@@ -60,6 +61,32 @@ final class OIDCStatePKCEIntegrationTests: XCTestCase {
         )
         XCTAssertEqual(valid?.provider, "microsoft")
         XCTAssertEqual(valid?.codeVerifier, transaction.codeVerifier)
+    }
+
+    func testMalformedStoredPKCEVerifierCannotReachCodeExchange() async throws {
+        let app = try await makeTestApplication()
+        defer { app.shutdown() }
+
+        let state = secureToken()
+        let browserSession = secureToken()
+        let transaction = try await insertTransaction(
+            on: app,
+            state: state,
+            browserSession: browserSession
+        )
+        transaction.codeVerifier = "invalid/verifier"
+        try await transaction.save(on: app.db)
+
+        let result = try await consumeOIDCTransaction(
+            state: state,
+            provider: "microsoft",
+            browserSession: browserSession,
+            on: app.db
+        )
+        XCTAssertNil(result, "A malformed verifier must be rejected before the callback exchanges its code.")
+
+        let persisted = try await OIDCLoginTransaction.find(try XCTUnwrap(transaction.id), on: app.db)
+        XCTAssertNil(persisted?.consumedAt)
     }
 
     func testExpiredStateCannotBeConsumed() async throws {
