@@ -219,6 +219,7 @@ internal actor MSALNativeAuthMFAService {
     /// Activates, validates, confirms, and persists an MFA registration, resuming saved enrollment when safe.
     ///
     /// Requires a stored push token and rejects replacement or replay of an enrollment with an uncertain outcome.
+    /// An in-flight validation callback outlives its waiter and saves its result for a later enrollment retry.
     /// Server-confirmed enrollment is persisted even if cancellation occurs while confirmation is in flight.
     /// - Parameter parameters: Activation input interpreted by the configured SAS client.
     /// - Returns: The confirmed registration projected for the caller.
@@ -236,8 +237,13 @@ internal actor MSALNativeAuthMFAService {
             throw Failure.outcomeUnknown
         }
         let id = previous?.id ?? UUID()
-        validation = Validation(id: id, token: token, scenario: .enrollment, account: nil)
-        defer { if validation?.id == id { validation = nil } }
+        validation = Validation(id: id, token: token, scenario: .enrollment, account: nil, hasWaiter: true)
+        defer {
+            if validation?.id == id {
+                validation?.hasWaiter = false
+                if validation?.processing != true { validation = nil }
+            }
+        }
         if let previous {
             guard previous.token == token else { throw Failure.outcomeUnknown }
             if let response = previous.validation, let endpoint = previous.validationEndpoint {
@@ -269,6 +275,11 @@ internal actor MSALNativeAuthMFAService {
         }
         // SAS can leave the validation username empty; activation remains the identity source.
         guard validated.username.isEmpty || validated.username.caseInsensitiveCompare(activation.username) == .orderedSame else {
+            var latest = try (state ?? storage.load())
+            guard latest.pendingEnrollment?.id == id else { throw Failure.unexpectedNotification }
+            latest.pendingEnrollment?.validation = nil
+            latest.pendingEnrollment?.validationEndpoint = nil
+            try save(latest)
             throw Failure.invalidResponse
         }
         var pendingState = try load()
@@ -302,7 +313,7 @@ internal actor MSALNativeAuthMFAService {
     /// Handles a normalized SAS push by fetching a challenge or settling an enrollment/token-change validation.
     ///
     /// Validates callback identity and routing before changing the pending operation. Saved enrollment validation
-    /// can be restored, and settled token-change contexts are released when no initiating waiter remains.
+    /// can be restored. In-flight callbacks retain their context until persistence settles, even without a waiter.
     /// - Parameter notification: Parsed push content, or `nil` for an unrelated notification.
     /// - Returns: One authentication session for a challenge push; otherwise an empty array.
     /// - Throws: Unexpected or untrusted callbacks, validation, challenge, network, storage, or cancellation errors.
@@ -318,19 +329,16 @@ internal actor MSALNativeAuthMFAService {
             push = value
         }
         let endpoint = push.endpoint
-        let restoredValidation = validation == nil
-        defer {
-            if restoredValidation {
-                validation = nil
-            } else if let pending = validation, pending.scenario == .tokenChange,
-                      !pending.hasWaiter, pending.result != nil {
-                validation = nil
-            }
-        }
         if validation == nil, !updatingToken, let saved = try load().pendingEnrollment, !saved.confirming {
             validation = Validation(id: saved.id, token: saved.token, scenario: .enrollment, account: nil)
         }
         guard let pending = validation, pending.result == nil else { throw Failure.unexpectedNotification }
+        defer {
+            if let active = validation, active.id == pending.id, !active.hasWaiter, !active.processing,
+               active.scenario == .enrollment || active.result != nil {
+                validation = nil
+            }
+        }
         let scenario = push.scenario ?? pending.scenario
         guard scenario == pending.scenario else { throw Failure.unexpectedNotification }
         if scenario == .tokenChange {
@@ -345,6 +353,9 @@ internal actor MSALNativeAuthMFAService {
         }
         guard !pending.processing else { return [] }
         validation?.processing = true
+        defer {
+            if validation?.id == pending.id { validation?.processing = false }
+        }
         do {
             let result: ValidationResult
             if scenario == .tokenChange, let account = pending.account, let counter = push.counter {
@@ -359,15 +370,14 @@ internal actor MSALNativeAuthMFAService {
                 result = .enrollment(response, endpoint)
             }
             guard validation?.id == pending.id else { throw Failure.unexpectedNotification }
-            validation?.result = .success(result)
             if case .enrollment(let response, let endpoint) = result {
                 var latest = try (state ?? storage.load())
-                if latest.pendingEnrollment?.id == pending.id {
-                    latest.pendingEnrollment?.validation = response
-                    latest.pendingEnrollment?.validationEndpoint = endpoint
-                    try save(latest)
-                }
+                guard latest.pendingEnrollment?.id == pending.id else { throw Failure.unexpectedNotification }
+                latest.pendingEnrollment?.validation = response
+                latest.pendingEnrollment?.validationEndpoint = endpoint
+                try save(latest)
             }
+            validation?.result = .success(result)
         } catch let error as Failure {
             if validation?.id == pending.id { validation?.result = .failure(error) }
             throw error
