@@ -439,7 +439,7 @@ func routes(_ app: Application) throws {
         let nonce = secureToken()
         let verifier = secureToken()
         let browserSession = secureToken()
-        let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URLEncodedString().asString()
+        let challenge = try oidcPKCEChallenge(for: verifier)
 
         let transaction = OIDCLoginTransaction()
         transaction.provider = provider
@@ -483,29 +483,12 @@ func routes(_ app: Application) throws {
             throw Abort(.unauthorized, reason: "OIDC browser session is missing.")
         }
 
-        let stateHash = tokenDigest(state)
-        let transaction = try await request.db.transaction { database -> OIDCTransactionSnapshot? in
-            guard let sql = database as? SQLDatabase else {
-                throw Abort(.internalServerError, reason: "OIDC transactions require PostgreSQL.")
-            }
-            _ = try await sql.raw("SELECT id FROM oidc_login_transactions WHERE state_hash = \(bind: stateHash) FOR UPDATE").all()
-            guard let stored = try await OIDCLoginTransaction.query(on: database)
-                .filter(\.$stateHash == stateHash)
-                .filter(\.$provider == provider).first(),
-                  stored.consumedAt == nil,
-                  stored.expiresAt > Date(),
-                  stored.browserSessionHash == tokenDigest(browserSession)
-            else { return nil }
-
-            stored.consumedAt = Date()
-            try await stored.save(on: database)
-            return OIDCTransactionSnapshot(
-                provider: stored.provider,
-                nonce: stored.nonce,
-                codeVerifier: stored.codeVerifier,
-                redirectURI: stored.redirectURI
-            )
-        }
+        let transaction = try await consumeOIDCTransaction(
+            state: state,
+            provider: provider,
+            browserSession: browserSession,
+            on: request.db
+        )
 
         guard let transaction else {
             throw Abort(.unauthorized, reason: "OIDC state is invalid, expired, reused, or bound to another browser session.")
