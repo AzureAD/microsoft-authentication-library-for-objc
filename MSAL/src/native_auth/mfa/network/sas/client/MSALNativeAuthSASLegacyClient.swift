@@ -33,8 +33,6 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
 
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
-    init(transport: any MSALNativeAuthMFATransporting) {}
-
     func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation {
         throw Failure.sasClientUnavailable
     }
