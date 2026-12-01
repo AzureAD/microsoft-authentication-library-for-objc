@@ -29,8 +29,15 @@ import Foundation
 @_implementationOnly import MSAL_Private
 
 /// Fail-closed request placeholder. Configuration, token validation and execution arrive in the networking layer.
-internal final class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
+internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
     let tokenParameters: MSALTokenProviderParameters
+
+    /// Initializes a request with prepared token requirements, allowing injected request subclasses.
+    /// The base implementation still fails closed when sent.
+    init(tokenParameters: MSALTokenProviderParameters) {
+        self.tokenParameters = tokenParameters
+        super.init()
+    }
 
     init(account: MSALNativeAuthMFAAccountRecord) throws {
         throw MSALNativeAuthMFAError.Reason.networkUnavailable

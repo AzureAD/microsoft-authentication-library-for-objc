@@ -74,6 +74,7 @@ public actor MSALNativeAuthMFAManager {
     private nonisolated let sasClient: any MSALNativeAuthSASClient
     private let storage: any MSALNativeAuthMFAStoring
     private let deviceNameProvider: @Sendable () -> String?
+    private let graphRequestFactory: @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest
     private var state: MSALNativeAuthMFAStoredState?
     private var validation: Validation?
     private var updatingToken = false
@@ -90,16 +91,21 @@ public actor MSALNativeAuthMFAManager {
         sasClient = MSALNativeAuthSASLegacyClient()
         storage = MSALNativeAuthMFAKeychain()
         deviceNameProvider = { MSIDDeviceId.deviceHardwareType() }
+        graphRequestFactory = { try MSALNativeAuthMFAGraphDeletionRequest(account: $0) }
     }
 
     internal init(
         sasClient: any MSALNativeAuthSASClient,
         storage: any MSALNativeAuthMFAStoring,
-        deviceNameProvider: (@Sendable () -> String?)? = nil
+        deviceNameProvider: (@Sendable () -> String?)? = nil,
+        graphRequestFactory: @escaping @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest = {
+            try MSALNativeAuthMFAGraphDeletionRequest(account: $0)
+        }
     ) {
         self.sasClient = sasClient
         self.storage = storage
         self.deviceNameProvider = deviceNameProvider ?? { MSIDDeviceId.deviceHardwareType() }
+        self.graphRequestFactory = graphRequestFactory
     }
 
     /// Supplies the latest APNs token and updates the push destination of existing MFA registrations.
@@ -286,7 +292,7 @@ public actor MSALNativeAuthMFAManager {
             try finishDeletion(account)
             return
         }
-        let request = try MSALNativeAuthMFAGraphDeletionRequest(account: account)
+        let request = try graphRequestFactory(account)
         let generation = registrationGenerations[registrationId]
         deletingRegistrationId = registrationId
         defer {
