@@ -55,6 +55,7 @@ final class MSALMfaSamplePushRegistration: ObservableObject
     private var isRefreshing = false
     private var updateOperation: UUID?
     private var pushUpdate: Task<Result<Void, Error>, Never>?
+    private var pendingRegistration: Registration?
     private var waiters: [UUID: CheckedContinuation<Data, Error>] = [:]
     private var timeoutTask: Task<Void, Never>?
     private let environment: @MainActor () throws -> MSALNativeAuthMFAAPNsEnvironment
@@ -168,23 +169,44 @@ final class MSALMfaSamplePushRegistration: ObservableObject
     @discardableResult
     func didRegister(deviceToken: Data) -> Task<Void, Never>?
     {
-        let operation = UUID()
-        updateOperation = operation
         guard !deviceToken.isEmpty else
         {
-            pushUpdate = nil
-            currentDeviceToken = nil
-            backgroundFailure = .missingDeviceToken
-            complete(.failure(Failure.missingDeviceToken))
+            failRegistration(.missingDeviceToken)
+            return nil
+        }
+        let environment: MSALNativeAuthMFAAPNsEnvironment
+        do
+        {
+            environment = try self.environment()
+        }
+        catch
+        {
+            failRegistration((error as? Failure) ?? .invalidConfiguration)
             return nil
         }
         currentDeviceToken = deviceToken
         complete(.success(deviceToken))
+        if let pendingRegistration, let pushUpdate,
+           pendingRegistration.deviceToken == deviceToken, pendingRegistration.environment == environment
+        {
+            return Task { _ = await pushUpdate.value }
+        }
+        let operation = UUID()
+        let previousUpdate = pushUpdate
+        updateOperation = operation
+        pendingRegistration = Registration(deviceToken: deviceToken, environment: environment)
         let task = Task { @MainActor () -> Result<Void, Error> in
+            // Even a failed or superseded update must settle before another SDK mutation starts.
+            if let previousUpdate { _ = await previousUpdate.value }
+            defer
+            {
+                if self.updateOperation == operation
+                {
+                    self.pendingRegistration = nil
+                }
+            }
             do
             {
-                guard self.updateOperation == operation else { throw CancellationError() }
-                let environment = try self.environment()
                 try await self.updatePushRegistration(deviceToken, environment)
                 if self.updateOperation == operation
                 {
@@ -208,11 +230,17 @@ final class MSALMfaSamplePushRegistration: ObservableObject
 
     func didFailToRegister()
     {
+        failRegistration(.registrationFailed)
+    }
+
+    private func failRegistration(_ failure: Failure)
+    {
         updateOperation = nil
-        pushUpdate = nil
+        pendingRegistration = nil
+        // Keep the task as a serialization barrier for the next successful APNs callback.
         currentDeviceToken = nil
-        backgroundFailure = .registrationFailed
-        complete(.failure(Failure.registrationFailed))
+        backgroundFailure = failure
+        complete(.failure(failure))
     }
 
     private func acquireDeviceToken() async throws -> Data

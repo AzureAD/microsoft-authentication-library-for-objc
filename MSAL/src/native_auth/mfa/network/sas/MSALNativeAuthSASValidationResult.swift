@@ -1,4 +1,4 @@
-// ------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 //
 // Copyright (c) Microsoft Corporation.
 // All rights reserved.
@@ -23,23 +23,21 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 //
-// ------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 
 import Foundation
 
-internal struct MSALNativeAuthMFAGraphClient: MSALNativeAuthMFAGraphDeleting {
-    let transport: any MSALNativeAuthMFATransporting
-
-    func prepareDeletion(for account: MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest {
-        try MSALNativeAuthMFAGraphDeletionRequest(account: account)
-    }
-
-    func deleteRegistration(endpoint: URL, accessToken: String) async throws {
-        try MSALNativeAuthMFAEndpoint.Policy.graphDeletion.validate(endpoint)
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "DELETE"
-        request.setValue("Bearer " + accessToken, forHTTPHeaderField: "Authorization")
-        MSALNativeAuthMFARequestHeaders.apply(to: &request)
-        _ = try await transport.send(request, endpointPolicy: MSALNativeAuthMFAEndpoint.Policy.graphDeletion)
-    }
+/// Registration metadata returned after validating delivery of an enrollment push.
+///
+/// The service reconciles this response with the activation identity before confirming enrollment.
+/// Saved validation can be reused when resuming the same pending enrollment.
+internal struct MSALNativeAuthSASValidationResult: Codable, Sendable {
+    /// Username to compare with activation; an empty value leaves activation as the identity source.
+    let username: String
+    /// Account display name used in the registration result.
+    let accountName: String
+    /// Server-provided grouping value retained with the registration for discovery identity matching.
+    let groupKey: String
+    /// Opaque SAS anti-abuse value retained for subsequent requests.
+    let dosPreventer: String
 }

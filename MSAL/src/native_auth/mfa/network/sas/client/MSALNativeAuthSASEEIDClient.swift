@@ -26,6 +26,7 @@
 //------------------------------------------------------------------------------
 
 import Foundation
+@_implementationOnly import MSAL_Private
 
 /// EEID SOAP/PFP adapter. Selecting it and isolating EEID registration storage are composition-root responsibilities.
 /// The default manager continues to select legacy SAS. This client never falls back to legacy routes or result semantics.
@@ -36,14 +37,9 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
 
     private typealias XML = MSALNativeAuthMFAXml
     private typealias Failure = MSALNativeAuthMFAError.Reason
-    private let transport: any MSALNativeAuthMFATransporting
     private let namespace = "http://www.phonefactor.com/PfPaWs"
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     private var osVersion: String { ProcessInfo.processInfo.operatingSystemVersionString }
-
-    init(transport: any MSALNativeAuthMFATransporting) {
-        self.transport = transport
-    }
 
     func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation {
         if let qrCode = parameters.qrCode {
@@ -77,7 +73,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
     }
 
     func deviceToken(_ data: Data, environment: MSALNativeAuthMFAAPNsEnvironment) throws -> String {
-        try MSALNativeAuthMFAProof.token(data, environment: environment)
+        try MSALNativeAuthSASProof.token(data, environment: environment)
     }
 
     func notification(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASNotification? {
@@ -126,7 +122,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         ])
         let info = try result.child("activationInfo")
         let secret = try requiredText(info, "OathTokenSecretKey")
-        _ = try MSALNativeAuthMFAProof.validation(secret: secret, counter: 0)
+        _ = try MSALNativeAuthSASProof.validation(secret: secret, counter: 0)
         return try MSALNativeAuthSASActivationResult(
             username: requiredText(info, "Username"), secret: secret, confirmationCode: requiredText(info, "ConfirmationCode"),
             tenantId: identifier(info, "TenantId"), objectId: identifier(info, "AzureObjectId"),
@@ -186,7 +182,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
             XML(name: "accounts", children: [XML(name: "account", children: [
                 XML(name: "azureObjectId", text: account.objectId), XML(name: "azureTenantId", text: account.tenantId),
                 XML(name: "groupKey", text: account.groupKey),
-                XML(name: "oathCode", text: try MSALNativeAuthMFAProof.validation(secret: account.secret, counter: counter)),
+                XML(name: "oathCode", text: try MSALNativeAuthSASProof.validation(secret: account.secret, counter: counter)),
                 XML(name: "phoneAppDetailId", text: account.id), XML(name: "username", text: account.username)
             ])]),
             XML(name: "newDeviceToken", text: token),
@@ -247,7 +243,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         if let account {
             try validateBinding(account)
             guard let counter else { throw Failure.invalidSession }
-            proof = try MSALNativeAuthMFAProof.validation(secret: account.secret, counter: counter)
+            proof = try MSALNativeAuthSASProof.validation(secret: account.secret, counter: counter)
         } else {
             guard counter == nil else { throw Failure.invalidSession }
             proof = ""
@@ -277,10 +273,12 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
             encoded: requiredText(info, "userCredentialPolicy"), allowsDeviceBasedPush: true
         )
         guard policy.requiresNumberMatching else { throw Failure.unsupportedPolicy }
+        guard let hash = (Data(token.utf8) as NSData).msidSHA256(),
+              let tokenDigest = (hash as NSData).msidHexString() else { throw Failure.invalidResponse }
         let serverContext = ChallengeContext(
             guid: guid, registrationId: registrationId, tenantId: tenantId, objectId: objectId,
             sasSessionId: sessionId, counter: serverCounter, endpoint: endpoint,
-            tokenDigest: MSALNativeAuthMFAProof.digest(token)
+            tokenDigest: tokenDigest
         )
         return try MSALNativeAuthSASAuthenticationResult(
             guid: guid, registrationId: registrationId, tenantId: tenantId, objectId: objectId,
@@ -353,12 +351,14 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         } catch {
             throw Failure.invalidSession
         }
+        guard let hash = (Data(token.utf8) as NSData).msidSHA256(),
+              let tokenDigest = (hash as NSData).msidHexString() else { throw Failure.invalidResponse }
         guard UUID(uuidString: stored.guid) != nil, stored.guid == challenge.guid,
               stored.registrationId == challenge.registrationId, stored.registrationId == account.id,
               stored.tenantId == challenge.tenantId, stored.tenantId == account.tenantId.lowercased(),
               stored.objectId == challenge.objectId, stored.objectId == account.objectId.lowercased(),
               !stored.sasSessionId.isEmpty, stored.endpoint == endpoint,
-              stored.tokenDigest == MSALNativeAuthMFAProof.digest(token) else { throw Failure.invalidSession }
+              stored.tokenDigest == tokenDigest else { throw Failure.invalidSession }
         // The counter belongs to the retrieved challenge, not the device clock. Do not fabricate appState/integrity evidence.
         return [
             context(guid: stored.guid, token: token, proof: "", needsDos: false),
@@ -460,7 +460,9 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         )
         // SOAPAction and installation-proof headers are not defined by the EEID binding; do not guess their values.
         let request = try request(endpoint: endpoint, body: envelope, route: .activation)
-        let response = try parse(await transport.send(request, endpointPolicy: Route.activation))
+        let response = try parse(await MSALNativeAuthMFAHttpRequest.send(
+            request, validate: Route.activation.validate, acceptsEmptyResponse: Route.activation.acceptsEmptyResponse
+        ))
         guard response.name == "Envelope" else { throw Failure.invalidResponse }
         let body = try response.child("Body")
         if body.children.contains(where: { $0.name == "Fault" }) {
@@ -491,7 +493,9 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         var request = try request(endpoint: endpoint, body: body, route: .phoneApp)
         request.setValue(operation, forHTTPHeaderField: "x-ms-mac-action")
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-        let result = try parse(await transport.send(request, endpointPolicy: Route.phoneApp))
+        let result = try parse(await MSALNativeAuthMFAHttpRequest.send(
+            request, validate: Route.phoneApp.validate, acceptsEmptyResponse: Route.phoneApp.acceptsEmptyResponse
+        ))
         guard result.name == "pfpMessage", result.attributes["version"] == "1.6" else { throw Failure.invalidResponse }
         let response = try result.child("response")
         let status = try response.child("status")
@@ -522,7 +526,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         return request
     }
 
-    private enum Route: MSALNativeAuthMFARequestPolicy {
+    private enum Route: Sendable {
         case activation
         case phoneApp
 

@@ -36,22 +36,17 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
     private typealias Failure = MSALNativeAuthMFAError.Reason
     private typealias Policy = MSALNativeAuthMFAEndpoint.Policy
 
-    private let transport: any MSALNativeAuthMFATransporting
     private let namespace = "http://www.phonefactor.com/PfPaWs"
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     private var counter: String { String(UInt64(Date().timeIntervalSince1970 / 30)) }
     private var osVersion: String { ProcessInfo.processInfo.operatingSystemVersionString }
-
-    init(transport: any MSALNativeAuthMFATransporting) {
-        self.transport = transport
-    }
 
     func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation {
         try parameters.validatedActivation()
     }
 
     func deviceToken(_ data: Data, environment: MSALNativeAuthMFAAPNsEnvironment) throws -> String {
-        try MSALNativeAuthMFAProof.token(data, environment: environment)
+        try MSALNativeAuthSASProof.token(data, environment: environment)
     }
 
     func notification(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASNotification? {
@@ -132,7 +127,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
                     XML(name: "azureObjectId", text: account.objectId),
                     XML(name: "azureTenantId", text: account.tenantId),
                     XML(name: "phoneAppDetailId", text: account.id),
-                    XML(name: "oathCode", text: try MSALNativeAuthMFAProof.validation(secret: account.secret, counter: counter))
+                    XML(name: "oathCode", text: try MSALNativeAuthSASProof.validation(secret: account.secret, counter: counter))
                 ])
             ])
         ], headers: headers(account))
@@ -169,7 +164,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
     ) async throws -> MSALNativeAuthSASAuthenticationResult {
         let proof: String
         if let account, let counter {
-            proof = try MSALNativeAuthMFAProof.validation(secret: account.secret, counter: counter)
+            proof = try MSALNativeAuthSASProof.validation(secret: account.secret, counter: counter)
         } else {
             proof = ""
         }
@@ -277,7 +272,9 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         )
         var request = try request(endpoint: endpoint, body: envelope, endpointPolicy: .activation)
         request.setValue(namespace + "/" + operation, forHTTPHeaderField: "SOAPAction")
-        let response = try XML.parse(await transport.send(request, endpointPolicy: Policy.activation))
+        let response = try XML.parse(await MSALNativeAuthMFAHttpRequest.send(
+            request, validate: Policy.activation.validate, acceptsEmptyResponse: Policy.activation.acceptsEmptyResponse
+        ))
         let body = try response.child("Body")
         if body.children.contains(where: { $0.name == "Fault" }) {
             throw Failure.serviceFailure(operation: operation, code: "SOAPFault")
@@ -322,7 +319,9 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         var request = try request(endpoint: endpoint, body: body, endpointPolicy: .phoneApp)
         request.setValue(operation, forHTTPHeaderField: "x-ms-mac-action")
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-        let result = try XML.parse(await transport.send(request, endpointPolicy: Policy.phoneApp))
+        let result = try XML.parse(await MSALNativeAuthMFAHttpRequest.send(
+            request, validate: Policy.phoneApp.validate, acceptsEmptyResponse: Policy.phoneApp.acceptsEmptyResponse
+        ))
         let response = try result.child("response")
         guard try response.child("status").attributes["disposition"] == "success" else {
             throw Failure.serviceFailure(operation: operation, code: "Rejected")

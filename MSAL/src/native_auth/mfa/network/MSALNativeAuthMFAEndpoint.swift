@@ -28,7 +28,7 @@
 import Foundation
 
 internal enum MSALNativeAuthMFAEndpoint {
-    enum Policy: MSALNativeAuthMFARequestPolicy {
+    enum Policy: Sendable {
         case activation
         case phoneApp
         case graphDeletion

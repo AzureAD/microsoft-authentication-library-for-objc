@@ -43,23 +43,22 @@ public final class MSALNativeAuthMFAManager: Sendable {
     /// Use one shared manager for the hosting app's enrollment, APNs callbacks and session operations.
     /// Enrollment derives device metadata internally; no device name is supplied by the host.
     public init() {
-        let transport = MSALNativeAuthMFATransport()
-        sasClient = MSALNativeAuthSASLegacyClient(transport: transport)
+        sasClient = MSALNativeAuthSASLegacyClient()
         service = MSALNativeAuthMFAService(
-            sasClient: sasClient, graphClient: MSALNativeAuthMFAGraphClient(transport: transport),
+            sasClient: sasClient, graphClient: MSALNativeAuthMFAGraphClient(),
             storage: MSALNativeAuthMFAKeychain(storageType: .legacy)
         )
     }
 
     internal init(
         sasClient: any MSALNativeAuthSASClient,
-        transport: any MSALNativeAuthMFATransporting,
+        graphClient: any MSALNativeAuthMFAGraphDeleting,
         storage: any MSALNativeAuthMFAStoring,
         deviceNameProvider: (@Sendable () -> String?)? = nil
     ) {
         self.sasClient = sasClient
         service = MSALNativeAuthMFAService(
-            sasClient: sasClient, graphClient: MSALNativeAuthMFAGraphClient(transport: transport),
+            sasClient: sasClient, graphClient: graphClient,
             storage: storage, deviceNameProvider: deviceNameProvider
         )
     }
