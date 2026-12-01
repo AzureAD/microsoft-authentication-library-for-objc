@@ -45,20 +45,19 @@ public final class MSALNativeAuthMFAManager: Sendable {
     public init() {
         sasClient = MSALNativeAuthSASLegacyClient()
         service = MSALNativeAuthMFAService(
-            sasClient: sasClient, graphClient: MSALNativeAuthMFAGraphClient(),
+            sasClient: sasClient,
             storage: MSALNativeAuthMFAKeychain()
         )
     }
 
     internal init(
         sasClient: any MSALNativeAuthSASClient,
-        graphClient: any MSALNativeAuthMFAGraphDeleting,
         storage: any MSALNativeAuthMFAStoring,
         deviceNameProvider: (@Sendable () -> String?)? = nil
     ) {
         self.sasClient = sasClient
         service = MSALNativeAuthMFAService(
-            sasClient: sasClient, graphClient: graphClient,
+            sasClient: sasClient,
             storage: storage, deviceNameProvider: deviceNameProvider
         )
     }
@@ -200,17 +199,15 @@ public final class MSALNativeAuthMFAManager: Sendable {
 
     private func perform<Value: Sendable>(_ operation: @Sendable () async throws -> Value) async throws -> Value {
         let correlationId = UUID()
-        return try await MSALNativeAuthMFARequestContext.$correlationId.withValue(correlationId) {
-            do {
-                guard sasClient.isImplemented else { throw MSALNativeAuthMFAError.Reason.sasClientUnavailable }
-                return try await operation()
-            } catch let error as MSALNativeAuthMFAProviderFailure {
-                throw error.underlying
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
-            }
+        do {
+            guard sasClient.isImplemented else { throw MSALNativeAuthMFAError.Reason.sasClientUnavailable }
+            return try await operation()
+        } catch let error as MSALNativeAuthMFAProviderFailure {
+            throw error.underlying
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
         }
     }
 }
