@@ -704,6 +704,14 @@
     
     NSDictionary *schemeParams = [authenticationScheme getSchemeParameters:self.popManager];
     MSIDAuthenticationScheme *msidAuthScheme = [authenticationScheme createMSIDAuthenticationSchemeWithParams:schemeParams];
+    if (authenticationScheme.scheme == MSALAuthSchemeDPoP && !msidAuthScheme)
+    {
+        msidError = MSIDCreateError(MSIDErrorDomain, MSIDErrorInvalidInternalParameter,
+                                    @"Invalid caller-key DPoP scheme or key.",
+                                    nil, nil, nil, parameters.correlationId, nil, YES);
+        block(nil, msidError, nil);
+        return;
+    }
     
     // add known authorities here.
     MSIDRequestParameters *msidParams = [[MSIDRequestParameters alloc] initWithAuthority:requestAuthority
@@ -1006,6 +1014,14 @@
     
     NSDictionary *schemeParams = [authenticationScheme getSchemeParameters:self.popManager];
     MSIDAuthenticationScheme *msidAuthScheme = [authenticationScheme createMSIDAuthenticationSchemeWithParams:schemeParams];
+    if (authenticationScheme.scheme == MSALAuthSchemeDPoP && !msidAuthScheme)
+    {
+        msidError = MSIDCreateError(MSIDErrorDomain, MSIDErrorInvalidInternalParameter,
+                                    @"Invalid caller-key DPoP scheme or key.",
+                                    nil, nil, nil, parameters.correlationId, nil, YES);
+        block(nil, msidError, nil);
+        return;
+    }
     
     MSIDInteractiveTokenRequestParameters *msidParams =
     [[MSIDInteractiveTokenRequestParameters alloc] initWithAuthority:requestAuthority

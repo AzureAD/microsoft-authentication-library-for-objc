@@ -200,6 +200,24 @@ We'd like your thoughts on this library. Please complete [this short survey.](ht
 
 We enthusiastically welcome contributions and feedback. You can clone the repo and start contributing now.
 
+### Caller-key DPoP validation
+
+The existing iOS and macOS test apps include a test-only **DPoP** scheme selector. Add `dpopRequestUrl` (an HTTPS API that validates DPoP) and optionally `dpopHttpMethod` (defaults to `GET`) to an existing test profile. The client requires an SSO Extension advertising `caller_key_dpop_req_cnf_v1` support with the provisional `enable_caller_key_dpop` flight enabled. It keeps the returned access token raw and sends separate `Authorization: DPoP ...` and `DPoP` proof headers; each resource attempt requires a new acquisition. Redirects and automatic nonce retries are not supported by this validation helper. Resource HTTP status is displayed without logging tokens, proofs, or headers.
+
+This is not a public MSAL DPoP constructor or proof API. The validation client reuses its existing RSA PoP key; it does not validate OneAuth's OS-user key discovery or recovery policy. Automatic DPoP URL fallback is disabled until URL receiver capability discovery is agreed. The service-specific `req_cnf` issuance profile, deployed receiver versions, and positive/wrong-key/replay service acceptance must be validated before production enablement; it does not implement RFC 9449 token-endpoint proof acquisition.
+
+#### Manual SSO smoke test
+
+Use approved, provisioned debug client/provider builds containing the companion Broker/Common changes, an active SSO configuration, and a test authority/resource that supports the caller-key issuance profile and enforces DPoP. Unsigned local builds and unit-test flight mocks do not install or enable an SSO provider. Keep signing disabled for local build/unit-test checks.
+
+1. Open `MSAL.xcworkspace` and select the existing `MSAL Test App (Mac)` or `MSAL Test App (iOS)` scheme. Extend a valid profile in `MSALTestAppSettings.m`, or its `MSALAdditionalTestAppSettings.h` override, with the actual HTTPS `dpopRequestUrl` and optional `dpopHttpMethod`. Select the corresponding resource scope and test authority.
+2. To force the gate temporarily, attach Xcode to the active debug SSO receiver, not the MSAL client. For the Mac SSO app the extension target is `MicrosoftSingleSignOnForMacSSOExtension`; attach to the receiver actually selected by the test configuration. Add a symbolic breakpoint on `+[ADBrokerSDKCapabilityConfiguration isCallerKeyDPoPEnabled]`, add the debugger-command action `thread return (BOOL)1`, and enable automatic continuation. Verify the breakpoint resolves after attaching. This overrides only the DPoP gate for that debug session; do not bypass OS protections or change unrelated flights.
+3. In the MSAL test app, select the profile and **DPoP**. On macOS, disable XPC and the pressure test. Acquire interactively. Receiver discovery must advertise `caller_key_dpop_req_cnf_v1=sso_extension`; forcing a flag only in the client cannot substitute for an updated receiver.
+4. After acquisition, the app sends one request to the configured API and displays its HTTP status. Repeat with silent acquisition, then restart the client and repeat. Each acquisition creates a fresh resource proof. Use a compatible endpoint without redirects or nonce-retry requirements; the validation helper does not implement those continuations.
+5. Disable the breakpoint and restart the receiver/client to restore normal ECS behavior. With the flight off, acquisition must fail explicitly rather than fall back to Bearer.
+
+A successful sign-in alone, or a response from an API that does not enforce DPoP, is not binding acceptance. Resource-side wrong-key and replay rejection still require the controlled service/harness; the basic selector does not automate those cases. Do not log or share raw tokens, proofs, or private-key material.
+
 This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/). For more information see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/) or contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additional questions or comments.
 
 ## Security library

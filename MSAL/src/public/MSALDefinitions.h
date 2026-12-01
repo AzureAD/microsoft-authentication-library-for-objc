@@ -301,7 +301,10 @@ typedef NS_ENUM(NSUInteger, MSALAuthScheme)
     /*
         To access pop protected resources, set scheme to Pop
      */
-    MSALAuthSchemePop
+    MSALAuthSchemePop,
+
+    /* Caller-key DPoP projection; availability depends on the receiver profile. */
+    MSALAuthSchemeDPoP
 };
 
 typedef NS_ENUM(NSUInteger, MSALHttpMethod)
