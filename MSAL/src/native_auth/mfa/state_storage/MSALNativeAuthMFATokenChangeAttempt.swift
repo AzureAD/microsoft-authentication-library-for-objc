@@ -29,7 +29,7 @@ import Foundation
 
 /// Durable marker written before starting an APNs token change for one registration.
 ///
-/// The containing state's dictionary supplies the registration ID. The service checks this marker before
+/// The containing state's dictionary supplies the registration ID. The manager checks this marker before
 /// accepting completion and removes it when saving the validated token. A retained marker blocks a new attempt
 /// when the prior remote outcome is unknown, including after a restart. Never log its device token.
 internal struct MSALNativeAuthMFATokenChangeAttempt: Codable, Sendable {

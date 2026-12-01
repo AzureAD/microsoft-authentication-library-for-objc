@@ -30,7 +30,7 @@ import Foundation
 /// Internal persisted state for one server-confirmed MFA registration, not an MSAL token-cache account.
 ///
 /// Created after enrollment confirmation and stored in `MSALNativeAuthMFAStoredState.accounts`.
-/// The service refreshes SAS routing metadata after fetching a challenge and updates the APNs token
+/// The manager refreshes SAS routing metadata after fetching a challenge and updates the APNs token
 /// only after completing token-change validation. Public registration results expose only the ID and display fields.
 ///
 /// Contains credentials and personal data. Never log the record or its encoded representation.

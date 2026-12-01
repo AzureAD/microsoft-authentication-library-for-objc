@@ -29,7 +29,7 @@ import Foundation
 
 /// Synchronous persistence boundary for complete MFA state snapshots.
 ///
-/// The service owns workflow transitions and its in-memory cache; implementations own serialization and
+/// The manager owns workflow transitions and its in-memory cache; implementations own serialization and
 /// protection of credentials and personal data at rest. Storage failures must be surfaced to the caller,
 /// not hidden as an empty state or a successful write.
 internal protocol MSALNativeAuthMFAStoring: Sendable {
@@ -38,7 +38,7 @@ internal protocol MSALNativeAuthMFAStoring: Sendable {
     /// - Throws: A storage access or decoding failure, including unavailable storage.
     func load() throws -> MSALNativeAuthMFAStoredState
 
-    /// Persists a complete snapshot before the service replaces its in-memory state.
+    /// Persists a complete snapshot before the manager replaces its in-memory state.
     /// - Parameter state: Registrations and operation markers to persist together, not a partial update.
     /// - Throws: A storage access or encoding failure, including unavailable storage.
     func save(_ state: MSALNativeAuthMFAStoredState) throws

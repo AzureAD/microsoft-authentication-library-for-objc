@@ -63,7 +63,7 @@ internal extension MSALNativeAuthMFAError {
         case serviceFailure(operation: String, code: String)
 
         /// A definitive enrollment rejection, not an uncertain transport or service-fault outcome.
-        /// Allows the service to reset the appropriate enrollment checkpoint, but still maps to a general error.
+        /// Allows the manager to reset the appropriate enrollment checkpoint, but still maps to a general error.
         case enrollmentRejected(code: String)
 
         /// The selected SAS client is a placeholder rather than an implemented client.

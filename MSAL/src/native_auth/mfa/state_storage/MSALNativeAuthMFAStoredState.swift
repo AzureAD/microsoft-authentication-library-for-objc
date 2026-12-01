@@ -29,14 +29,14 @@ import Foundation
 
 /// Complete persisted snapshot of MFA registrations and durable operation markers.
 ///
-/// The service saves this snapshot before operations whose uncertain remote outcome must block retries.
+/// The manager saves this snapshot before operations whose uncertain remote outcome must block retries.
 /// Active authentication sessions and endpoint-discovery caches remain in memory and are not serialized here.
 /// Contains credentials and personal data through its nested records; never log the snapshot or its encoded form.
 internal struct MSALNativeAuthMFAStoredState: Codable, Sendable {
     /// Server-confirmed registrations, each retaining its own validated APNs token.
     var accounts: [MSALNativeAuthMFAAccountRecord] = []
 
-    /// Latest APNs token supplied to the service, which may not yet be validated for every registration.
+    /// Latest APNs token supplied to the manager, which may not yet be validated for every registration.
     var currentToken: String?
 
     /// Prior APNs token captured from the most recently completed registration token change, used during polling.
