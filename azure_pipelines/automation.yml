@@ -31,11 +31,11 @@ pr: none
 resources:
   repositories:
     # Shared ACES macOS job template (pool + Xcode + tool setup) — source of truth.
-    # TODO: switch ref to 'main' once ameyapat/common-aces-config is merged.
+    # Test the DevModern network demand before the shared-template PR is merged.
     - repository: pipelinesShared
       type: git
       name: IDDP/MSAL-ObjC-Pipelines
-      ref: refs/heads/main
+      ref: refs/heads/fix/aces-devmodern-network
 
 jobs:
 - template: Pipeline YAMLs/shared/aces-macos-job.yml@pipelinesShared
