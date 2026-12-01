@@ -27,12 +27,14 @@
 
 import Foundation
 
-internal struct MSALNativeAuthMFAActivation: Equatable, Sendable {
-    let code: String
-    let endpoint: URL
+/// Placeholder until the shared-network implementation is included.
+internal struct MSALNativeAuthMFAGraphClient: MSALNativeAuthMFAGraphDeleting {
+    func prepareDeletion(for account: MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest {
+        throw MSALNativeAuthMFAError.Reason.networkUnavailable
+    }
 
-    init(code: String, endpoint: URL) {
-        self.code = code
-        self.endpoint = endpoint
+    func deleteRegistration(endpoint: URL, accessToken: String) async throws {
+        try Task.checkCancellation()
+        throw MSALNativeAuthMFAError.Reason.networkUnavailable
     }
 }

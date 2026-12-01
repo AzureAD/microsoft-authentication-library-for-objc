@@ -1,4 +1,4 @@
-// ------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 //
 // Copyright (c) Microsoft Corporation.
 // All rights reserved.
@@ -23,13 +23,16 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 //
-// ------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 
 import Foundation
-import CryptoKit
 
-internal enum MSALNativeAuthMFAProof {
-    static func digest(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
+/// Server-provided SAS destinations indexed by replication scope.
+///
+/// Values remain strings until the SAS client selects and validates a destination through `endpoint(for:in:)`.
+internal struct MSALNativeAuthSASEndpoints: Sendable {
+    /// Default destination supplied by discovery; its use depends on the client's routing rules.
+    let defaultURL: String
+    /// Mapping from replication-scope identifiers to destination strings.
+    let endpoints: [String: String]
 }

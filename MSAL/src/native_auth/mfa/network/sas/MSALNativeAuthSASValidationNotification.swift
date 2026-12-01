@@ -1,4 +1,4 @@
-// ------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 //
 // Copyright (c) Microsoft Corporation.
 // All rights reserved.
@@ -23,23 +23,23 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 //
-// ------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 
 import Foundation
 
-internal protocol MSALNativeAuthMFATransporting: Sendable {
-    func send(_ request: URLRequest, endpointPolicy: any MSALNativeAuthMFARequestPolicy) async throws -> Data
-}
-
-internal protocol MSALNativeAuthMFARequestPolicy: Sendable {
-    func validate(_ request: URLRequest) throws
-    func acceptsEmptyResponse(statusCode: Int) throws -> Bool
-}
-
-/// Placeholder until the shared-network implementation is included.
-internal struct MSALNativeAuthMFATransport: MSALNativeAuthMFATransporting {
-    func send(_ request: URLRequest, endpointPolicy: any MSALNativeAuthMFARequestPolicy) async throws -> Data {
-        try Task.checkCancellation()
-        throw MSALNativeAuthMFAError.Reason.networkUnavailable
-    }
+/// Parsed push fields used to correlate enrollment or token-change validation with a pending operation.
+///
+/// Parsing alone does not establish that the callback belongs to the active operation. The service checks
+/// scenario, routing, and required account metadata before submitting validation to SAS.
+internal struct MSALNativeAuthSASValidationNotification: Sendable {
+    /// Notification identifier used to retrieve enrollment validation.
+    let guid: String
+    /// Callback destination subject to client trust checks and service routing checks.
+    let endpoint: URL
+    /// Explicit validation scenario, or `nil` when it must be inferred from the pending operation.
+    let scenario: MSALNativeAuthSASValidationScenario?
+    /// Server counter required by the service for token-change completion.
+    let counter: UInt64?
+    /// Tenant identifier required to match the pending account for token-change validation.
+    let tenantId: String?
 }
