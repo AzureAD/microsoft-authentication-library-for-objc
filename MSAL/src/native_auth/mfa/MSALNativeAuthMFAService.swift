@@ -43,8 +43,8 @@ import Foundation
 /// interleaving across suspension points, such as a validation push arriving while enrollment is waiting.
 ///
 /// `MSALNativeAuthMFAManager` owns the public API, correlation IDs, and public error mapping. This service owns
-/// orchestration; SAS/Graph clients own network operations, and the storage implementation owns Keychain access.
-/// The Graph collaborator owns cloud-specific request configuration and token checks.
+/// orchestration; SAS clients and Graph requests own network operations, and storage owns Keychain access.
+/// The Graph request owns cloud-specific configuration and token checks immediately before sending.
 /// SAS endpoint-routing cache management remains in this service.
 /// XML serialization, HTTP transport, UI presentation, and notification permission requests are outside its scope.
 // swiftlint:disable:next type_body_length
@@ -76,7 +76,6 @@ internal actor MSALNativeAuthMFAService {
     }
 
     private let sasClient: any MSALNativeAuthSASClient
-    private let graphClient: any MSALNativeAuthMFAGraphDeleting
     private let storage: any MSALNativeAuthMFAStoring
     private let deviceNameProvider: @Sendable () -> String?
     private var state: MSALNativeAuthMFAStoredState?
@@ -95,17 +94,14 @@ internal actor MSALNativeAuthMFAService {
     ///
     /// - Parameters:
     ///   - sasClient: SAS implementation used for enrollment, token updates, routing, and authentication.
-    ///   - graphClient: Graph deletion configuration and request implementation.
     ///   - storage: Persistence for registrations and durable operation markers.
     ///   - deviceNameProvider: Supplies enrollment device metadata; defaults to the device hardware type.
     init(
         sasClient: any MSALNativeAuthSASClient,
-        graphClient: any MSALNativeAuthMFAGraphDeleting,
         storage: any MSALNativeAuthMFAStoring,
         deviceNameProvider: (@Sendable () -> String?)? = nil
     ) {
         self.sasClient = sasClient
-        self.graphClient = graphClient
         self.storage = storage
         self.deviceNameProvider = deviceNameProvider ?? { MSIDDeviceId.deviceHardwareType() }
     }
@@ -139,7 +135,7 @@ internal actor MSALNativeAuthMFAService {
             try finishDeletion(account)
             return
         }
-        let request = try graphClient.prepareDeletion(for: account)
+        let request = try MSALNativeAuthMFAGraphDeletionRequest(account: account)
         let generation = registrationGenerations[registrationId]
         deletingRegistrationId = registrationId
         defer {
@@ -153,14 +149,13 @@ internal actor MSALNativeAuthMFAService {
             throw MSALNativeAuthMFAProviderFailure(underlying: error)
         }
         try Task.checkCancellation()
-        try request.validateToken(result)
         guard validation == nil, !updatingToken,
               !sessions.values.contains(where: { $0.account.id == registrationId && $0.submitting }) else {
             throw Failure.operationInProgress
         }
         guard generation == registrationGenerations[registrationId] else { throw Failure.unknownAccount }
         deletionSubmitted = true
-        try await graphClient.deleteRegistration(endpoint: request.endpoint, accessToken: result.accessToken)
+        try await request.send(tokenResult: result)
         // A confirmed remote deletion must invalidate sessions even if the local save fails or the caller cancels.
         remotelyDeletedRegistrationIds.insert(account.id)
         registrationGenerations[account.id] = UUID()

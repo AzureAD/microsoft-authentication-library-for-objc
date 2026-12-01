@@ -37,9 +37,19 @@ internal enum MSALNativeAuthMFAHttpRequest {
     ) async throws -> Data {
         try Task.checkCancellation()
         try validate(request)
-        let operation = try MSALNativeAuthMFAHttpOperation(
-            request: request, acceptsEmptyResponse: acceptsEmptyResponse
+        let httpRequest = MSIDHttpRequest()
+        try configure(
+            httpRequest, urlRequest: request, acceptsEmptyResponse: acceptsEmptyResponse
         )
+        return try await send(httpRequest)
+    }
+
+    /// Executes a configured request without moving a caller-owned mutable request out of its actor.
+    static func send(
+        _ request: MSIDHttpRequest,
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> Data {
+        let operation = MSALNativeAuthMFAHttpOperation(request: request)
         defer { operation.cancel() }
         do {
             return try await withTaskCancellationHandler {
@@ -65,16 +75,11 @@ internal enum MSALNativeAuthMFAHttpRequest {
             throw MSALNativeAuthMFAError.Reason.transportFailure
         }
     }
-}
 
-/// Configured once before sending. Cancellation only invalidates its dedicated, thread-safe URL session;
-/// it never mutates the request or cancels another MFA operation.
-private final class MSALNativeAuthMFAHttpOperation: @unchecked Sendable {
-    private let request: MSIDHttpRequest
-    private let sessionManager: MSIDURLSessionManager
-
-    init(
-        request urlRequest: URLRequest,
+    /// Installs the shared serializers, cancellation-compatible session and non-retrying error handler.
+    static func configure(
+        _ request: MSIDHttpRequest,
+        urlRequest: URLRequest,
         acceptsEmptyResponse: @escaping @Sendable (HTTPURLResponse) throws -> Bool
     ) throws {
         let configuration = URLSessionConfiguration.ephemeral
@@ -90,11 +95,9 @@ private final class MSALNativeAuthMFAHttpOperation: @unchecked Sendable {
         guard let manager = MSIDURLSessionManager(configuration: configuration, delegate: delegate, delegateQueue: nil) else {
             throw MSALNativeAuthMFAError.Reason.transportFailure
         }
-        sessionManager = manager
         let context = MSIDBasicContext()
         context.correlationId = urlRequest.value(forHTTPHeaderField: "client-request-id").flatMap(UUID.init(uuidString:))
             ?? MSALNativeAuthMFARequestContext.correlationId ?? UUID()
-        request = MSIDHttpRequest()
         request.sessionManager = manager
         request.context = context
         request.urlRequest = urlRequest
@@ -107,6 +110,18 @@ private final class MSALNativeAuthMFAHttpOperation: @unchecked Sendable {
         request.requestSerializer = MSALNativeAuthMFARawRequestSerializer()
         request.responseSerializer = MSALNativeAuthMFARawResponseSerializer(acceptsEmptyResponse: acceptsEmptyResponse)
         request.errorHandler = MSALNativeAuthMFAHttpErrorHandler()
+    }
+}
+
+/// Configured before sending. Only the originating task starts the request; cancellation touches
+/// its dedicated, thread-safe URL session, never the request or another MFA operation.
+private final class MSALNativeAuthMFAHttpOperation: @unchecked Sendable {
+    private let request: MSIDHttpRequest
+    private let sessionManager: MSIDURLSessionManager
+
+    init(request: MSIDHttpRequest) {
+        self.request = request
+        sessionManager = request.sessionManager
     }
 
     func start(completion: @escaping MSIDHttpRequestDidCompleteBlock) {
