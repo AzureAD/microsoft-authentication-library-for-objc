@@ -28,10 +28,7 @@
 import Foundation
 import CryptoKit
 
-internal enum MSALNativeAuthMFAProof {
-    static func digest(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
+internal enum MSALNativeAuthSASProof {
     static func validation(secret: String, counter: UInt64) throws -> String {
         guard !secret.isEmpty else { throw MSALNativeAuthMFAError.Reason.missingSecretKey }
         let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".utf8)

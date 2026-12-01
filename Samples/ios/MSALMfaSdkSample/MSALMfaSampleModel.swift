@@ -515,8 +515,8 @@ final class MSALMfaSampleModel: ObservableObject
                 guard self.challengeOperation == operation, !Task.isCancelled else { return }
                 if error.isInvalidCode
                 {
-                    // Only this SDK classification permits retrying the original prompt.
-                    self.challengePrompt = prompt
+                    // Retry the same SDK session with a fresh alert presentation identity.
+                    self.challengePrompt = ChallengePrompt(session: prompt.session)
                     self.challengeStatus = .invalidNumber
                     return
                 }
