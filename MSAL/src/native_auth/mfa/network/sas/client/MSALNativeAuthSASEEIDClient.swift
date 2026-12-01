@@ -461,7 +461,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         // SOAPAction and installation-proof headers are not defined by the EEID binding; do not guess their values.
         let request = try request(endpoint: endpoint, body: envelope, route: .activation)
         let response = try parse(await MSALNativeAuthMFAHttpRequest.send(
-            request, validate: Route.activation.validate, acceptsEmptyResponse: Route.activation.acceptsEmptyResponse
+            request, validate: Route.activation.validate, acceptsEmptyResponse: { try Route.activation.acceptsEmptyResponse($0) }
         ))
         guard response.name == "Envelope" else { throw Failure.invalidResponse }
         let body = try response.child("Body")
@@ -494,7 +494,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         request.setValue(operation, forHTTPHeaderField: "x-ms-mac-action")
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         let result = try parse(await MSALNativeAuthMFAHttpRequest.send(
-            request, validate: Route.phoneApp.validate, acceptsEmptyResponse: Route.phoneApp.acceptsEmptyResponse
+            request, validate: Route.phoneApp.validate, acceptsEmptyResponse: { try Route.phoneApp.acceptsEmptyResponse($0) }
         ))
         guard result.name == "pfpMessage", result.attributes["version"] == "1.6" else { throw Failure.invalidResponse }
         let response = try result.child("response")

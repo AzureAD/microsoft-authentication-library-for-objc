@@ -147,11 +147,11 @@ private final class MSALNativeAuthMFARawResponseSerializer: NSObject, MSIDRespon
 
     func responseObject(for response: HTTPURLResponse?, data: Data?, context: MSIDRequestContext?) throws -> Any {
         guard let response else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+        if try acceptsEmptyResponse(response) { return MSALNativeAuthMFAHttpResponse(data: Data()) }
         // CommonCore buffers first: this bounds parsing input, not download-time memory consumption.
         guard response.expectedContentLength <= 1_048_576, (data?.count ?? 0) <= 1_048_576 else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
-        if try acceptsEmptyResponse(response) { return MSALNativeAuthMFAHttpResponse(data: Data()) }
         guard let data else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
         return MSALNativeAuthMFAHttpResponse(data: data)
     }
