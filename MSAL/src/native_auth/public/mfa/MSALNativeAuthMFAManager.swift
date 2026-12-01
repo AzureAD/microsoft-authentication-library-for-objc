@@ -45,20 +45,19 @@ public final class MSALNativeAuthMFAManager: Sendable {
     public init() {
         sasClient = MSALNativeAuthSASLegacyClient()
         service = MSALNativeAuthMFAService(
-            sasClient: sasClient, graphClient: MSALNativeAuthMFAGraphClient(),
+            sasClient: sasClient,
             storage: MSALNativeAuthMFAKeychain()
         )
     }
 
     internal init(
         sasClient: any MSALNativeAuthSASClient,
-        graphClient: any MSALNativeAuthMFAGraphDeleting,
         storage: any MSALNativeAuthMFAStoring,
         deviceNameProvider: (@Sendable () -> String?)? = nil
     ) {
         self.sasClient = sasClient
         service = MSALNativeAuthMFAService(
-            sasClient: sasClient, graphClient: graphClient,
+            sasClient: sasClient,
             storage: storage, deviceNameProvider: deviceNameProvider
         )
     }
