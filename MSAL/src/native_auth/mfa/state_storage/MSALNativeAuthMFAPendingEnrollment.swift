@@ -27,13 +27,33 @@
 
 import Foundation
 
+/// Persisted checkpoint for an enrollment that has not yet been saved as a confirmed registration.
+///
+/// Written before activation so an interrupted request cannot be retried as if it never reached SAS.
+/// Saved activation and validation results allow continuation only for matching input and APNs token;
+/// missing activation or an outstanding confirmation is treated as an unknown outcome rather than retried.
+/// Contains activation credentials and personal data; never log the checkpoint or its encoded representation.
 internal struct MSALNativeAuthMFAPendingEnrollment: Codable, Sendable {
+    /// Local operation ID tying validation callbacks and state updates to this enrollment attempt.
     let id: UUID
+
+    /// Hex-encoded SHA-256 of the activation endpoint, newline, and activation code, used to match retry input.
     let inputDigest: String
+
+    /// APNs token used for activation; continuation requires the same token.
     let token: String
+
+    /// Saved activation response, including credentials; nil means activation has no durably recorded result.
     var activation: MSALNativeAuthSASActivationResult?
+
+    /// Saved enrollment push-validation response, reusable with `validationEndpoint` when resuming.
     var validation: MSALNativeAuthSASValidationResult?
+
+    /// SAS endpoint associated with the saved validation response.
     var validationEndpoint: URL?
+
+    /// Set and persisted before confirmation is sent, blocking retries if its outcome is uncertain.
+    /// A definitive confirmation rejection clears this flag; successful enrollment removes the checkpoint.
     var confirming = false
 
     enum CodingKeys: String, CodingKey {

@@ -27,12 +27,18 @@
 
 import Foundation
 
-/// Placeholder until the state-storage implementation is included.
+/// Fail-closed storage placeholder used until the concrete Keychain implementation is included.
+///
+/// Performs no Keychain access and retains no state. Both operations throw rather than allowing workflows
+/// to proceed without durable registration and replay-protection state.
 internal struct MSALNativeAuthMFAKeychain: MSALNativeAuthMFAStoring {
+    /// Always throws `storageUnavailable`; no persisted state is read.
     func load() throws -> MSALNativeAuthMFAStoredState {
         throw MSALNativeAuthMFAError.Reason.storageUnavailable
     }
 
+    /// Always throws `storageUnavailable`; the supplied snapshot is not persisted.
+    /// - Parameter state: The snapshot that would be saved by the concrete storage implementation.
     func save(_ state: MSALNativeAuthMFAStoredState) throws {
         throw MSALNativeAuthMFAError.Reason.storageUnavailable
     }

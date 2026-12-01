@@ -27,18 +27,52 @@
 
 import Foundation
 
+/// Internal persisted state for one server-confirmed MFA registration, not an MSAL token-cache account.
+///
+/// Created after enrollment confirmation and stored in `MSALNativeAuthMFAStoredState.accounts`.
+/// The service refreshes SAS routing metadata after fetching a challenge and updates the APNs token
+/// only after completing token-change validation. Public registration results expose only the ID and display fields.
+///
+/// Contains credentials and personal data. Never log the record or its encoded representation.
+/// `Codable` provides serialization, not encryption; protection at rest is the storage implementation's responsibility.
 internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable {
+    /// Server-issued authentication-method registration ID, distinct from the user's directory object ID.
     var id: String
+
+    /// Account display name returned by enrollment validation.
     var name: String
+
+    /// Username returned by activation; also used when matching pending authentication to this registration.
     var username: String
+
+    /// Shared secret returned by activation, used to generate SAS OATH validation proofs.
     var secret: String
+
+    /// Opaque SAS value checked alongside registration ID and username when matching pending authentication.
     var groupKey: String
+
+    /// Directory tenant containing the registered user.
     var tenantId: String
+
+    /// User's directory object ID within `tenantId`, used with the registration ID for identity checks and Graph deletion.
     var objectId: String
+
+    /// Last SAS endpoint associated with enrollment validation or challenge retrieval; also seeds endpoint discovery.
     var endpoint: URL
+
+    /// Server-provided scope used to select a discovered SAS endpoint; initially empty until challenge retrieval.
     var replicationScope: String
+
+    /// Server-provided SAS routing-header value; empty until supplied by a challenge response.
     var routingHint: String
+
+    /// Server-provided tenant country code for SAS routing, not a device locale; empty when unavailable.
     var countryCode: String
+
+    /// APNs device token validated for this registration, not an OAuth access token.
+    /// May differ from the current device token while a per-registration token change is pending.
     var activatedToken: String
+
+    /// Opaque SAS anti-abuse value returned by validation or challenge retrieval and sent when polling for authentication.
     var dosPreventer: String
 }

@@ -27,7 +27,15 @@
 
 import Foundation
 
+/// Durable marker written before starting an APNs token change for one registration.
+///
+/// The containing state's dictionary supplies the registration ID. The service checks this marker before
+/// accepting completion and removes it when saving the validated token. A retained marker blocks a new attempt
+/// when the prior remote outcome is unknown, including after a restart. Never log its device token.
 internal struct MSALNativeAuthMFATokenChangeAttempt: Codable, Sendable {
+    /// Locally generated operation ID used to reject completion from a different attempt.
     let id: UUID
+
+    /// Target APNs token awaiting validation, not an OAuth access token.
     let token: String
 }
