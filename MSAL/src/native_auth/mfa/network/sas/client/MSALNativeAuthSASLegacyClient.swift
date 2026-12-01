@@ -273,7 +273,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         var request = try request(endpoint: endpoint, body: envelope, endpointPolicy: .activation)
         request.setValue(namespace + "/" + operation, forHTTPHeaderField: "SOAPAction")
         let response = try XML.parse(await MSALNativeAuthMFAHttpRequest.send(
-            request, validate: Policy.activation.validate, acceptsEmptyResponse: Policy.activation.acceptsEmptyResponse
+            request, validate: Policy.activation.validate, acceptsEmptyResponse: { try Policy.activation.acceptsEmptyResponse($0) }
         ))
         let body = try response.child("Body")
         if body.children.contains(where: { $0.name == "Fault" }) {
@@ -320,7 +320,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         request.setValue(operation, forHTTPHeaderField: "x-ms-mac-action")
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         let result = try XML.parse(await MSALNativeAuthMFAHttpRequest.send(
-            request, validate: Policy.phoneApp.validate, acceptsEmptyResponse: Policy.phoneApp.acceptsEmptyResponse
+            request, validate: Policy.phoneApp.validate, acceptsEmptyResponse: { try Policy.phoneApp.acceptsEmptyResponse($0) }
         ))
         let response = try result.child("response")
         guard try response.child("status").attributes["disposition"] == "success" else {

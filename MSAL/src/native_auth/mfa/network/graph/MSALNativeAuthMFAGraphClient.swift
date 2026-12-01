@@ -41,7 +41,7 @@ internal struct MSALNativeAuthMFAGraphClient: MSALNativeAuthMFAGraphDeleting {
         _ = try await MSALNativeAuthMFAHttpRequest.send(
             request,
             validate: MSALNativeAuthMFAEndpoint.Policy.graphDeletion.validate,
-            acceptsEmptyResponse: MSALNativeAuthMFAEndpoint.Policy.graphDeletion.acceptsEmptyResponse
+            acceptsEmptyResponse: { try MSALNativeAuthMFAEndpoint.Policy.graphDeletion.acceptsEmptyResponse($0) }
         )
     }
 }
