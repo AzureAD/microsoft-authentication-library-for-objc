@@ -26,13 +26,24 @@
 // ------------------------------------------------------------------------------
 
 import Foundation
+@_implementationOnly import MSAL_Private
 
-/// Graph deletion request shape; token checks require the shared-network implementation.
-internal struct MSALNativeAuthMFAGraphDeletionRequest: Sendable {
-    let endpoint: URL
+/// Fail-closed request placeholder. Configuration, token validation and execution arrive in the networking layer.
+internal final class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
     let tokenParameters: MSALTokenProviderParameters
 
-    func validateToken(_ result: MSALTokenProviderResult) throws {
+    init(account: MSALNativeAuthMFAAccountRecord) throws {
+        throw MSALNativeAuthMFAError.Reason.networkUnavailable
+    }
+
+    override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {
+        completionBlock?(nil, MSALNativeAuthMFAError.Reason.networkUnavailable)
+    }
+
+    func send(
+        tokenResult: MSALTokenProviderResult,
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws {
         throw MSALNativeAuthMFAError.Reason.networkUnavailable
     }
 }
