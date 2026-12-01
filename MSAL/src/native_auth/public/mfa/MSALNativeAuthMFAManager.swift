@@ -200,17 +200,15 @@ public final class MSALNativeAuthMFAManager: Sendable {
 
     private func perform<Value: Sendable>(_ operation: @Sendable () async throws -> Value) async throws -> Value {
         let correlationId = UUID()
-        return try await MSALNativeAuthMFARequestContext.$correlationId.withValue(correlationId) {
-            do {
-                guard sasClient.isImplemented else { throw MSALNativeAuthMFAError.Reason.sasClientUnavailable }
-                return try await operation()
-            } catch let error as MSALNativeAuthMFAProviderFailure {
-                throw error.underlying
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
-            }
+        do {
+            guard sasClient.isImplemented else { throw MSALNativeAuthMFAError.Reason.sasClientUnavailable }
+            return try await operation()
+        } catch let error as MSALNativeAuthMFAProviderFailure {
+            throw error.underlying
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
         }
     }
 }
