@@ -1,3 +1,6 @@
+## [2.19.2]
+* Fix Native Auth V2 to preserve server-returned tenant paths, continuation URLs, and query parameters after the initial authorize-challenge, without injecting the configured test slice into server links. Log authority and test-slice mismatches.
+
 ## [2.19.1]
 * Update IdentityCore to fix a OneAuth duplicate-symbol collision.
 
