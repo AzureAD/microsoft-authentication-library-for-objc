@@ -276,7 +276,7 @@ class PackagingArgumentsTests(unittest.TestCase):
     def test_ci_cleanup_preserves_other_runs_and_handles_unpublished_branches(self):
         for filename in ("pr-validation.yml", "visionos-validation.yml"):
             script = self.pipeline_script(filename, "Cleanup")
-            for state in ("not-initialized", "not-created", "unpublished", "published"):
+            for state in ("not-initialized", "not-created", "unpublished", "untracked", "staged", "published"):
                 with self.subTest(pipeline=filename, state=state):
                     with tempfile.TemporaryDirectory(prefix="MSAL CI cleanup ") as directory:
                         root = Path(directory)
@@ -289,9 +289,8 @@ class PackagingArgumentsTests(unittest.TestCase):
 
                         subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True)
                         subprocess.run(["git", "init", "-q", str(checkout)], check=True)
-                        for name in ("Package.swift", "MSAL.zip"):
-                            (checkout / name).write_text("original")
-                        git("add", "Package.swift", "MSAL.zip")
+                        (checkout / "Package.swift").write_text("original")
+                        git("add", "Package.swift")
                         git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                             "commit", "-qm", "Source")
                         source = git("rev-parse", "HEAD")
@@ -301,12 +300,16 @@ class PackagingArgumentsTests(unittest.TestCase):
                         git("push", "-q", "origin", "HEAD:refs/heads/spm-other-job-temp")
                         git("switch", "--detach", source)
                         branch = "spm-this-job-temp"
-                        if state in ("unpublished", "published"):
+                        if state not in ("not-initialized", "not-created"):
                             git("switch", "-c", branch)
-                        if state == "published":
+                        if state in ("untracked", "staged", "published"):
+                            (checkout / "MSAL.zip").write_text("generated archive")
+                        if state in ("staged", "published"):
                             (checkout / "Package.swift").write_text("temporary package")
+                            git("add", "Package.swift", "MSAL.zip")
+                        if state == "published":
                             git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                                "commit", "-qam", "Publish")
+                                "commit", "-qm", "Publish")
                             git("push", "-q", "origin", branch)
                         (checkout / "Package.swift").write_text("uncommitted generated change")
                         for name in ("NativeAuthSampleAppTemp", "archive", "framework"):
@@ -324,6 +327,7 @@ class PackagingArgumentsTests(unittest.TestCase):
                         self.assertEqual(git("rev-parse", "HEAD"), source)
                         self.assertEqual(git("branch", "--show-current"), "")
                         self.assertEqual(git("status", "--porcelain"), "")
+                        self.assertFalse((checkout / "MSAL.zip").exists())
                         self.assertEqual(git("ls-remote", "--heads", "origin"),
                                          f"{source}\trefs/heads/spm-other-job-temp")
                         self.assertEqual(git("branch", "--list", branch), "")

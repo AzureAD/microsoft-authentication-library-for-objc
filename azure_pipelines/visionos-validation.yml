@@ -170,8 +170,7 @@ jobs:
             set -e
             cd "${BUILD_SOURCESDIRECTORY:?}"
             rm -rf NativeAuthSampleAppTemp archive framework MSAL.zip
-            git -c submodule.recurse=false restore --worktree -- Package.swift MSAL.zip
-            git -c submodule.recurse=false switch --detach "${BUILD_SOURCEVERSION:?}"
+            git -c submodule.recurse=false switch --discard-changes --detach "${BUILD_SOURCEVERSION:?}"
             if [ -n "${BRANCH_NAME:-}" ]; then
               if git show-ref --verify --quiet "refs/heads/$BRANCH_NAME"; then
                 git branch -D "$BRANCH_NAME"
