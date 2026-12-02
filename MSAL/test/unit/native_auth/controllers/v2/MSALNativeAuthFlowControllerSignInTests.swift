@@ -121,7 +121,8 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
                 flowScenario: scenario,
                 correlationId: UUID(),
                 continuationToken: continuationToken,
-                links: links
+                links: links,
+                challengeResponse: jitActivation()
             ),
             controller: sut
         )
@@ -241,7 +242,7 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
             .mfaRequired(continuationToken: "ct-mfa", methods: [smsMethod()]),
             jitRegistration(),
             emailVerificationRequired(),
-            .readyToComplete(continuationToken: "ct-done"),
+            .readyToComplete(continuationToken: "ct-done", href: "https://contoso.com/authorize-challenge?dc=server"),
             jitActivation(resendHref: " ")
         ]
         for scenario: MSALNativeAuthFlowScenario in [.signIn, .signUp, .passwordReset] {
@@ -490,7 +491,8 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
         XCTAssertNil(MSALNativeAuthConfigStubs.configuration.capabilities)
         prepareSignInStart(methods: [primaryMethods()[0]])
         parserMock.interactionResponses += [
-            passwordVerificationRequired(), jitRegistration(), jitActivation(), .readyToComplete(continuationToken: "ct-done")
+            passwordVerificationRequired(), jitRegistration(), jitActivation(),
+            .readyToComplete(continuationToken: "ct-done", href: "https://contoso.com/authorize-challenge?dc=server")
         ]
         parserMock.authorizeChallengeResponses.append(.authorizationCode(code: "authorization-code"))
         cacheAccessorMock.expectedMSIDTokenResult = MSIDTokenResult()
@@ -812,12 +814,14 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
     }
 
     // swiftlint:disable:next function_body_length
-    func test_registration_duringSignUpOrPasswordReset_preservesAndResumesOriginalFlow() async throws {
+    func test_registration_duringSignUpOrPasswordReset_waitsForExplicitSignIn() async throws {
+        cacheAccessorMock.expectedMSIDTokenResult = MSIDTokenResult()
         for scenario: MSALNativeAuthFlowScenario in [.signUp, .passwordReset] {
+            parserMock.authorizeChallengeResponses.append(.authorizationCode(code: "auth-code"))
             parserMock.interactionResponses += [
                 jitRegistration(),
                 jitActivation(),
-                .readyToComplete(continuationToken: "ct-done")
+                .readyToComplete(continuationToken: "ct-done", href: "https://contoso.com/authorize-challenge?dc=server")
             ]
             let state = MSALNativeAuthFlowInternalState(
                 continuation: MSALNativeAuthFlowContinuationState(
@@ -854,6 +858,8 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
             XCTAssertEqual(activation.internalState.continuation.submittedAttributes, state.continuation.submittedAttributes)
             XCTAssertEqual(requestProviderMock.enrollApiIdReceived, .telemetryApiIdV2JITChallenge)
 
+            let authorizeCount = parserMock.parseAuthorizeChallengeCallCount
+            let tokenCount = parserMock.parseTokenCallCount
             let resumed = await sut.submitChallenge("123456", state: activation.internalState)
             guard case .actionRequired(let next) = resumed.result else {
                 return XCTFail("Expected the original flow's sign-in continuation")
@@ -866,19 +872,46 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
             XCTAssertEqual(next.internalState.continuation.flowScenario, scenario)
             XCTAssertEqual(resumed.correlationId, state.continuation.correlationId)
             XCTAssertEqual(next.internalState.continuation.continuationToken, "ct-done")
+            XCTAssertEqual(
+                next.internalState.continuation.link(.continue)?.absoluteString,
+                "https://contoso.com/authorize-challenge?dc=server"
+            )
+            XCTAssertEqual(parserMock.parseAuthorizeChallengeCallCount, authorizeCount)
+            XCTAssertEqual(parserMock.parseTokenCallCount, tokenCount)
+
+            let completion = scenario == .signUp
+                ? await sut.signInAfterSignUp(state: next.internalState)
+                : await sut.signInAfterResetPassword(state: next.internalState)
+            guard case .completed = completion.result else {
+                return XCTFail("Expected completion after explicit sign-in")
+            }
+            XCTAssertEqual(requestProviderMock.authorizeChallengeContinueHref, "https://contoso.com/authorize-challenge?dc=server")
+            XCTAssertEqual(completion.scenario, scenario)
+            XCTAssertEqual(completion.correlationId, state.continuation.correlationId)
+            XCTAssertEqual(parserMock.parseAuthorizeChallengeCallCount, authorizeCount + 1)
+            XCTAssertEqual(parserMock.parseTokenCallCount, tokenCount + 1)
+            XCTAssertEqual(requestProviderMock.authorizeChallengeContinueToken, "ct-done")
             XCTAssertEqual(requestProviderMock.activateTokenReceived, "ct-activate")
+            XCTAssertEqual(requestProviderMock.tokenCode, "auth-code")
+            XCTAssertEqual(requestProviderMock.tokenScopes, [])
+            XCTAssertNil(requestProviderMock.tokenClaimsRequestJson)
+            XCTAssertEqual(resultFactoryMock.makeMSIDConfigurationScopes, state.continuation.scopes)
+            XCTAssertTrue(cacheAccessorMock.validateAndSaveTokensWasCalled)
             XCTAssertFalse(requestProviderMock.challengeCalled)
-            XCTAssertFalse(requestProviderMock.tokenCalled)
+            XCTAssertFalse(requestProviderMock.signInStartCalled)
+            XCTAssertTrue(requestProviderMock.tokenCalled)
         }
     }
 
     // swiftlint:disable:next function_body_length
     func test_submitNewPassword_whenPollRequiresRegistration_enrollsAndActivatesBeforeResumingReset() async throws {
+        cacheAccessorMock.expectedMSIDTokenResult = MSIDTokenResult()
         let methods = [
             (id: "phone:sms:0", type: "phone", contact: "+15555550100"),
             (id: "email:email:1", type: "email", contact: "test@example.com")
         ]
         for (index, method) in methods.enumerated() {
+            parserMock.authorizeChallengeResponses.append(.authorizationCode(code: "auth-code"))
             let pollHref = "https://contoso.com/password/id/pollUpdate?dc=test"
             let activateHref = "https://contoso.com/\(method.type)/id/activate?dc=test"
             parserMock.interactionResponses += [
@@ -891,7 +924,7 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
                     sentTo: method.contact,
                     codeLength: 6
                 ),
-                .readyToComplete(continuationToken: "ct-done")
+                .readyToComplete(continuationToken: "ct-done", href: "https://contoso.com/authorize-challenge?dc=server")
             ]
             let state = MSALNativeAuthFlowInternalState(
                 continuation: MSALNativeAuthFlowContinuationState(
@@ -952,13 +985,26 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
             XCTAssertEqual(requestProviderMock.activateHrefReceived, activateHref)
             XCTAssertEqual(requestProviderMock.pollHrefsReceived.count, index + 1)
             XCTAssertEqual(parserMock.parseInteractionCallCount, (index + 1) * 4)
+            XCTAssertEqual(parserMock.parseAuthorizeChallengeCallCount, index)
+            XCTAssertEqual(parserMock.parseTokenCallCount, index)
+            let completion = await sut.signInAfterResetPassword(state: signInState.internalState)
+            guard case .completed = completion.result else {
+                return XCTFail("Expected completion after explicit sign-in")
+            }
+            XCTAssertEqual(completion.scenario, .passwordReset)
+            XCTAssertEqual(completion.correlationId, state.continuation.correlationId)
+            XCTAssertEqual(requestProviderMock.authorizeChallengeContinueToken, "ct-done")
+            XCTAssertEqual(parserMock.parseTokenCallCount, index + 1)
             XCTAssertFalse(requestProviderMock.challengeCalled)
-            XCTAssertFalse(requestProviderMock.tokenCalled)
+            XCTAssertFalse(requestProviderMock.signInStartCalled)
+            XCTAssertTrue(requestProviderMock.tokenCalled)
+            XCTAssertTrue(cacheAccessorMock.validateAndSaveTokensWasCalled)
+            XCTAssertEqual(resultFactoryMock.makeMSIDConfigurationScopes, state.continuation.scopes)
         }
     }
 
     // swiftlint:disable:next function_body_length
-    func test_submitNewPassword_whenPollRequiresMFA_verifiesSMSAndCompletesFlow() async throws {
+    func test_submitNewPassword_whenPollRequiresMFA_verifiesSMSAndWaitsForSignIn() async throws {
         let challengeHref = "/tenant/api/v2.0/auth/methods/sms/sms-id/challenge?dc=test"
         let verifyHref = "/tenant/api/v2.0/auth/methods/sms/sms-id/verify?dc=test"
         let resolver = MSALNativeAuthV2HrefURLResolver(config: MSALNativeAuthConfigStubs.configuration)
@@ -987,7 +1033,7 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
                 codeLength: 6
             ),
             .error(MSALNativeAuthFlowError(type: .invalidCode)),
-            .readyToComplete(continuationToken: "ct-done")
+            .readyToComplete(continuationToken: "ct-done", href: "https://contoso.com/authorize-challenge?dc=server")
         ]
         parserMock.authorizeChallengeResponses = [.authorizationCode(code: "auth-code")]
         cacheAccessorMock.expectedMSIDTokenResult = MSIDTokenResult()
@@ -1045,10 +1091,21 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
         XCTAssertFalse(requestProviderMock.authorizeChallengeContinueCalled)
         XCTAssertFalse(requestProviderMock.tokenCalled)
 
-        let completed = await sut.submitChallenge("123456", state: mfaState.internalState)
+        let verified = await sut.submitChallenge("123456", state: mfaState.internalState)
+        guard case .actionRequired(let signInState) = verified.result else {
+            return XCTFail("Expected sign-in-after-reset state")
+        }
+        XCTAssertTrue(signInState is MSALNativeAuthSignInAfterResetPasswordState)
+        XCTAssertEqual(signInState.internalState.continuation.continuationToken, "ct-done")
+        XCTAssertEqual(signInState.internalState.continuation.flowScenario, .passwordReset)
+        XCTAssertEqual(verified.correlationId, state.continuation.correlationId)
+        XCTAssertFalse(requestProviderMock.authorizeChallengeContinueCalled)
+        XCTAssertFalse(requestProviderMock.tokenCalled)
+        XCTAssertFalse(cacheAccessorMock.validateAndSaveTokensWasCalled)
 
+        let completed = await sut.signInAfterResetPassword(state: signInState.internalState)
         guard case .completed = completed.result else {
-            return XCTFail("Expected completed password-reset flow")
+            return XCTFail("Expected completed password-reset flow after explicit sign-in")
         }
         XCTAssertEqual(completed.scenario, .passwordReset)
         XCTAssertEqual(completed.correlationId, state.continuation.correlationId)
@@ -1128,7 +1185,7 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
                 codeLength: 8
             ),
             .error(MSALNativeAuthFlowError(type: .invalidCode)),
-            .readyToComplete(continuationToken: "ct-email-done")
+            .readyToComplete(continuationToken: "ct-email-done", href: "https://contoso.com/authorize-challenge?dc=server")
         ]
         parserMock.authorizeChallengeResponses = [.authorizationCode(code: "authorization-code")]
         cacheAccessorMock.expectedMSIDTokenResult = MSIDTokenResult()
@@ -1294,7 +1351,7 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
         parserMock.interactionResponses = [
             .riskVerificationRequired(continuationToken: "ct-risk", riskVerifyHref: "https://contoso.com/risk?dc=test"),
             jitActivation(),
-            .readyToComplete(continuationToken: "ct-done")
+            .readyToComplete(continuationToken: "ct-done", href: "https://contoso.com/authorize-challenge?dc=server")
         ]
         parserMock.authorizeChallengeResponses = [.authorizationCode(code: "code")]
         cacheAccessorMock.expectedMSIDTokenResult = MSIDTokenResult()
@@ -1382,23 +1439,23 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
             correlationId: UUID(),
             errorUri: "https://contoso.com/error"
         )
-        parserMock.interactionResponses = [.error(expected)]
-        let response = await sut.submitChallenge(
-            "000000",
-            state: makeSignInState(
-                links: [.activate: URL(string: "https://contoso.com/activate")!],
-                challengeResponse: jitActivation()
+        for scenario: MSALNativeAuthFlowScenario in [.signIn, .signUp, .passwordReset] {
+            parserMock.interactionResponses.append(.error(expected))
+            let response = await sut.submitChallenge(
+                "000000",
+                state: jitActivationState(scenario: scenario)
             )
-        )
-        guard case .error(let error) = response.result else {
-            return XCTFail("Expected invalid challenge")
+            guard case .error(let error) = response.result else {
+                return XCTFail("Expected invalid challenge")
+            }
+            XCTAssertTrue(error.isInvalidChallenge)
+            XCTAssertFalse(error.isInvalidCode)
+            XCTAssertEqual(error.errorDescription, expected.errorDescription)
+            XCTAssertEqual(error.errorCodes, expected.errorCodes)
+            XCTAssertEqual(error.correlationId, expected.correlationId)
+            XCTAssertEqual(error.errorUri, expected.errorUri)
+            XCTAssertEqual(response.scenario, scenario)
         }
-        XCTAssertTrue(error.isInvalidChallenge)
-        XCTAssertFalse(error.isInvalidCode)
-        XCTAssertEqual(error.errorDescription, expected.errorDescription)
-        XCTAssertEqual(error.errorCodes, expected.errorCodes)
-        XCTAssertEqual(error.correlationId, expected.correlationId)
-        XCTAssertEqual(error.errorUri, expected.errorUri)
         XCTAssertFalse(requestProviderMock.authorizeChallengeContinueCalled)
         XCTAssertFalse(requestProviderMock.tokenCalled)
     }
@@ -1736,15 +1793,19 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
                 channelType: MSALNativeAuthChannelType(value: "password"),
                 codeLength: 0
             ),
-            .readyToComplete(continuationToken: "ct-continue")
+            .readyToComplete(continuationToken: "ct-continue", href: "https://contoso.com/authorize-challenge?dc=server")
         ]
         cacheAccessorMock.expectedMSIDTokenResult = MSIDTokenResult()
 
         let parameters = signInParameters()
         parameters.correlationId = UUID()
-        let claims = "{\"access_token\":{\"acrs\":{\"essential\":true,\"value\":\"c1\"}}}"
+        let claims = MSALNativeAuthTokenResponseFixtures.targetClaims
         parameters.claimsRequest = try XCTUnwrap(MSALClaimsRequest(jsonString: claims, error: nil))
         let expectedClaims = try XCTUnwrap(parameters.claimsRequest?.jsonString())
+        requestProviderMock.onAuthorizeChallengeStart = { parameters.claimsRequest = nil }
+        var tokenJson = MSALNativeAuthV2RequestProviderMock.successfulTokenResponseJson
+        tokenJson["id_token"] = try MSALNativeAuthTokenResponseFixtures.idToken(receipt: "+mc")
+        parserMock.tokenResponses = [.success(try MSALNativeAuthCIAMTokenResponse(jsonDictionary: tokenJson))]
         let startResponse = await sut.signIn(parameters: parameters)
         guard case .actionRequired(let state) = startResponse.result,
               let passwordState = state as? MSALNativeAuthPasswordRequiredState else {
@@ -1777,11 +1838,14 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
         XCTAssertNil(requestProviderMock.tokenClaimsRequestJson)
         XCTAssertEqual(resultFactoryMock.makeMSIDConfigurationScopes, ["scope1", "openid", "profile", "offline_access"])
         XCTAssertTrue(cacheAccessorMock.validateAndSaveTokensWasCalled)
+        XCTAssertEqual(cacheAccessorMock.claimsRequestJsonReceived, expectedClaims)
     }
 
     func test_submitPassword_whenTokenResponseOmitsScopes_usesOriginalScopesForTokenProcessing() async throws {
         requestProviderMock.mockRequest()
-        parserMock.interactionResponses = [.readyToComplete(continuationToken: "ct-complete")]
+        parserMock.interactionResponses = [
+            .readyToComplete(continuationToken: "ct-complete", href: "https://contoso.com/authorize-challenge?dc=server")
+        ]
         parserMock.authorizeChallengeResponses = [.authorizationCode(code: "auth-code")]
         var responseJson = MSALNativeAuthV2RequestProviderMock.successfulTokenResponseJson
         responseJson.removeValue(forKey: "scope")
@@ -1801,6 +1865,43 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
         XCTAssertTrue(cacheAccessorMock.validateAndSaveTokensWasCalled)
         XCTAssertEqual(requestProviderMock.tokenScopes, [])
         XCTAssertNil(requestProviderMock.tokenClaimsRequestJson)
+    }
+
+    func test_submitPassword_cacheFailure_preservesUnderlyingErrorAndCorrelationId() async throws {
+        requestProviderMock.mockRequest()
+        parserMock.interactionResponses = [
+            .readyToComplete(continuationToken: "ct-complete", href: "https://contoso.com/authorize-challenge?dc=server")
+        ]
+        parserMock.authorizeChallengeResponses = [.authorizationCode(code: "auth-code")]
+        let expectedError = NSError(
+            domain: NSCocoaErrorDomain,
+            code: NSFileWriteNoPermissionError,
+            userInfo: [NSLocalizedDescriptionKey: "Cache write denied"]
+        )
+        cacheAccessorMock.validateAndSaveTokensError = expectedError
+        let correlationId = UUID()
+        let state = makeSignInState(
+            links: [.verify: try XCTUnwrap(URL(string: "https://contoso.com/password/verify"))],
+            correlationId: correlationId
+        )
+
+        let response = await sut.submitPassword("password", state: state)
+
+        guard case .error(let error) = response.result else {
+            return XCTFail("Expected cache failure, got \(response.result)")
+        }
+        XCTAssertTrue(cacheAccessorMock.validateAndSaveTokensWasCalled)
+        let underlyingError = try XCTUnwrap(error.underlyingError)
+        XCTAssertEqual(underlyingError.domain, expectedError.domain)
+        XCTAssertEqual(underlyingError.code, expectedError.code)
+        XCTAssertEqual(underlyingError.localizedDescription, expectedError.localizedDescription)
+        XCTAssertEqual(error.correlationId, correlationId)
+        XCTAssertEqual(response.correlationId, correlationId)
+        XCTAssertEqual(response.scenario, .signIn)
+        XCTAssertEqual(error.type, .generalError)
+        XCTAssertEqual(error.errorDescription, "Unable to save tokens to the cache")
+        XCTAssertEqual(requestProviderMock.submitPasswordCallCount, 1)
+        XCTAssertEqual(parserMock.parseTokenCallCount, 1)
     }
 
     func test_signIn_whenAuthorizationChallengeFails_returnsError() async {
@@ -1830,7 +1931,9 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
             XCTAssertFalse(requestProviderMock.tokenCalled)
             try assertErrorTelemetry(expected, apiId: .telemetryApiIdV2SignInStart)
 
-            parserMock.interactionResponses.append(.readyToComplete(continuationToken: "ct-done"))
+            parserMock.interactionResponses.append(
+                .readyToComplete(continuationToken: "ct-done", href: "https://contoso.com/authorize-challenge?dc=server")
+            )
             receivedEvents.removeAll()
             let completionResponse = await sut.submitCode(
                 "123456",
@@ -1850,7 +1953,9 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
     func test_tokenExchange_errorTelemetry_preservesBrowserFallbackSuccess() async throws {
         for type: MSALNativeAuthFlowError.ErrorType in [.browserRequired, .generalError] {
             let expected = MSALNativeAuthFlowError(type: type, correlationId: UUID())
-            parserMock.interactionResponses.append(.readyToComplete(continuationToken: "ct-done"))
+            parserMock.interactionResponses.append(
+                .readyToComplete(continuationToken: "ct-done", href: "https://contoso.com/authorize-challenge?dc=server")
+            )
             parserMock.authorizeChallengeResponses.append(.authorizationCode(code: "auth-code"))
             parserMock.tokenResponses.append(.error(expected))
             receivedEvents.removeAll()
@@ -2183,7 +2288,8 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
 
     func test_submitCode_signIn_happyPath_exchangesTokenAndCompletes() async {
         requestProviderMock.mockRequest()
-        parserMock.interactionResponses = [.readyToComplete(continuationToken: "ct-continue")]
+        let href = "https://nativeauthsample.ciamlogin.com/server-tenant/oauth2/v2.0/authorize-challenge?dc=server&extra=a%2Bb"
+        parserMock.interactionResponses = [.readyToComplete(continuationToken: "ct-continue", href: href)]
         parserMock.authorizeChallengeResponses = [.authorizationCode(code: "auth-code")]
         cacheAccessorMock.expectedMSIDTokenResult = MSIDTokenResult()
         let state = makeSignInState(
@@ -2199,6 +2305,7 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
         }
         XCTAssertTrue(requestProviderMock.verifyCalled)
         XCTAssertEqual(requestProviderMock.verifyHrefReceived, "https://contoso.com/email/verify")
+        XCTAssertEqual(requestProviderMock.authorizeChallengeContinueHref, href)
         XCTAssertEqual(requestProviderMock.tokenCode, "auth-code")
         XCTAssertEqual(requestProviderMock.tokenScopes, [])
         XCTAssertNil(requestProviderMock.tokenClaimsRequestJson)
@@ -2292,7 +2399,9 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
 
     func test_submitPassword_happyPath_exchangesTokenAndCompletes() async {
         requestProviderMock.mockRequest()
-        parserMock.interactionResponses = [.readyToComplete(continuationToken: "ct-continue")]
+        parserMock.interactionResponses = [
+            .readyToComplete(continuationToken: "ct-continue", href: "https://contoso.com/authorize-challenge?dc=server")
+        ]
         parserMock.authorizeChallengeResponses = [.authorizationCode(code: "auth-code")]
         cacheAccessorMock.expectedMSIDTokenResult = MSIDTokenResult()
         let state = makeSignInState(
@@ -2314,9 +2423,41 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
         XCTAssertTrue(requestProviderMock.tokenCalled)
     }
 
+    func test_submitPassword_targetMismatch_isTerminalWithoutEvictionWriteOrRetry() async throws {
+        let receipts: [String?] = [nil, "+all"]
+        for receipt in receipts {
+            parserMock.interactionResponses.append(
+                .readyToComplete(continuationToken: "ct-complete", href: "https://contoso.com/authorize-challenge?dc=server")
+            )
+            parserMock.authorizeChallengeResponses.append(.authorizationCode(code: "auth-code"))
+            var json = MSALNativeAuthV2RequestProviderMock.successfulTokenResponseJson
+            json["id_token"] = try MSALNativeAuthTokenResponseFixtures.idToken(receipt: receipt)
+            parserMock.tokenResponses.append(.success(try MSALNativeAuthCIAMTokenResponse(jsonDictionary: json)))
+            cacheAccessorMock.expectedMSIDTokenResult = MSIDTokenResult()
+            let state = makeSignInState(
+                links: [.verify: URL(string: "https://contoso.com/password/verify")!],
+                claimsRequestJson: MSALNativeAuthTokenResponseFixtures.targetClaims
+            )
+            let requestCount = requestProviderMock.requests.count
+            let response = await sut.submitPassword("password", state: state)
+            guard case .error(let error) = response.result else { return XCTFail("Expected terminal target mismatch") }
+            XCTAssertTrue(error.isGeneralError)
+            XCTAssertFalse(error.isBrowserRequired)
+            XCTAssertEqual(error.underlyingError?.domain, MSALErrorDomain)
+            XCTAssertEqual(error.underlyingError?.userInfo[MSALInternalErrorCodeKey] as? Int,
+                           MSALInternalError.internalErrorAgeAssuranceTargetMismatch.rawValue)
+            XCTAssertEqual(error.correlationId, state.continuation.correlationId)
+            XCTAssertEqual(requestProviderMock.requests.count - requestCount, 3)
+            XCTAssertEqual(cacheAccessorMock.clearCallCount, 0)
+            XCTAssertEqual(cacheAccessorMock.saveCallCount, 0)
+        }
+    }
+
     func test_submitPassword_whenTokenExchangeReturnsMFARequired_returnsGeneralError() async {
         requestProviderMock.mockRequest()
-        parserMock.interactionResponses = [.readyToComplete(continuationToken: "ct-continue")]
+        parserMock.interactionResponses = [
+            .readyToComplete(continuationToken: "ct-continue", href: "https://contoso.com/authorize-challenge?dc=server")
+        ]
         parserMock.authorizeChallengeResponses = [.authorizationCode(code: "auth-code")]
         parserMock.tokenResponses = [.error(MSALNativeAuthFlowError(
             type: .generalError,
@@ -2338,7 +2479,9 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
 
     func test_submitPassword_whenTokenExchangeReturnsGenericError_returnsGeneralError() async {
         requestProviderMock.mockRequest()
-        parserMock.interactionResponses = [.readyToComplete(continuationToken: "ct-continue")]
+        parserMock.interactionResponses = [
+            .readyToComplete(continuationToken: "ct-continue", href: "https://contoso.com/authorize-challenge?dc=server")
+        ]
         parserMock.authorizeChallengeResponses = [.authorizationCode(code: "auth-code")]
         parserMock.tokenResponses = [.error(MSALNativeAuthFlowError(
             type: .generalError,
@@ -2511,7 +2654,7 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
         requestProviderMock.mockRequest()
         parserMock.interactionResponses = [
             passwordVerificationRequired(),
-            .readyToComplete(continuationToken: "ct-continue")
+            .readyToComplete(continuationToken: "ct-continue", href: "https://contoso.com/authorize-challenge?dc=server")
         ]
         parserMock.authorizeChallengeResponses = [.authorizationCode(code: "auth-code")]
         cacheAccessorMock.expectedMSIDTokenResult = MSIDTokenResult()
@@ -2677,7 +2820,7 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
             correlationId: UUID(),
             continuationToken: "ct",
             links: [.method(id: method.id): URL(string: "https://contoso.com/password/challenge")!],
-            challengeResponse: .readyToComplete(continuationToken: "ct")
+            challengeResponse: .readyToComplete(continuationToken: "ct", href: "https://contoso.com/authorize-challenge?dc=server")
         )
         let state = MSALNativeAuthFlowInternalState(continuation: continuation, controller: sut)
 
@@ -2873,7 +3016,9 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
 
     func test_submitChallenge_signIn_happyPath_exchangesTokenAndCompletes() async {
         requestProviderMock.mockRequest()
-        parserMock.interactionResponses = [.readyToComplete(continuationToken: "ct-continue")]
+        parserMock.interactionResponses = [
+            .readyToComplete(continuationToken: "ct-continue", href: "https://contoso.com/authorize-challenge?dc=server")
+        ]
         parserMock.authorizeChallengeResponses = [.authorizationCode(code: "auth-code")]
         cacheAccessorMock.expectedMSIDTokenResult = MSIDTokenResult()
         let state = makeSignInState(links: [.verify: URL(string: "https://contoso.com/email/verify")!], scopes: ["scope1"])

@@ -1107,7 +1107,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
     // SignUp Password
     // Testing SingUpStart -> SingUpChallenge -> SingUpContinue -> SignInToken with Password
     
-    func testSignUpPassword_correlationId_whenSetOnStart_itCascadesToAll() {
+    func testSignUpPassword_correlationId_whenSetOnStart_itCascadesToAll() throws {
         let expectationPasswordStart = expectation(description: "Sign Up Password Start")
         let delegatePasswordStart = SignUpPasswordStartDelegateSpy(expectation: expectationPasswordStart)
         let expectationVerifyCode = expectation(description: "Sign Up Verify Code")
@@ -1133,11 +1133,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
         let expectedUsername = "username"
         let expectedScopes = "scope1 scope2 openid profile offline_access"
         
-        let tokenResponse = MSALNativeAuthCIAMTokenResponse()
-        tokenResponse.accessToken = "accessToken"
-        tokenResponse.scope = "openid profile email"
-        tokenResponse.idToken = "idToken"
-        tokenResponse.refreshToken = "refreshToken"
+        let tokenResponse = try MSALNativeAuthTokenResponseFixtures.successfulTokenResponse()
         
         let tokenRequestProviderMock = MSALNativeAuthTokenRequestProviderMock()
         tokenRequestProviderMock.expectedTokenParams = MSALNativeAuthTokenRequestParameters(context: contextMock, username: expectedUsername, continuationToken: "continuationToken", grantType: MSALNativeAuthGrantType.continuationToken, scope: expectedScopes, password: nil, oobCode: nil, includeChallengeType: true, refreshToken: nil, claimsRequestJson: nil)
@@ -1218,7 +1214,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
     // SignUp Code
     // Testing SingUpStart -> SingUpChallenge -> SingUpContinue -> SignInToken with Code
     
-    func testSignUpCode_correlationId_whenSetOnStart_itCascadesToAll() {
+    func testSignUpCode_correlationId_whenSetOnStart_itCascadesToAll() throws {
         let expectationCodeStart = expectation(description: "Sign Up Code Start")
         let delegateCodeStart = SignUpCodeStartDelegateSpy(expectation: expectationCodeStart)
         let expectationVerifyCode = expectation(description: "Sign Up Verify Code")
@@ -1244,11 +1240,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
         let expectedUsername = "username"
         let expectedScopes = "scope1 scope2 openid profile offline_access"
         
-        let tokenResponse = MSALNativeAuthCIAMTokenResponse()
-        tokenResponse.accessToken = "accessToken"
-        tokenResponse.scope = "openid profile email"
-        tokenResponse.idToken = "idToken"
-        tokenResponse.refreshToken = "refreshToken"
+        let tokenResponse = try MSALNativeAuthTokenResponseFixtures.successfulTokenResponse()
         
         let tokenRequestProviderMock = MSALNativeAuthTokenRequestProviderMock()
         tokenRequestProviderMock.expectedTokenParams = MSALNativeAuthTokenRequestParameters(context: contextMock, username: expectedUsername, continuationToken: "continuationToken", grantType: MSALNativeAuthGrantType.continuationToken, scope: expectedScopes, password: nil, oobCode: nil, includeChallengeType: true, refreshToken: nil, claimsRequestJson: nil)
@@ -1328,7 +1320,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
     // SignIn Password
     // Testing SignInInitiate -> SignInChallenge -> SignInToken with Password
     
-    func testSignInPassword_correlationId_whenSetOnStart_itCascadesToAll() {
+    func testSignInPassword_correlationId_whenSetOnStart_itCascadesToAll() throws {
         let expectationPasswordStart = expectation(description: "Sign In Password Start")
         let delegatePasswordStart = SignInPasswordStartDelegateSpy(expectation: expectationPasswordStart)
         let expectationVerifyCode = expectation(description: "Sign In Verify Code")
@@ -1350,11 +1342,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
         
         let expectedScopes = "scope1 scope2 openid profile offline_access"
         
-        let tokenResponse = MSALNativeAuthCIAMTokenResponse()
-        tokenResponse.accessToken = "accessToken"
-        tokenResponse.scope = "openid profile email"
-        tokenResponse.idToken = "idToken"
-        tokenResponse.refreshToken = "refreshToken"
+        let tokenResponse = try MSALNativeAuthTokenResponseFixtures.successfulTokenResponse()
         
         let tokenRequestProviderMock = MSALNativeAuthTokenRequestProviderMock()
         tokenRequestProviderMock.expectedTokenParams = MSALNativeAuthTokenRequestParameters(context: contextMock, username: nil, continuationToken: continuationToken, grantType: MSALNativeAuthGrantType.oobCode, scope: expectedScopes, password: nil, oobCode: "1234", includeChallengeType: true, refreshToken: nil, claimsRequestJson: nil)
@@ -1421,7 +1409,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
     // SignIn Code
     // Testing SignInInitiate -> SignInChallenge -> SignInToken with Code
     
-    func testSignInCode_correlationId_whenSetOnStart_itCascadesToAll() {
+    func testSignInCode_correlationId_whenSetOnStart_itCascadesToAll() throws {
         let expectationCodeStart = expectation(description: "Sign In Code Start")
         let delegateCodeStart = SignInCodeStartDelegateSpy(expectation: expectationCodeStart)
         let expectationVerifyCode = expectation(description: "Sign In Verify Code")
@@ -1447,11 +1435,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
         
         let expectedScopes = "scope1 scope2 openid profile offline_access"
         
-        let tokenResponse = MSALNativeAuthCIAMTokenResponse()
-        tokenResponse.accessToken = "accessToken"
-        tokenResponse.scope = "openid profile email"
-        tokenResponse.idToken = "idToken"
-        tokenResponse.refreshToken = "refreshToken"
+        let tokenResponse = try MSALNativeAuthTokenResponseFixtures.successfulTokenResponse()
         
         let tokenRequestProviderMock = MSALNativeAuthTokenRequestProviderMock()
         tokenRequestProviderMock.expectedTokenParams = MSALNativeAuthTokenRequestParameters(context: contextMock, username: nil, continuationToken: continuationToken, grantType: MSALNativeAuthGrantType.oobCode, scope: expectedScopes, password: nil, oobCode: "1234", includeChallengeType: true, refreshToken: nil, claimsRequestJson: nil)
@@ -1516,7 +1500,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
     // PasswordReset
     // Testing PasswordResetStart -> PasswordResetChallenge -> PasswordResetContinue -> PasswordResetComplete -> PasswordResetSubmit -> PollCompletion
     
-    func testResetPassword_correlationId_whenSetOnStart_itCascadesToAll() {
+    func testResetPassword_correlationId_whenSetOnStart_itCascadesToAll() throws {
         let expectationPasswordResetStart = expectation(description: "Password Reset Start")
         let delegatePasswordResetStart = ResetPasswordStartDelegateSpy(expectation: expectationPasswordResetStart)
         let expectationPasswordResetVerifyCode = expectation(description: "Password Reset Verify Code")
@@ -1558,11 +1542,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
         tokenRequestProviderMock.expectedContext = contextMock
         tokenRequestProviderMock.mockRequestTokenFunc(MSALNativeAuthHTTPRequestMock.prepareMockRequest())
 
-        let tokenResponse = MSALNativeAuthCIAMTokenResponse()
-        tokenResponse.accessToken = "accessToken"
-        tokenResponse.scope = "openid profile email"
-        tokenResponse.idToken = "idToken"
-        tokenResponse.refreshToken = "refreshToken"
+        let tokenResponse = try MSALNativeAuthTokenResponseFixtures.successfulTokenResponse()
 
         let tokenResponseValidatorMock = MSALNativeAuthTokenResponseValidatorMock()
         tokenResponseValidatorMock.tokenValidatedResponse = .success(tokenResponse)
@@ -1643,7 +1623,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
     // SignUp using parameters Password
     // Testing SingUpStart -> SingUpChallenge -> SingUpContinue -> SignInToken with Password
 
-    func testSignUpUsingParametersPassword_correlationId_whenSetOnStart_itCascadesToAll() {
+    func testSignUpUsingParametersPassword_correlationId_whenSetOnStart_itCascadesToAll() throws {
         let expectationPasswordStart = expectation(description: "Sign Up Password Start")
         let delegatePasswordStart = SignUpPasswordStartDelegateSpy(expectation: expectationPasswordStart)
         let expectationVerifyCode = expectation(description: "Sign Up Verify Code")
@@ -1669,11 +1649,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
         let expectedUsername = "username"
         let expectedScopes = "scope1 scope2 openid profile offline_access"
 
-        let tokenResponse = MSALNativeAuthCIAMTokenResponse()
-        tokenResponse.accessToken = "accessToken"
-        tokenResponse.scope = "openid profile email"
-        tokenResponse.idToken = "idToken"
-        tokenResponse.refreshToken = "refreshToken"
+        let tokenResponse = try MSALNativeAuthTokenResponseFixtures.successfulTokenResponse()
 
         let tokenRequestProviderMock = MSALNativeAuthTokenRequestProviderMock()
         tokenRequestProviderMock.expectedTokenParams = MSALNativeAuthTokenRequestParameters(context: contextMock, username: expectedUsername, continuationToken: "continuationToken", grantType: MSALNativeAuthGrantType.continuationToken, scope: expectedScopes, password: nil, oobCode: nil, includeChallengeType: true, refreshToken: nil, claimsRequestJson: nil)
@@ -1755,7 +1731,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
     // SignUp using parameters Code
     // Testing SingUpStart -> SingUpChallenge -> SingUpContinue -> SignInToken with Code
 
-    func testSignUpUsingParametersCode_correlationId_whenSetOnStart_itCascadesToAll() {
+    func testSignUpUsingParametersCode_correlationId_whenSetOnStart_itCascadesToAll() throws {
         let expectationCodeStart = expectation(description: "Sign Up Code Start")
         let delegateCodeStart = SignUpCodeStartDelegateSpy(expectation: expectationCodeStart)
         let expectationVerifyCode = expectation(description: "Sign Up Verify Code")
@@ -1781,11 +1757,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
         let expectedUsername = "username"
         let expectedScopes = "scope1 scope2 openid profile offline_access"
 
-        let tokenResponse = MSALNativeAuthCIAMTokenResponse()
-        tokenResponse.accessToken = "accessToken"
-        tokenResponse.scope = "openid profile email"
-        tokenResponse.idToken = "idToken"
-        tokenResponse.refreshToken = "refreshToken"
+        let tokenResponse = try MSALNativeAuthTokenResponseFixtures.successfulTokenResponse()
 
         let tokenRequestProviderMock = MSALNativeAuthTokenRequestProviderMock()
         tokenRequestProviderMock.expectedTokenParams = MSALNativeAuthTokenRequestParameters(context: contextMock, username: expectedUsername, continuationToken: "continuationToken", grantType: MSALNativeAuthGrantType.continuationToken, scope: expectedScopes, password: nil, oobCode: nil, includeChallengeType: true, refreshToken: nil, claimsRequestJson: nil)
@@ -1865,7 +1837,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
     // SignIn using parameters Password
     // Testing SignInInitiate -> SignInChallenge -> SignInToken with Password
 
-    func testSignInUsingParametersPassword_correlationId_whenSetOnStart_itCascadesToAll() {
+    func testSignInUsingParametersPassword_correlationId_whenSetOnStart_itCascadesToAll() throws {
         let expectationPasswordStart = expectation(description: "Sign In Password Start")
         let delegatePasswordStart = SignInPasswordStartDelegateSpy(expectation: expectationPasswordStart)
         let expectationVerifyCode = expectation(description: "Sign In Verify Code")
@@ -1887,11 +1859,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
 
         let expectedScopes = "scope1 scope2 openid profile offline_access"
 
-        let tokenResponse = MSALNativeAuthCIAMTokenResponse()
-        tokenResponse.accessToken = "accessToken"
-        tokenResponse.scope = "openid profile email"
-        tokenResponse.idToken = "idToken"
-        tokenResponse.refreshToken = "refreshToken"
+        let tokenResponse = try MSALNativeAuthTokenResponseFixtures.successfulTokenResponse()
 
         let tokenRequestProviderMock = MSALNativeAuthTokenRequestProviderMock()
         tokenRequestProviderMock.expectedTokenParams = MSALNativeAuthTokenRequestParameters(context: contextMock, username: nil, continuationToken: continuationToken, grantType: MSALNativeAuthGrantType.oobCode, scope: expectedScopes, password: nil, oobCode: "1234", includeChallengeType: true, refreshToken: nil, claimsRequestJson: nil)
@@ -1958,7 +1926,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
     // SignIn using parameters Code
     // Testing SignInInitiate -> SignInChallenge -> SignInToken with Code
 
-    func testSignInUsingParametersCode_correlationId_whenSetOnStart_itCascadesToAll() {
+    func testSignInUsingParametersCode_correlationId_whenSetOnStart_itCascadesToAll() throws {
         let expectationCodeStart = expectation(description: "Sign In Code Start")
         let delegateCodeStart = SignInCodeStartDelegateSpy(expectation: expectationCodeStart)
         let expectationVerifyCode = expectation(description: "Sign In Verify Code")
@@ -1984,11 +1952,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
 
         let expectedScopes = "scope1 scope2 openid profile offline_access"
 
-        let tokenResponse = MSALNativeAuthCIAMTokenResponse()
-        tokenResponse.accessToken = "accessToken"
-        tokenResponse.scope = "openid profile email"
-        tokenResponse.idToken = "idToken"
-        tokenResponse.refreshToken = "refreshToken"
+        let tokenResponse = try MSALNativeAuthTokenResponseFixtures.successfulTokenResponse()
 
         let tokenRequestProviderMock = MSALNativeAuthTokenRequestProviderMock()
         tokenRequestProviderMock.expectedTokenParams = MSALNativeAuthTokenRequestParameters(context: contextMock, username: nil, continuationToken: continuationToken, grantType: MSALNativeAuthGrantType.oobCode, scope: expectedScopes, password: nil, oobCode: "1234", includeChallengeType: true, refreshToken: nil, claimsRequestJson: nil)
@@ -2053,7 +2017,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
     // PasswordReset using parameters
     // Testing PasswordResetStart -> PasswordResetChallenge -> PasswordResetContinue -> PasswordResetComplete -> PasswordResetSubmit -> PollCompletion
 
-    func testResetPasswordUsingParameters_correlationId_whenSetOnStart_itCascadesToAll() {
+    func testResetPasswordUsingParameters_correlationId_whenSetOnStart_itCascadesToAll() throws {
         let expectationPasswordResetStart = expectation(description: "Password Reset Start")
         let delegatePasswordResetStart = ResetPasswordStartDelegateSpy(expectation: expectationPasswordResetStart)
         let expectationPasswordResetVerifyCode = expectation(description: "Password Reset Verify Code")
@@ -2095,11 +2059,7 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
         tokenRequestProviderMock.expectedContext = contextMock
         tokenRequestProviderMock.mockRequestTokenFunc(MSALNativeAuthHTTPRequestMock.prepareMockRequest())
 
-        let tokenResponse = MSALNativeAuthCIAMTokenResponse()
-        tokenResponse.accessToken = "accessToken"
-        tokenResponse.scope = "openid profile email"
-        tokenResponse.idToken = "idToken"
-        tokenResponse.refreshToken = "refreshToken"
+        let tokenResponse = try MSALNativeAuthTokenResponseFixtures.successfulTokenResponse()
 
         let tokenResponseValidatorMock = MSALNativeAuthTokenResponseValidatorMock()
         tokenResponseValidatorMock.tokenValidatedResponse = .success(tokenResponse)
@@ -2275,6 +2235,122 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
         XCTAssertNil(parameters.correlationId)
     }
 
+    func testV2PublicEntries_snapshotClaimsBeforeTaskScheduling() {
+        let expectedClaims = "{\"id_token\":{\"xms_agvs\":{\"additionalProperties\":[\"target-mc\"]}}}"
+        let scenarios: [MSALNativeAuthFlowScenario] = [.signIn, .signUp, .passwordReset]
+
+        for scenario in scenarios {
+            let exp = expectation(description: "V2 claims snapshot \(scenario)")
+            let delegate = NativeAuthFlowDelegateSpy(expectation: exp)
+            let claims = SchedulingGatedClaimsRequest()
+            claims.serializedClaims = expectedClaims
+
+            claims.mutateAfterInvocation {
+                switch scenario {
+                case .signIn:
+                    let parameters = MSALNativeAuthSignInParametersV2(username: "username")
+                    parameters.claimsRequest = claims
+                    sut.signInV2(parameters: parameters, delegate: delegate)
+                case .signUp:
+                    let parameters = MSALNativeAuthSignUpParametersV2(username: "username")
+                    parameters.claimsRequest = claims
+                    sut.signUpV2(parameters: parameters, delegate: delegate)
+                case .passwordReset:
+                    let parameters = MSALNativeAuthResetPasswordParametersV2(username: "username")
+                    parameters.claimsRequest = claims
+                    sut.resetPasswordV2(parameters: parameters, delegate: delegate)
+                case .unknown:
+                    XCTFail("Unknown scenario is not an entry point")
+                }
+            }
+
+            wait(for: [exp], timeout: 1)
+            XCTAssertEqual(controllerFactoryMock.v2FlowController.claimsRequestJson, expectedClaims)
+        }
+    }
+
+    func testV1SignIn_snapshotClaimsBeforeTaskScheduling() {
+        let expectedClaims = "{\"id_token\":{\"xms_agvs\":{\"additionalProperties\":[\"target-mc\"]}}}"
+        let exp = expectation(description: "V1 claims snapshot")
+        let error = SignInStartError(type: .generalError, correlationId: correlationId)
+        let delegate = SignInPasswordStartDelegateSpy(expectation: exp, expectedError: error)
+        let controller = controllerFactoryMock.signInController
+        controller.signInStartResult = .init(.error(error), correlationId: correlationId)
+        let claims = SchedulingGatedClaimsRequest()
+        claims.serializedClaims = expectedClaims
+        let parameters = MSALNativeAuthSignInParameters(username: "username")
+        parameters.claimsRequest = claims
+
+        claims.mutateAfterInvocation {
+            sut.signIn(parameters: parameters, delegate: delegate)
+        }
+
+        wait(for: [exp], timeout: 1)
+        XCTAssertEqual(controller.claimsRequestJson, expectedClaims)
+    }
+
+    func testV1SignInAfterPreviousFlows_snapshotClaimsBeforeTaskScheduling() {
+        let expectedClaims = "{\"id_token\":{\"xms_agvs\":{\"additionalProperties\":[\"target-mc\"]}}}"
+        let controller = controllerFactoryMock.signInController
+        let signUpError = SignInAfterSignUpError(type: .generalError, correlationId: correlationId)
+        controller.continuationTokenResult = .init(.error(error: signUpError), correlationId: correlationId)
+        let signUpExpectation = expectation(description: "sign-in after sign-up claims snapshot")
+        let signUpDelegate = SignInAfterSignUpDelegateSpy(expectation: signUpExpectation, expectedError: signUpError)
+        let signUpState = SignInAfterSignUpState(
+            controller: controller, username: "username", continuationToken: "ct", correlationId: correlationId
+        )
+        let claims = SchedulingGatedClaimsRequest()
+        claims.serializedClaims = expectedClaims
+        let signUpParameters = MSALNativeAuthSignInAfterSignUpParameters()
+        signUpParameters.claimsRequest = claims
+
+        claims.mutateAfterInvocation {
+            signUpState.signIn(parameters: signUpParameters, delegate: signUpDelegate)
+        }
+        wait(for: [signUpExpectation], timeout: 1)
+        XCTAssertEqual(controller.claimsRequestJson, expectedClaims)
+
+        let resetError = SignInAfterResetPasswordError(type: .generalError, correlationId: correlationId)
+        controller.continuationTokenResult = .init(.error(error: resetError), correlationId: correlationId)
+        let resetExpectation = expectation(description: "sign-in after reset-password claims snapshot")
+        let resetDelegate = SignInAfterResetPasswordDelegateSpy(expectation: resetExpectation, expectedError: resetError)
+        let resetState = SignInAfterResetPasswordState(
+            controller: controller, username: "username", continuationToken: "ct", correlationId: correlationId
+        )
+        claims.serializedClaims = expectedClaims
+        let resetParameters = MSALNativeAuthSignInAfterResetPasswordParameters()
+        resetParameters.claimsRequest = claims
+
+        claims.mutateAfterInvocation {
+            resetState.signIn(parameters: resetParameters, delegate: resetDelegate)
+        }
+        wait(for: [resetExpectation], timeout: 1)
+        XCTAssertEqual(controller.claimsRequestJson, expectedClaims)
+    }
+
+    func testV2SignIn_capturedAbsentClaimsDoNotUseLaterParameters() throws {
+        let parameters = MSALNativeAuthSignInParametersV2(username: "username")
+        let laterClaims = try XCTUnwrap(MSALClaimsRequest(
+            jsonString: "{\"id_token\":{\"xms_agvs\":{\"additionalProperties\":[\"target-mc\"]}}}",
+            error: nil
+        ))
+        sut = MSALNativeAuthPublicClientApplication(
+            controllerFactory: controllerFactoryMock,
+            cacheAccessorFactory: cacheAccessorFactoryMock,
+            inputValidator: ClaimsMutationInputValidator { parameters.claimsRequest = laterClaims },
+            configuration: MSALPublicClientApplicationConfig(clientId: "", redirectUri: "", authority: nil)
+        )
+        let exp = expectation(description: "captured nil claims")
+        let delegate = NativeAuthFlowDelegateSpy(expectation: exp)
+
+        sut.signInV2(parameters: parameters, delegate: delegate)
+        wait(for: [exp], timeout: 1)
+
+        XCTAssertTrue(controllerFactoryMock.v2FlowController.signInCalled)
+        XCTAssertTrue(parameters.claimsRequest === laterClaims)
+        XCTAssertNil(controllerFactoryMock.v2FlowController.claimsRequestJson)
+    }
+
     func testSignInV2_whenValidParametersUsed_shouldForwardParametersAndCollectPasswordThroughState() throws {
         let exp = expectation(description: "sign-in V2 public interface")
         let delegate = NativeAuthFlowDelegateSpy(expectation: exp)
@@ -2319,6 +2395,43 @@ final class MSALNativeAuthPublicClientApplicationTest: XCTestCase {
         XCTAssertTrue(controller.submittedPasswordState === internalState)
         XCTAssertEqual(submissionDelegate.error?.type, .invalidPassword)
         XCTAssertEqual(submissionDelegate.errorScenario, .signIn)
+    }
+
+    private final class SchedulingGatedClaimsRequest: MSALClaimsRequest {
+        var serializedClaims: String?
+        private let serializationLock = NSRecursiveLock()
+
+        override func jsonString() -> String? {
+            serializationLock.lock()
+            defer { serializationLock.unlock() }
+            return serializedClaims
+        }
+
+        func mutateAfterInvocation(_ invocation: () -> Void) {
+            // Inline serialization can reenter; a scheduled task cannot serialize until after the mutation.
+            serializationLock.lock()
+            defer { serializationLock.unlock() }
+            invocation()
+            serializedClaims = nil
+        }
+    }
+
+    private final class ClaimsMutationInputValidator: MSALNativeAuthInputValidating {
+        private let mutate: () -> Void
+        private let validator = MSALNativeAuthInputValidator()
+
+        init(mutate: @escaping () -> Void) {
+            self.mutate = mutate
+        }
+
+        func isInputValid(_ input: String?) -> Bool {
+            mutate()
+            return validator.isInputValid(input)
+        }
+
+        func isInputValid(_ input: [Any]) -> Bool {
+            validator.isInputValid(input)
+        }
     }
 
     func testSignUpParametersV2_areIndependentOfV1Parameters() {
