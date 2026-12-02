@@ -250,7 +250,6 @@ public actor MSALNativeAuthMFAManager {
     ) async throws -> Value {
         let correlationId = UUID()
         do {
-            guard sasClient.isImplemented else { throw MSALNativeAuthMFAError.Reason.sasClientUnavailable }
             return try await operation(self)
         } catch let error as MSALNativeAuthMFAProviderFailure {
             throw error.underlying

@@ -44,7 +44,6 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     }
 
     struct State: Sendable {
-        var isImplemented = true
         var calls: [Call] = []
         var registrationInputs: [MSALNativeAuthMFARegistrationParameters] = []
         var input: Result<MSALNativeAuthMFAActivation, Error>?
@@ -68,8 +67,6 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     }
 
     let state = MSALNativeAuthMFAMockState(State())
-
-    var isImplemented: Bool { state.snapshot.isImplemented }
 
     func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation {
         let result = state.withValue { value in

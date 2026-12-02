@@ -37,10 +37,6 @@ import Foundation
 /// rejection may use `enrollmentRejected`; cancellation or transport failure does not establish a safe-to-retry outcome.
 /// Unsupported operations must fail explicitly rather than fabricate success or silently use another SAS protocol.
 internal protocol MSALNativeAuthSASClient: Sendable {
-    /// Whether this client supplies an implementation rather than a placeholder; not a server-reachability check.
-    /// The manager checks this before allowing storage, token-provider, or Graph side effects.
-    var isImplemented: Bool { get }
-
     /// Converts public enrollment parameters into activation input for this SAS protocol.
     /// - Parameter parameters: Registration input supplied by the app.
     /// - Returns: The activation code and destination to pass to `activate`.

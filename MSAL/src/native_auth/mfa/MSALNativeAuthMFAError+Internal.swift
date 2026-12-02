@@ -66,7 +66,7 @@ internal extension MSALNativeAuthMFAError {
         /// Allows the manager to reset the appropriate enrollment checkpoint, but still maps to a general error.
         case enrollmentRejected(code: String)
 
-        /// The selected SAS client is a placeholder rather than an implemented client.
+        /// The selected SAS client does not implement the requested operation.
         case sasClientUnavailable
 
         /// The required networking implementation is not included.

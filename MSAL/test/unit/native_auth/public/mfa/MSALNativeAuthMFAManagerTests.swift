@@ -129,24 +129,30 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(device.snapshot.calls, 0)
     }
 
-    func testRegisteredAuthMethods_whenClientUnavailable_shouldFailBeforeDependencyCalls() async throws {
+    func testUpdatePushRegistration_whenSASOperationUnavailable_shouldMapErrorWithoutSaving() async throws {
         // Arrange
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
         let graph = try XCTUnwrap(self.graph)
         let provider = try XCTUnwrap(self.provider)
-        sas.state.withValue { $0.isImplemented = false }
+        let token = self.token
+        let data = Data([0x01, 0x02])
+        sas.state.withValue { $0.token = .failure(Failure.sasClientUnavailable) }
         let sut = try makeManager()
 
         // Act
-        let error = await captureMFAOperationError { try await sut.registeredAuthMethods() }
+        let error = await captureMFAOperationError {
+            try await sut.updatePushRegistration(deviceToken: data, apnsEnvironment: .sandbox)
+        }
 
         // Assert
         let failure = try XCTUnwrap(error as? MSALNativeAuthMFAError)
         XCTAssertTrue(failure.isGeneralError)
         XCTAssertEqual(failure.reason, .sasClientUnavailable)
-        XCTAssertEqual(storage.state.snapshot.loadCount, 0)
-        XCTAssertTrue(sas.state.snapshot.calls.isEmpty)
+        XCTAssertEqual(storage.state.snapshot.loadCount, 1)
+        XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+        XCTAssertEqual(storage.state.snapshot.stored.currentToken, token)
+        XCTAssertEqual(sas.state.snapshot.calls, [.deviceToken(data, .sandbox)])
         XCTAssertTrue(graph.state.snapshot.accounts.isEmpty)
         XCTAssertTrue(provider.state.snapshot.requests.isEmpty)
     }

@@ -29,8 +29,6 @@ import Foundation
 
 /// Placeholder only: SAS operations require the separate legacy-client implementation.
 internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
-    let isImplemented = false
-
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
     func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation {
