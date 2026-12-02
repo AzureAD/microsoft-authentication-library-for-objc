@@ -28,11 +28,13 @@
 import contextlib
 import importlib.util
 import io
+import os
 from pathlib import Path
 import plistlib
 import re
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -229,6 +231,105 @@ class ValidateDsymsTests(unittest.TestCase):
 
 
 class PackagingArgumentsTests(unittest.TestCase):
+    def pipeline_script(self, filename, display_name):
+        pipeline = (Path(__file__).parents[2] / "azure_pipelines" / filename).read_text()
+        job = "Validate_SPM_Integration" + ("_visionOS" if filename == "visionos-validation.yml" else "")
+        pipeline = pipeline.split(f"    jobName: {job}\n", 1)[1]
+        step = pipeline.split(f"        displayName: {display_name}\n", 1)[1]
+        script = step.split("          script: |\n", 1)[1]
+        match = re.match(r"(?: {12}[^\n]*\n)+", script)
+        self.assertIsNotNone(match)
+        return textwrap.dedent(match[0])
+
+    def test_ci_temporary_branches_are_isolated_and_require_job_context(self):
+        for filename in ("pr-validation.yml", "visionos-validation.yml"):
+            script = self.pipeline_script(filename, "Set variable BRANCH_NAME to a temporary branch")
+            branches = set()
+            for build, job, attempt in (
+                ("100", "job-a", "1"),
+                ("101", "job-a", "1"),
+                ("101", "job-b", "1"),
+                ("101", "job-a", "2"),
+            ):
+                with self.subTest(pipeline=filename, build=build, job=job, attempt=attempt):
+                    env = {
+                        "BUILD_SOURCEBRANCHNAME": "merge", "SOURCE_BRANCH_NAME": "merge",
+                        "BUILD_BUILDID": build, "SYSTEM_JOBID": job, "SYSTEM_JOBATTEMPT": attempt,
+                    }
+                    result = subprocess.run(
+                        ["bash", "-c", script], env=env, check=True, capture_output=True, text=True
+                    )
+                    prefix = "##vso[task.setvariable variable=BRANCH_NAME]"
+                    self.assertTrue(result.stdout.startswith(prefix))
+                    branches.add(result.stdout[len(prefix):].strip())
+            self.assertEqual(len(branches), 4, filename)
+            for missing in ("BUILD_BUILDID", "SYSTEM_JOBID", "SYSTEM_JOBATTEMPT"):
+                with self.subTest(pipeline=filename, missing=missing):
+                    result = subprocess.run(
+                        ["bash", "-c", script], env={key: value for key, value in env.items() if key != missing},
+                        capture_output=True, text=True
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(missing, result.stderr)
+                    self.assertNotIn("task.setvariable", result.stdout)
+
+    def test_ci_cleanup_preserves_other_runs_and_handles_unpublished_branches(self):
+        for filename in ("pr-validation.yml", "visionos-validation.yml"):
+            script = self.pipeline_script(filename, "Cleanup")
+            for state in ("not-initialized", "not-created", "unpublished", "published"):
+                with self.subTest(pipeline=filename, state=state):
+                    with tempfile.TemporaryDirectory(prefix="MSAL CI cleanup ") as directory:
+                        root = Path(directory)
+                        origin, checkout = root / "origin.git", root / "checkout"
+
+                        def git(*args):
+                            return subprocess.run(
+                                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+                            ).stdout.strip()
+
+                        subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True)
+                        subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+                        for name in ("Package.swift", "MSAL.zip"):
+                            (checkout / name).write_text("original")
+                        git("add", "Package.swift", "MSAL.zip")
+                        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                            "commit", "-qm", "Source")
+                        source = git("rev-parse", "HEAD")
+                        git("remote", "add", "origin", str(origin))
+                        # Cleanup must use the local source commit, not fetch unrelated refs.
+                        git("config", "remote.origin.fetch", "refs/heads/missing:refs/remotes/origin/missing")
+                        git("push", "-q", "origin", "HEAD:refs/heads/spm-other-job-temp")
+                        git("switch", "--detach", source)
+                        branch = "spm-this-job-temp"
+                        if state in ("unpublished", "published"):
+                            git("switch", "-c", branch)
+                        if state == "published":
+                            (checkout / "Package.swift").write_text("temporary package")
+                            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                "commit", "-qam", "Publish")
+                            git("push", "-q", "origin", branch)
+                        (checkout / "Package.swift").write_text("uncommitted generated change")
+                        for name in ("NativeAuthSampleAppTemp", "archive", "framework"):
+                            (checkout / name).mkdir()
+                            (checkout / name / "artifact").touch()
+                        env = dict(os.environ, BUILD_SOURCESDIRECTORY=str(checkout),
+                                   BUILD_SOURCEVERSION=source, BRANCH_NAME=branch,
+                                   BUILD_SOURCEBRANCHNAME="merge", SOURCE_BRANCH_NAME="merge")
+                        if state == "not-initialized":
+                            del env["BRANCH_NAME"]
+                        result = subprocess.run(
+                            ["bash", "-c", script], cwd=checkout, env=env, capture_output=True, text=True
+                        )
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(git("rev-parse", "HEAD"), source)
+                        self.assertEqual(git("branch", "--show-current"), "")
+                        self.assertEqual(git("status", "--porcelain"), "")
+                        self.assertEqual(git("ls-remote", "--heads", "origin"),
+                                         f"{source}\trefs/heads/spm-other-job-temp")
+                        self.assertEqual(git("branch", "--list", branch), "")
+                        for name in ("NativeAuthSampleAppTemp", "archive", "framework"):
+                            self.assertFalse((checkout / name).exists())
+
     def test_sh_arguments_preserve_spaces_and_platform_selection(self):
         script = (Path(__file__).parents[2] / "spm-integration-test.sh").read_text()
         archive_commands = [
