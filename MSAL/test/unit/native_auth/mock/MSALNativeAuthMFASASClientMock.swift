@@ -22,43 +22,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
-import XCTest
+import Foundation
 @testable import MSAL
-@_implementationOnly import MSAL_Private
-
-// Mock configuration and observations cross the test and manager actors. All access is locked;
-// async callbacks are copied out before invocation so reentrant manager calls never hold the lock.
-final class MSALNativeAuthMFAMockState<Value: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: Value
-
-    init(_ value: Value) {
-        self.value = value
-    }
-
-    var snapshot: Value {
-        withValue { $0 }
-    }
-
-    @discardableResult
-    func withValue<Result>(_ body: (inout Value) throws -> Result) rethrows -> Result {
-        lock.lock()
-        defer { lock.unlock() }
-        return try body(&value)
-    }
-}
-
-enum MSALNativeAuthMFAMockError: Error {
-    case unexpectedCall
-}
-
-private func mockResult<Value>(_ result: Result<Value, Error>?, operation: String) throws -> Value {
-    guard let result else {
-        XCTFail("Unconfigured mock operation: \(operation)")
-        throw MSALNativeAuthMFAMockError.unexpectedCall
-    }
-    return try result.get()
-}
 
 final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     enum Call: Equatable, Sendable {
@@ -112,7 +77,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             value.registrationInputs.append(parameters)
             return value.input
         }
-        return try mockResult(result, operation: "activationInput")
+        return try mfaMockResult(result, operation: "activationInput")
     }
 
     func deviceToken(_ data: Data, environment: MSALNativeAuthMFAAPNsEnvironment) throws -> String {
@@ -120,7 +85,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             value.calls.append(.deviceToken(data, environment))
             return value.token
         }
-        return try mockResult(result, operation: "deviceToken")
+        return try mfaMockResult(result, operation: "deviceToken")
     }
 
     func notification(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASNotification? {
@@ -128,7 +93,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             value.calls.append(.notification)
             return value.notification
         }
-        return try mockResult(result, operation: "notification")
+        return try mfaMockResult(result, operation: "notification")
     }
 
     func endpoint(for scope: String, in endpoints: MSALNativeAuthSASEndpoints) throws -> URL {
@@ -136,7 +101,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             value.calls.append(.endpoint(scope))
             return value.endpoint
         }
-        return try mockResult(result, operation: "endpoint")
+        return try mfaMockResult(result, operation: "endpoint")
     }
 
     func activate(input: MSALNativeAuthMFAActivation, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
@@ -145,7 +110,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             return value
         }
         try await snapshot.onActivate?()
-        return try mockResult(snapshot.activation, operation: "activate")
+        return try mfaMockResult(snapshot.activation, operation: "activate")
     }
 
     func confirmActivation(code: String, endpoint: URL) async throws -> String {
@@ -153,7 +118,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             value.calls.append(.confirm(code, endpoint))
             return value.confirmation
         }
-        return try mockResult(result, operation: "confirmActivation")
+        return try mfaMockResult(result, operation: "confirmActivation")
     }
 
     func validateDeviceToken(guid: String, token: String, endpoint: URL) async throws -> MSALNativeAuthSASValidationResult {
@@ -161,7 +126,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             value.calls.append(.validate(guid, token, endpoint))
             return value.validation
         }
-        return try mockResult(result, operation: "validateDeviceToken")
+        return try mfaMockResult(result, operation: "validateDeviceToken")
     }
 
     func startDeviceTokenChange(
@@ -172,7 +137,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             return value
         }
         try await snapshot.onStartTokenChange?(account)
-        try mockResult(snapshot.startTokenChange, operation: "startDeviceTokenChange")
+        try mfaMockResult(snapshot.startTokenChange, operation: "startDeviceTokenChange")
     }
 
     func completeDeviceTokenChange(
@@ -182,7 +147,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             value.calls.append(.completeTokenChange(account.id, token, counter, endpoint))
             return value.completeTokenChange
         }
-        try mockResult(result, operation: "completeDeviceTokenChange")
+        try mfaMockResult(result, operation: "completeDeviceTokenChange")
     }
 
     func checkForAuthentication(
@@ -192,7 +157,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             value.calls.append(.discover(account.id, previousToken, endpoint))
             return value.discoveries.isEmpty ? nil : value.discoveries.removeFirst()
         }
-        return try mockResult(result, operation: "checkForAuthentication")
+        return try mfaMockResult(result, operation: "checkForAuthentication")
     }
 
     func authentication(
@@ -203,7 +168,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             return (value.authentications.isEmpty ? nil : value.authentications.removeFirst(), value.onAuthentication)
         }
         try await callback?()
-        return try mockResult(result, operation: "authentication")
+        return try mfaMockResult(result, operation: "authentication")
     }
 
     func pinValidation(
@@ -215,7 +180,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             return value
         }
         try await snapshot.onDecision?()
-        try mockResult(snapshot.pin, operation: "pinValidation")
+        try mfaMockResult(snapshot.pin, operation: "pinValidation")
     }
 
     func authenticationResult(
@@ -227,7 +192,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             return value
         }
         try await snapshot.onDecision?()
-        try mockResult(snapshot.decision, operation: "authenticationResult")
+        try mfaMockResult(snapshot.decision, operation: "authenticationResult")
     }
 
     func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASEndpoints {
@@ -235,103 +200,6 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             value.calls.append(.endpoints(endpoint))
             return value.endpoints
         }
-        return try mockResult(result, operation: "getEndpoints")
-    }
-}
-
-final class MSALNativeAuthMFAStorageMock: MSALNativeAuthMFAStoring {
-    struct State: Sendable {
-        var stored: MSALNativeAuthMFAStoredState
-        var loadCount = 0
-        var saveAttempts: [MSALNativeAuthMFAStoredState] = []
-        var loadError: Error?
-        var saveError: Error?
-    }
-
-    let state: MSALNativeAuthMFAMockState<State>
-
-    init(_ stored: MSALNativeAuthMFAStoredState) {
-        state = MSALNativeAuthMFAMockState(State(stored: stored))
-    }
-
-    func load() throws -> MSALNativeAuthMFAStoredState {
-        try state.withValue { value in
-            value.loadCount += 1
-            if let error = value.loadError { throw error }
-            return value.stored
-        }
-    }
-
-    func save(_ stored: MSALNativeAuthMFAStoredState) throws {
-        try state.withValue { value in
-            value.saveAttempts.append(stored)
-            if let error = value.saveError { throw error }
-            value.stored = stored
-        }
-    }
-}
-
-final class MSALNativeAuthMFATokenProviderMock: MSALTokenProvider {
-    struct State: Sendable {
-        var requests: [MSALTokenProviderParameters] = []
-        var result: Result<MSALTokenProviderResult, Error>?
-        var onAcquire: (@Sendable () async throws -> Void)?
-    }
-
-    let state = MSALNativeAuthMFAMockState(State())
-
-    func getAccessToken(parameters: MSALTokenProviderParameters) async throws -> MSALTokenProviderResult {
-        let snapshot = state.withValue { value in
-            value.requests.append(parameters)
-            return value
-        }
-        try await snapshot.onAcquire?()
-        return try mockResult(snapshot.result, operation: "getAccessToken")
-    }
-}
-
-final class MSALNativeAuthMFAGraphRequestFactoryMock: Sendable {
-    struct State: Sendable {
-        let parameters: MSALTokenProviderParameters
-        var accounts: [MSALNativeAuthMFAAccountRecord] = []
-        var tokens: [MSALTokenProviderResult] = []
-        var creationError: Error?
-        var result: Result<Void, Error>?
-        var onSend: (@Sendable () async throws -> Void)?
-    }
-
-    let state: MSALNativeAuthMFAMockState<State>
-
-    init(parameters: MSALTokenProviderParameters) {
-        state = MSALNativeAuthMFAMockState(State(parameters: parameters))
-    }
-
-    func request(account: MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest {
-        try state.withValue { value in
-            value.accounts.append(account)
-            if let error = value.creationError { throw error }
-        }
-        return MSALNativeAuthMFAGraphDeletionRequestMock(factory: self)
-    }
-}
-
-final class MSALNativeAuthMFAGraphDeletionRequestMock: MSALNativeAuthMFAGraphDeletionRequest {
-    private let factory: MSALNativeAuthMFAGraphRequestFactoryMock
-
-    init(factory: MSALNativeAuthMFAGraphRequestFactoryMock) {
-        self.factory = factory
-        super.init(tokenParameters: factory.state.snapshot.parameters)
-    }
-
-    override func send(
-        tokenResult: MSALTokenProviderResult,
-        isolation: isolated (any Actor)? = #isolation
-    ) async throws {
-        let snapshot = factory.state.withValue { value in
-            value.tokens.append(tokenResult)
-            return value
-        }
-        try await snapshot.onSend?()
-        try mockResult(snapshot.result, operation: "Graph deletion")
+        return try mfaMockResult(result, operation: "getEndpoints")
     }
 }
