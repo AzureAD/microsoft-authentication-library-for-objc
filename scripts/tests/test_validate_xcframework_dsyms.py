@@ -55,7 +55,7 @@ class ValidateDsymsTests(unittest.TestCase):
         self.libraries = []
         self.outputs = {}
         self.runner = patch.object(validator.subprocess, "run", side_effect=self.dwarfdump)
-        self.runner.start()
+        self.mock_run = self.runner.start()
         self.addCleanup(self.runner.stop)
 
     def dwarfdump(self, command, **kwargs):
@@ -105,6 +105,35 @@ class ValidateDsymsTests(unittest.TestCase):
         self.add_slice("xros-arm64")
         self.add_slice("xros-arm64-simulator")
         self.validate(5)
+
+    def test_malformed_metadata(self):
+        slice_error = f"Expected 1 slices in {self.root}/Info.plist"
+        for info, expected_error in (
+            ([], slice_error),
+            ({}, slice_error),
+            ({"AvailableLibraries": {"invalid": "slice"}}, slice_error),
+            ({"AvailableLibraries": "x"}, slice_error),
+            ({"AvailableLibraries": []}, slice_error),
+            ({"AvailableLibraries": ["invalid"]}, "Invalid AvailableLibraries entry"),
+        ):
+            with self.subTest(info=info):
+                with (self.root / "Info.plist").open("wb") as metadata:
+                    plistlib.dump(info, metadata)
+                with self.assertRaises(ValueError) as error:
+                    validator.validate(self.root, 1)
+                self.assertEqual(str(error.exception), expected_error)
+                self.mock_run.assert_not_called()
+
+    def test_cli_malformed_metadata_is_nonzero_and_actionable(self):
+        with (self.root / "Info.plist").open("wb") as metadata:
+            plistlib.dump({"AvailableLibraries": ["invalid"]}, metadata)
+        with patch("sys.argv", ["validator", str(self.root), "--expected-slices", "1"]):
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(validator.main(), 1)
+        self.assertEqual(
+            stderr.getvalue(), "dSYM validation failed: Invalid AvailableLibraries entry\n"
+        )
+        self.mock_run.assert_not_called()
 
     def test_missing_symbol_metadata(self):
         library, _, _ = self.add_slice("ios-arm64")

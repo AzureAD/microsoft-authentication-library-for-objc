@@ -5,6 +5,7 @@
 * Add an experimental MFA sample app with camera/manual enrollment UI, APNs handling, challenge presentation and a browser-based token provider. The MFA SDK remains an API stub.
 * Add defaulted caller isolation to experimental `handlePushNotification` so actor-isolated callers can pass raw Apple payloads safely. Existing calls are unchanged; requires a Swift 6 compiler (Xcode 16+).
 * Preserve Native Auth claims across asynchronous entry points and flow continuations, and expose underlying SDK errors.
+* Bundle matching dSYMs in SwiftPM integration-test XCFrameworks and validate per-architecture UUIDs before packaging #3155
 
 ## [2.19.2]
 * Fix Native Auth V2 to preserve server-returned tenant paths, continuation URLs, and query parameters after the initial authorize-challenge, without injecting the configured test slice into server links. Log authority and test-slice mismatches.
@@ -30,7 +31,6 @@
 * Scopes and Claims are now sent at the start of the Native Auth v2 flows
 * Add SMS and email just-in-time authentication method enrollment to Native Auth V2, preserving sign-in, sign-up, and password-reset continuations.
 * Update Native Auth V2 error handling to match the API contract
-* Bundle matching dSYMs in SwiftPM integration-test XCFrameworks and validate per-architecture UUIDs before packaging #3155
 
 ## [2.17.1]
 * Update IdentityCore to 2.17.1 to use tenant-scoped SFRT flights in Broker builds while preserving the shared flight provider for non-Broker clients.
