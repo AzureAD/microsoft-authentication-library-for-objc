@@ -1,4 +1,5 @@
 #TBD
+* Allow experimental MFA token updates to start fresh after process restart, replacing abandoned attempt markers while retaining validation and live-operation guards.
 * Keep pending MFA token-change callbacks usable after cancellation or timeout, reject unrelated validation pushes without failing the active attempt, and enforce account identity on cached challenge lookups.
 * Harden experimental MFA orchestration against unresolved enrollment/token-change replay, bind discovery to registration identity, release completed challenge data, and block side effects for unimplemented SAS clients.
 * Add experimental MFA orchestration and network/storage contracts with fail-closed placeholders; persistence, shared networking and concrete SAS clients are supplied by separate implementation layers.

@@ -181,14 +181,14 @@ public actor MSALNativeAuthMFAManager {
     /// Forward validation pushes through `handlePushNotification`, including while this operation is pending.
     /// Success requires validation and local persistence for every account needing an update.
     /// Failure or cancellation stops remaining work without rolling back completed accounts; the token may already be stored.
-    /// Subsequent calls can update accounts not yet attempted or resume updates where the service contract explicitly permits it.
-    /// An uncertain submitted update requires service-defined recovery; repeating the call does not authorize replay.
-    /// Pending token-change attempts are persisted per registration and block replay across process restarts.
+    /// After a process restart, supply the latest APNs token again to start fresh updates for unconfirmed registrations.
+    /// A fresh update replaces the persisted attempt marker; it does not resume the previous validation callback.
+    /// The marker binds local completion to the current attempt rather than blocking retries across process restarts.
     /// Confirmed completion is persisted by the validation callback even if the initiating task was cancelled.
     /// Keep forwarding validation pushes after cancellation or timeout: this manager retains an unsettled
     /// token-change state until its callback settles. Unrelated validation pushes do not fail that attempt.
-    /// A locally older token does not prove that the server update failed. Recovery after a lost validation push,
-    /// lost response, partial write or process restart remains a backend-contract dependency, not a guaranteed continuation.
+    /// A locally older token does not prove that the server update failed. SAS must support repeated start requests
+    /// and validate completion against the supplied token and server counter; a fresh attempt does not guarantee recovery.
     /// Do not log the token.
     public func updatePushRegistration(
         deviceToken: Data,
@@ -450,10 +450,6 @@ public actor MSALNativeAuthMFAManager {
         for account in accountsToUpdate {
             try ensureRegistrationAvailable(account.id)
             var pendingState = try loadState()
-            guard pendingState.tokenChangeAttempts?[account.id] == nil else {
-                throw Failure.outcomeUnknown
-            }
-
             guard pendingState.currentToken == deviceToken else {
                 throw Failure.operationInProgress
             }
@@ -471,7 +467,7 @@ public actor MSALNativeAuthMFAManager {
                 throw Failure.operationInProgress
             }
 
-            // Save the attempt before sending so an uncertain result cannot be replayed after restart.
+            // Replace an abandoned marker before sending; live validation state still prevents overlapping attempts.
             let attemptId = UUID()
             pendingState = try loadState()
             var tokenChangeAttempts = pendingState.tokenChangeAttempts ?? [:]

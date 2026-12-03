@@ -29,7 +29,7 @@ import Foundation
 
 /// Complete persisted snapshot of MFA registrations and durable operation markers.
 ///
-/// The manager saves this snapshot before operations whose uncertain remote outcome must block retries.
+/// The manager saves this snapshot before operations requiring durable completion tracking or replay protection.
 /// Active authentication sessions and endpoint-discovery caches remain in memory and are not serialized here.
 /// Contains credentials and personal data through its nested records; never log the snapshot or its encoded form.
 internal struct MSALNativeAuthMFAStoredState: Codable, Sendable {
@@ -50,6 +50,7 @@ internal struct MSALNativeAuthMFAStoredState: Codable, Sendable {
     var completedSessionIds: Set<String> = []
 
     /// Outstanding token-change attempts keyed by registration ID; retained across uncertain remote outcomes.
+    /// A fresh update replaces an abandoned attempt; completion must match the replacement ID and token.
     /// Optional so older stored state without this field decodes without a migration.
     var tokenChangeAttempts: [String: MSALNativeAuthMFATokenChangeAttempt]?
 }
