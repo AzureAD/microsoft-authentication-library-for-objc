@@ -165,7 +165,7 @@ public actor MSALNativeAuthMFAManager {
     /// Enrollment derives device metadata internally; no device name is supplied by the host.
     public init() {
         sasClient = MSALNativeAuthSASLegacyClient()
-        storage = MSALNativeAuthMFAKeychain()
+        storage = MSALNativeAuthMFAKeychain(storageType: .legacy)
         deviceNameProvider = { MSIDDeviceId.deviceHardwareType() }
         waitForValidationTimeout = { try await Task.sleep(for: .seconds(120)) }
         graphRequestFactory = { try MSALNativeAuthMFAGraphDeletionRequest(account: $0) }
@@ -665,11 +665,12 @@ public actor MSALNativeAuthMFAManager {
             tenantId: activation.tenantId,
             objectId: activation.objectId,
             endpoint: validationEndpoint,
-            replicationScope: "",
-            routingHint: "",
-            countryCode: "",
+            replicationScope: activation.replicationScope ?? "",
+            routingHint: activation.routingHint ?? "",
+            countryCode: activation.countryCode ?? "",
             activatedToken: deviceToken,
-            dosPreventer: validationResponse.dosPreventer
+            dosPreventer: validationResponse.dosPreventer,
+            bundleId: activation.bundleId
         )
 
         // Persist a server-confirmed enrollment even if the UI was cancelled while the response arrived.
@@ -1251,9 +1252,9 @@ public actor MSALNativeAuthMFAManager {
         }
         try ensureRegistrationAvailable(matchingAccount.id)
 
-        matchingAccount.replicationScope = challenge.replicationScope
-        matchingAccount.routingHint = challenge.routingHint
-        matchingAccount.countryCode = challenge.countryCode
+        matchingAccount.replicationScope = challenge.replicationScope ?? matchingAccount.replicationScope
+        matchingAccount.routingHint = challenge.routingHint ?? matchingAccount.routingHint
+        matchingAccount.countryCode = challenge.countryCode ?? matchingAccount.countryCode
         matchingAccount.endpoint = endpoint
         matchingAccount.dosPreventer = challenge.dosPreventer
         guard challenge.policySupported else {

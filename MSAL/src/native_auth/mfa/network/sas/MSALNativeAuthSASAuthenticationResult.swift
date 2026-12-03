@@ -40,12 +40,12 @@ internal struct MSALNativeAuthSASAuthenticationResult: Sendable {
     let tenantId: String
     /// User object identifier checked against the local registration.
     let objectId: String
-    /// Replication scope used to select a destination from a SAS routing map.
-    let replicationScope: String
-    /// Server-provided routing hint retained on the account.
-    let routingHint: String
-    /// Server-provided country code retained as routing metadata.
-    let countryCode: String
+    /// Replication scope used to select a destination; nil preserves the stored scope.
+    let replicationScope: String?
+    /// Server-provided routing hint; nil preserves the stored hint.
+    let routingHint: String?
+    /// Server-provided country code; nil preserves the stored routing metadata.
+    let countryCode: String?
     /// Opaque SAS anti-abuse value used for the challenge and subsequent account requests.
     let dosPreventer: String
     /// Whether approval requires a user-entered matching number.

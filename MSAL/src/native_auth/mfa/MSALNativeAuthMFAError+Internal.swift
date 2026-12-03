@@ -68,6 +68,8 @@ internal extension MSALNativeAuthMFAError {
 
         /// The selected SAS client does not implement the requested operation.
         case sasClientUnavailable
+        /// The endpoint validated the request contract without executing the MFA workflow.
+        case validationOnlyEndpoint
 
         /// The required networking implementation is not included.
         case networkUnavailable
@@ -190,6 +192,9 @@ internal extension MSALNativeAuthMFAError {
         case .sasClientUnavailable:
             type = .generalError
             message = "MFA API is not implemented."
+        case .validationOnlyEndpoint:
+            type = .generalError
+            message = "The EEID endpoint only validated the contract; it did not execute the MFA workflow."
         case .networkUnavailable:
             type = .generalError
             message = "MFA networking is not implemented."

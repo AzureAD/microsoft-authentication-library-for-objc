@@ -75,4 +75,6 @@ internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable {
 
     /// Opaque SAS anti-abuse value returned by validation or challenge retrieval and sent when polling for authentication.
     var dosPreventer: String
+    // Absent in legacy registrations; never infer an EEID binding from the current app.
+    var bundleId: String?
 }
