@@ -29,16 +29,16 @@ import Foundation
 
 /// Parsed push fields used to correlate enrollment or token-change validation with a pending operation.
 ///
-/// Parsing alone does not establish that the callback belongs to the active operation. The service checks
+/// Parsing alone does not establish that the callback belongs to the active operation. The manager checks
 /// scenario, routing, and required account metadata before submitting validation to SAS.
 internal struct MSALNativeAuthSASValidationNotification: Sendable {
     /// Notification identifier used to retrieve enrollment validation.
     let guid: String
-    /// Callback destination subject to client trust checks and service routing checks.
+    /// Callback destination subject to client trust checks and manager routing checks.
     let endpoint: URL
     /// Explicit validation scenario, or `nil` when it must be inferred from the pending operation.
     let scenario: MSALNativeAuthSASValidationScenario?
-    /// Server counter required by the service for token-change completion.
+    /// Server counter required by the manager for token-change completion.
     let counter: UInt64?
     /// Tenant identifier required to match the pending account for token-change validation.
     let tenantId: String?

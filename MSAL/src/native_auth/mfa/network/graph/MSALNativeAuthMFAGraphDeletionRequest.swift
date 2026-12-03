@@ -29,14 +29,21 @@ import Foundation
 @_implementationOnly import MSAL_Private
 
 /// Single-use Graph deletion request. Validates the provider's metadata immediately before HTTP execution.
-/// The service owns token acquisition and registration-state checks; this request never acquires tokens itself.
-internal final class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
+/// The manager owns token acquisition and registration-state checks; this request never acquires tokens itself.
+internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
     let tokenParameters: MSALTokenProviderParameters
-    private let endpoint: URL
+    private let endpoint: URL?
     private var tokenResult: MSALTokenProviderResult?
     private var hasStarted = false
+
+    /// Initializes a request subclass with prepared token requirements and no executable destination.
+    init(tokenParameters: MSALTokenProviderParameters) {
+        self.tokenParameters = tokenParameters
+        endpoint = nil
+        super.init()
+    }
 
     init(account: MSALNativeAuthMFAAccountRecord) throws {
         guard let host = account.endpoint.host?.lowercased(),
@@ -70,7 +77,7 @@ internal final class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
         )
     }
 
-    /// Keeps the mutable request on the service's actor while the shared executor bridges the callback API.
+    /// Keeps the mutable request on the manager's actor while the shared executor bridges the callback API.
     func send(
         tokenResult: MSALTokenProviderResult,
         isolation: isolated (any Actor)? = #isolation
@@ -90,7 +97,7 @@ internal final class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
         do {
             guard let tokenResult else { throw Failure.invalidDeletionToken }
             try validateToken(tokenResult)
-            guard var request = urlRequest, request.url == endpoint else { throw Failure.untrustedEndpoint }
+            guard let endpoint, var request = urlRequest, request.url == endpoint else { throw Failure.untrustedEndpoint }
             try MSALNativeAuthMFAEndpoint.Policy.graphDeletion.validate(request)
             request.setValue("Bearer " + tokenResult.accessToken, forHTTPHeaderField: "Authorization")
             urlRequest = request
