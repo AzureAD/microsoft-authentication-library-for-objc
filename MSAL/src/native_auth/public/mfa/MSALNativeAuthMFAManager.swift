@@ -251,7 +251,7 @@ public actor MSALNativeAuthMFAManager {
         let correlationId = UUID()
         do {
             return try await operation(self)
-        } catch let error as MSALNativeAuthMFAProviderFailure {
+        } catch let error as MSALNativeAuthMFATokenProviderError {
             throw error.underlying
         } catch is CancellationError {
             throw CancellationError()
@@ -302,7 +302,7 @@ public actor MSALNativeAuthMFAManager {
         do {
             tokenResult = try await tokenProvider.getAccessToken(parameters: request.tokenParameters)
         } catch {
-            throw MSALNativeAuthMFAProviderFailure(underlying: error)
+            throw MSALNativeAuthMFATokenProviderError(underlying: error)
         }
         try Task.checkCancellation()
         guard validationContext == nil, !isUpdatingDeviceToken,

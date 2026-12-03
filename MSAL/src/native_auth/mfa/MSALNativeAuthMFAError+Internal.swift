@@ -127,7 +127,7 @@ internal extension MSALNativeAuthMFAError {
 ///
 /// The manager unwraps this before SDK error conversion and rethrows the original error unchanged.
 /// This wrapper must not escape through the public API or be logged as an SDK diagnostic.
-internal struct MSALNativeAuthMFAProviderFailure: Error {
+internal struct MSALNativeAuthMFATokenProviderError: Error {
     /// Original provider-owned error, retained without interpreting or sanitizing its contents.
     let underlying: Error
 }
