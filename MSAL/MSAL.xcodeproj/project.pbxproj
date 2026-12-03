@@ -5948,6 +5948,7 @@
 		FA9000000000000000000303 /* sas */ = {
 			isa = PBXGroup;
 			children = (
+				FA9000000000000000000106 /* MSALNativeAuthMFAXml.swift */,
 				FA9000000000000000000305 /* client */,
 				FAC100000000000000000101 /* MSALNativeAuthSASActivationResult.swift */,
 				FAC100000000000000000102 /* MSALNativeAuthSASValidationResult.swift */,
@@ -7600,6 +7601,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FA9000000000000000000006 /* MSALNativeAuthMFAXml.swift in Sources */,
 				FA9000000000000000000003 /* MSALNativeAuthMFAActivation.swift in Sources */,
 				FAB000000000000000000002 /* MSALNativeAuthMFAGraphDeletionRequest.swift in Sources */,
 				FAA000000000000000000001 /* MSALNativeAuthMFAAccountRecord.swift in Sources */,
@@ -7987,6 +7989,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FA9000000000000000000206 /* MSALNativeAuthMFAXml.swift in Sources */,
 				FA9000000000000000000203 /* MSALNativeAuthMFAActivation.swift in Sources */,
 				FAB000000000000000000202 /* MSALNativeAuthMFAGraphDeletionRequest.swift in Sources */,
 				FAA000000000000000000201 /* MSALNativeAuthMFAAccountRecord.swift in Sources */,
