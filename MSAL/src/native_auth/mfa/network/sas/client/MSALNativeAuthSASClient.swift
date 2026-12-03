@@ -174,12 +174,26 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASEndpoints
 }
 
+/// Identifies why an APNs device token is being validated, not a user's approval or denial of a sign-in.
+/// The manager records the expected scenario when starting an operation and checks any scenario supplied by the push.
 internal enum MSALNativeAuthSASValidationScenario: Equatable, Sendable {
+    /// Validates push delivery for a new registration before confirming its activation.
     case enrollment
+
+    /// Validates a replacement APNs token for an existing registration without reenrolling the account.
     case tokenChange
 }
 
+/// Normalized SAS push content returned by `MSALNativeAuthSASClient.notification(_:)`.
+///
+/// Unlike the raw Apple payload, this value can cross actor boundaries. It tells the manager which SAS operation
+/// to perform; parsing or receiving it does not complete enrollment, validate a token, or approve a sign-in.
 internal enum MSALNativeAuthSASNotification: Sendable {
+    /// Signals a pending sign-in challenge whose authoritative details must be fetched from SAS.
+    /// `guid` identifies the challenge; `endpoint` is the destination used to retrieve it.
     case authentication(guid: String, endpoint: URL)
+
+    /// Carries callback fields for enrollment or device-token change validation.
+    /// The manager checks them against its pending context before performing the corresponding SAS validation request.
     case validation(MSALNativeAuthSASValidationNotification)
 }

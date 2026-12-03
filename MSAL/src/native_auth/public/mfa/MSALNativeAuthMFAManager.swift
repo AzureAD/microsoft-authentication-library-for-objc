@@ -59,7 +59,7 @@ public actor MSALNativeAuthMFAManager {
 
     /// Coordinates one enrollment or token-change attempt with its asynchronous validation push.
     /// Lives in memory; durable enrollment and token-change checkpoints are stored separately.
-    private struct DeviceTokenValidationContext {
+    private struct DeviceTokenValidationState {
         /// Matches the persisted attempt so a callback cannot update a different operation.
         let id: UUID
 
@@ -120,9 +120,9 @@ public actor MSALNativeAuthMFAManager {
     /// Latest loaded or successfully saved snapshot; nil until storage is first read or written successfully.
     private var cachedState: MSALNativeAuthMFAStoredState?
 
-    /// Validation attempt shared by the initiating operation and push handling.
-    /// An unsettled token-change context can remain after its caller cancels or times out.
-    private var deviceTokenValidationContext: DeviceTokenValidationContext?
+    /// In-memory validation state shared by the initiating operation and push handling.
+    /// An unsettled token-change state can remain after its caller cancels or times out.
+    private var deviceTokenValidationState: DeviceTokenValidationState?
 
     /// Covers the entire sequential token-update loop, including gaps between per-account validations.
     private var isUpdatingDeviceToken = false
@@ -186,7 +186,7 @@ public actor MSALNativeAuthMFAManager {
     /// Pending token-change attempts are persisted per registration and block replay across process restarts.
     /// Confirmed completion is persisted by the validation callback even if the initiating task was cancelled.
     /// Keep forwarding validation pushes after cancellation or timeout: this manager retains an unsettled
-    /// token-change context until its callback settles. Unrelated validation pushes do not fail that attempt.
+    /// token-change state until its callback settles. Unrelated validation pushes do not fail that attempt.
     /// A locally older token does not prove that the server update failed. Recovery after a lost validation push,
     /// lost response, partial write or process restart remains a backend-contract dependency, not a guaranteed continuation.
     /// Do not log the token.
@@ -399,7 +399,7 @@ public actor MSALNativeAuthMFAManager {
 
         // Token acquisition can present UI and allow other manager operations to run.
         try Task.checkCancellation()
-        guard deviceTokenValidationContext == nil, !isUpdatingDeviceToken,
+        guard deviceTokenValidationState == nil, !isUpdatingDeviceToken,
               !sessionContexts.values.contains(where: { context in
                   context.account.id == registrationId && context.isSubmittingDecision
               }) else {
@@ -422,7 +422,7 @@ public actor MSALNativeAuthMFAManager {
     /// Persists the current APNs token and updates affected registrations sequentially through validation callbacks.
     ///
     /// The token is saved before conflict checks. Durable attempt markers prevent replay after uncertain outcomes;
-    /// an unsettled validation context can outlive cancellation or timeout of this call.
+    /// unsettled validation state can outlive cancellation or timeout of this call.
     /// - Parameters:
     ///   - data: Raw APNs device-token bytes.
     ///   - environment: APNs environment used to encode and register the token.
@@ -434,7 +434,7 @@ public actor MSALNativeAuthMFAManager {
         storedState.currentToken = deviceToken
         try saveState(storedState)
 
-        guard deviceTokenValidationContext == nil, !isUpdatingDeviceToken, !isSubmittingDeletion else {
+        guard deviceTokenValidationState == nil, !isUpdatingDeviceToken, !isSubmittingDeletion else {
             throw Failure.operationInProgress
         }
 
@@ -479,7 +479,7 @@ public actor MSALNativeAuthMFAManager {
             pendingState.tokenChangeAttempts = tokenChangeAttempts
             try saveState(pendingState)
 
-            deviceTokenValidationContext = DeviceTokenValidationContext(
+            deviceTokenValidationState = DeviceTokenValidationState(
                 id: attemptId,
                 token: deviceToken,
                 scenario: .tokenChange,
@@ -487,10 +487,10 @@ public actor MSALNativeAuthMFAManager {
                 hasWaiter: true
             )
             defer {
-                if deviceTokenValidationContext?.id == attemptId {
-                    deviceTokenValidationContext?.hasWaiter = false
-                    if deviceTokenValidationContext?.result != nil {
-                        deviceTokenValidationContext = nil
+                if deviceTokenValidationState?.id == attemptId {
+                    deviceTokenValidationState?.hasWaiter = false
+                    if deviceTokenValidationState?.result != nil {
+                        deviceTokenValidationState = nil
                     }
                 }
             }
@@ -527,7 +527,7 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.missingPushRegistration
         }
 
-        guard deviceTokenValidationContext == nil, !isUpdatingDeviceToken, !isSubmittingDeletion else {
+        guard deviceTokenValidationState == nil, !isUpdatingDeviceToken, !isSubmittingDeletion else {
             throw Failure.operationInProgress
         }
 
@@ -548,7 +548,7 @@ public actor MSALNativeAuthMFAManager {
         }
 
         let enrollmentId = savedEnrollment?.id ?? UUID()
-        deviceTokenValidationContext = DeviceTokenValidationContext(
+        deviceTokenValidationState = DeviceTokenValidationState(
             id: enrollmentId,
             token: deviceToken,
             scenario: .enrollment,
@@ -556,10 +556,10 @@ public actor MSALNativeAuthMFAManager {
             hasWaiter: true
         )
         defer {
-            if deviceTokenValidationContext?.id == enrollmentId {
-                deviceTokenValidationContext?.hasWaiter = false
-                if deviceTokenValidationContext?.isProcessingNotification != true {
-                    deviceTokenValidationContext = nil
+            if deviceTokenValidationState?.id == enrollmentId {
+                deviceTokenValidationState?.hasWaiter = false
+                if deviceTokenValidationState?.isProcessingNotification != true {
+                    deviceTokenValidationState = nil
                 }
             }
         }
@@ -571,7 +571,7 @@ public actor MSALNativeAuthMFAManager {
 
             if let savedValidation = savedEnrollment.validation,
                let validationEndpoint = savedEnrollment.validationEndpoint {
-                deviceTokenValidationContext?.result = .success(.enrollment(savedValidation, validationEndpoint))
+                deviceTokenValidationState?.result = .success(.enrollment(savedValidation, validationEndpoint))
             }
         }
 
@@ -676,7 +676,7 @@ public actor MSALNativeAuthMFAManager {
     /// Handles a normalized SAS push by fetching a challenge or settling an enrollment/token-change validation.
     ///
     /// Validates callback identity and routing before changing the pending operation. Saved enrollment validation
-    /// can be restored. In-flight callbacks retain their context until persistence settles, even without a waiter.
+    /// can be restored. In-flight callbacks retain their validation state until persistence settles, even without a waiter.
     /// - Parameter notification: Parsed push content, or `nil` for an unrelated notification.
     /// - Returns: One authentication session for a challenge push; otherwise an empty array.
     /// - Throws: Unexpected or untrusted callbacks, validation, challenge, network, storage, or cancellation errors.
@@ -699,11 +699,11 @@ public actor MSALNativeAuthMFAManager {
         }
 
         let validationEndpoint = validationNotification.endpoint
-        if deviceTokenValidationContext == nil,
+        if deviceTokenValidationState == nil,
            !isUpdatingDeviceToken,
            let savedEnrollment = try loadState().pendingEnrollment,
            !savedEnrollment.confirming {
-            deviceTokenValidationContext = DeviceTokenValidationContext(
+            deviceTokenValidationState = DeviceTokenValidationState(
                 id: savedEnrollment.id,
                 token: savedEnrollment.token,
                 scenario: .enrollment,
@@ -711,18 +711,18 @@ public actor MSALNativeAuthMFAManager {
             )
         }
 
-        guard let pendingValidation = deviceTokenValidationContext, pendingValidation.result == nil else {
+        guard let pendingValidation = deviceTokenValidationState, pendingValidation.result == nil else {
             throw Failure.unexpectedNotification
         }
 
         defer {
             // Keep unfinished token changes for a later callback, even when their caller stopped waiting.
-            if let activeValidation = deviceTokenValidationContext,
+            if let activeValidation = deviceTokenValidationState,
                activeValidation.id == pendingValidation.id,
                !activeValidation.hasWaiter,
                !activeValidation.isProcessingNotification,
                activeValidation.scenario == .enrollment || activeValidation.result != nil {
-                deviceTokenValidationContext = nil
+                deviceTokenValidationState = nil
             }
         }
 
@@ -750,10 +750,10 @@ public actor MSALNativeAuthMFAManager {
             return []
         }
 
-        deviceTokenValidationContext?.isProcessingNotification = true
+        deviceTokenValidationState?.isProcessingNotification = true
         defer {
-            if deviceTokenValidationContext?.id == pendingValidation.id {
-                deviceTokenValidationContext?.isProcessingNotification = false
+            if deviceTokenValidationState?.id == pendingValidation.id {
+                deviceTokenValidationState?.isProcessingNotification = false
             }
         }
 
@@ -787,7 +787,7 @@ public actor MSALNativeAuthMFAManager {
                 validationResult = .enrollment(validationResponse, validationEndpoint)
             }
 
-            guard deviceTokenValidationContext?.id == pendingValidation.id else {
+            guard deviceTokenValidationState?.id == pendingValidation.id else {
                 throw Failure.unexpectedNotification
             }
 
@@ -802,15 +802,15 @@ public actor MSALNativeAuthMFAManager {
                 try saveState(updatedState)
             }
 
-            deviceTokenValidationContext?.result = .success(validationResult)
+            deviceTokenValidationState?.result = .success(validationResult)
         } catch let error as Failure {
-            if deviceTokenValidationContext?.id == pendingValidation.id {
-                deviceTokenValidationContext?.result = .failure(error)
+            if deviceTokenValidationState?.id == pendingValidation.id {
+                deviceTokenValidationState?.result = .failure(error)
             }
             throw error
         } catch {
-            if deviceTokenValidationContext?.id == pendingValidation.id {
-                deviceTokenValidationContext?.result = .failure(.transportFailure)
+            if deviceTokenValidationState?.id == pendingValidation.id {
+                deviceTokenValidationState?.result = .failure(.transportFailure)
             }
             throw error
         }
@@ -1052,19 +1052,19 @@ public actor MSALNativeAuthMFAManager {
         }
     }
 
-    /// Waits up to 120 seconds for the matching validation context to settle, yielding between checks.
+    /// Waits up to 120 seconds for the matching validation state to settle, yielding between checks.
     /// - Parameter attemptId: The enrollment or token-change attempt being awaited.
     /// - Returns: The successful validation result recorded by notification handling.
-    /// - Throws: Cancellation, a missing/replaced context, the recorded failure, or `validationTimedOut`.
+    /// - Throws: Cancellation, missing/replaced validation state, the recorded failure, or `validationTimedOut`.
     private func waitForValidation(_ attemptId: UUID) async throws -> ValidationResult {
         let deadline = ContinuousClock.now.advanced(by: .seconds(120))
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
-            guard let deviceTokenValidationContext, deviceTokenValidationContext.id == attemptId else {
+            guard let deviceTokenValidationState, deviceTokenValidationState.id == attemptId else {
                 throw Failure.unexpectedNotification
             }
 
-            if let result = deviceTokenValidationContext.result {
+            if let result = deviceTokenValidationState.result {
                 return try result.get()
             }
 
