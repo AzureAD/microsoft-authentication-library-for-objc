@@ -169,7 +169,8 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
         XCTAssertTrue(firstDelegate.onFlowCompletedCalled)
         XCTAssertEqual(firstDelegate.scenario, .signIn)
         XCTAssertNotNil(firstDelegate.result?.idToken)
-//        XCTAssertEqual(firstDelegate.result?.account.username, firstUsername) // TODO: preferred_username is wrong in v2 id token
+        XCTAssertEqual(firstDelegate.result?.account.username, firstUsername)
+        let firstAccountIdentifier = try XCTUnwrap(firstDelegate.result?.account.identifier)
 
         let secondFlowCompletedExp = expectation(description: "second sign in flow completed")
         let secondDelegate = SignInV2DelegateSpy(expectation: secondFlowCompletedExp, selectionChallengeType: "password")
@@ -184,7 +185,9 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
         XCTAssertTrue(secondDelegate.onFlowCompletedCalled)
         XCTAssertEqual(secondDelegate.scenario, .signIn)
         XCTAssertNotNil(secondDelegate.result?.idToken)
-//        XCTAssertEqual(secondDelegate.result?.account.username, secondUsername) // TODO: preferred_username is wrong in v2 id token. ADO: https://identitydivision.visualstudio.com/Engineering/_workitems/edit/3776257
+        XCTAssertEqual(secondDelegate.result?.account.username, secondUsername)
+        let secondAccountIdentifier = try XCTUnwrap(secondDelegate.result?.account.identifier)
+        XCTAssertNotEqual(firstAccountIdentifier, secondAccountIdentifier)
     }
 
     // User Case 1.2.7. Sign In - User email is registered with email OTP auth method, which is supported by the developer
