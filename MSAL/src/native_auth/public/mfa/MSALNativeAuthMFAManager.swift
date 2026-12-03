@@ -132,7 +132,7 @@ public actor MSALNativeAuthMFAManager {
 
     /// Set just before Graph submission and cleared on exit. Unlike token acquisition, this phase
     /// blocks decisions for the selected registration as well as enrollment and token updates.
-    private var isDeletionSubmitted = false
+    private var isSubmittingDeletion = false
 
     /// In-memory tombstones for confirmed remote deletions, even if local cleanup fails.
     /// Retries skip Graph and finish cleanup; successful reenrollment removes the corresponding tombstone.
@@ -387,7 +387,7 @@ public actor MSALNativeAuthMFAManager {
         registrationIdBeingDeleted = registrationId
         defer {
             registrationIdBeingDeleted = nil
-            isDeletionSubmitted = false
+            isSubmittingDeletion = false
         }
 
         let tokenResult: MSALTokenProviderResult
@@ -410,7 +410,7 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.unknownAccount
         }
 
-        isDeletionSubmitted = true
+        isSubmittingDeletion = true
         try await request.send(tokenResult: tokenResult)
 
         // A confirmed remote deletion must invalidate sessions even if the local save fails or the caller cancels.
@@ -434,7 +434,7 @@ public actor MSALNativeAuthMFAManager {
         storedState.currentToken = deviceToken
         try saveState(storedState)
 
-        guard validationContext == nil, !isUpdatingDeviceToken, !isDeletionSubmitted else {
+        guard validationContext == nil, !isUpdatingDeviceToken, !isSubmittingDeletion else {
             throw Failure.operationInProgress
         }
 
@@ -527,7 +527,7 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.missingPushRegistration
         }
 
-        guard validationContext == nil, !isUpdatingDeviceToken, !isDeletionSubmitted else {
+        guard validationContext == nil, !isUpdatingDeviceToken, !isSubmittingDeletion else {
             throw Failure.operationInProgress
         }
 
@@ -1006,7 +1006,7 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.unknownAccount
         }
 
-        guard !isDeletionSubmitted || registrationIdBeingDeleted != registrationId else {
+        guard !isSubmittingDeletion || registrationIdBeingDeleted != registrationId else {
             throw Failure.operationInProgress
         }
     }
