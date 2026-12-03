@@ -62,6 +62,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         var endpoints: Result<MSALNativeAuthSASEndpoints, Error>?
         var onActivate: (@Sendable () async throws -> Void)?
         var onStartTokenChange: (@Sendable (MSALNativeAuthMFAAccountRecord) async throws -> Void)?
+        var onCompleteTokenChange: (@Sendable () async throws -> Void)?
         var onAuthentication: (@Sendable () async throws -> Void)?
         var onDecision: (@Sendable () async throws -> Void)?
     }
@@ -140,11 +141,12 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     func completeDeviceTokenChange(
         account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL
     ) async throws {
-        let result = state.withValue { value in
+        let snapshot = state.withValue { value in
             value.calls.append(.completeTokenChange(account.id, token, counter, endpoint))
-            return value.completeTokenChange
+            return value
         }
-        try mfaMockResult(result, operation: "completeDeviceTokenChange")
+        try await snapshot.onCompleteTokenChange?()
+        try mfaMockResult(snapshot.completeTokenChange, operation: "completeDeviceTokenChange")
     }
 
     func checkForAuthentication(

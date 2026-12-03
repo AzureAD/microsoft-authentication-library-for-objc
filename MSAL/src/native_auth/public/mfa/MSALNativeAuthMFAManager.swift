@@ -49,12 +49,24 @@ public actor MSALNativeAuthMFAManager {
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
     /// Successful outcome of a validation push, consumed by the operation waiting for it.
-    private enum ValidationResult {
+    private enum ValidationResult: Sendable {
         /// Validated enrollment metadata and its SAS endpoint. Activation still needs confirmation.
         case enrollment(MSALNativeAuthSASValidationResult, URL)
 
         /// SAS confirmed the device-token change and the updated token was saved locally.
         case tokenUpdated
+    }
+
+    /// Delivers validation to its initiating operation, including pushes arriving before the start request returns.
+    private enum ValidationCompletion {
+        /// The initiating operation has not reached its validation wait yet.
+        case pending
+
+        /// The ID distinguishes waits even when a saved enrollment attempt is reused.
+        case waiting(id: UUID, continuation: CheckedContinuation<ValidationResult, Error>)
+
+        /// Retains an early result and prevents duplicate processing until the initiating operation exits.
+        case completed(Result<ValidationResult, Failure>)
     }
 
     /// Coordinates one enrollment or token-change attempt with its asynchronous validation push.
@@ -72,14 +84,11 @@ public actor MSALNativeAuthMFAManager {
         /// Existing registration for a token change; nil while enrolling a new account.
         let account: MSALNativeAuthMFAAccountRecord?
 
-        /// Keeps the callback result available until the initiating operation stops waiting.
-        var hasWaiter = false
+        /// Delivery to the initiating operation; nil for restored callbacks or after that operation stops waiting.
+        var completion: ValidationCompletion?
 
         /// Prevents duplicate callbacks from processing this attempt across network suspension points.
         var isProcessingNotification = false
-
-        /// Outcome recorded by callback handling or restored from saved enrollment validation; nil until available.
-        var result: Result<ValidationResult, Failure>?
     }
 
     /// Binds an app-facing session to the account and SAS challenge used to submit its decision.
@@ -113,6 +122,9 @@ public actor MSALNativeAuthMFAManager {
 
     /// Supplies device metadata for activation. A missing or blank value prevents a new activation request.
     private let deviceNameProvider: @Sendable () -> String?
+
+    /// A one-shot validation deadline. Injected internally so timeout tests do not depend on elapsed time.
+    private let waitForValidationTimeout: @Sendable () async throws -> Void
 
     /// Creates an account-specific Graph deletion request and its token requirements before invoking the host provider.
     private let graphRequestFactory: @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest
@@ -155,6 +167,7 @@ public actor MSALNativeAuthMFAManager {
         sasClient = MSALNativeAuthSASLegacyClient()
         storage = MSALNativeAuthMFAKeychain()
         deviceNameProvider = { MSIDDeviceId.deviceHardwareType() }
+        waitForValidationTimeout = { try await Task.sleep(for: .seconds(120)) }
         graphRequestFactory = { try MSALNativeAuthMFAGraphDeletionRequest(account: $0) }
     }
 
@@ -162,6 +175,9 @@ public actor MSALNativeAuthMFAManager {
         sasClient: any MSALNativeAuthSASClient,
         storage: any MSALNativeAuthMFAStoring,
         deviceNameProvider: (@Sendable () -> String?)? = nil,
+        waitForValidationTimeout: @escaping @Sendable () async throws -> Void = {
+            try await Task.sleep(for: .seconds(120))
+        },
         graphRequestFactory: @escaping @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest = {
             try MSALNativeAuthMFAGraphDeletionRequest(account: $0)
         }
@@ -169,6 +185,7 @@ public actor MSALNativeAuthMFAManager {
         self.sasClient = sasClient
         self.storage = storage
         self.deviceNameProvider = deviceNameProvider ?? { MSIDDeviceId.deviceHardwareType() }
+        self.waitForValidationTimeout = waitForValidationTimeout
         self.graphRequestFactory = graphRequestFactory
     }
 
@@ -480,13 +497,14 @@ public actor MSALNativeAuthMFAManager {
                 token: deviceToken,
                 scenario: .tokenChange,
                 account: account,
-                hasWaiter: true
+                completion: .pending
             )
             defer {
                 if deviceTokenValidationState?.id == attemptId {
-                    deviceTokenValidationState?.hasWaiter = false
-                    if deviceTokenValidationState?.result != nil {
+                    if case .completed? = deviceTokenValidationState?.completion {
                         deviceTokenValidationState = nil
+                    } else {
+                        deviceTokenValidationState?.completion = nil
                     }
                 }
             }
@@ -549,11 +567,11 @@ public actor MSALNativeAuthMFAManager {
             token: deviceToken,
             scenario: .enrollment,
             account: nil,
-            hasWaiter: true
+            completion: .pending
         )
         defer {
             if deviceTokenValidationState?.id == enrollmentId {
-                deviceTokenValidationState?.hasWaiter = false
+                deviceTokenValidationState?.completion = nil
                 if deviceTokenValidationState?.isProcessingNotification != true {
                     deviceTokenValidationState = nil
                 }
@@ -567,7 +585,7 @@ public actor MSALNativeAuthMFAManager {
 
             if let savedValidation = savedEnrollment.validation,
                let validationEndpoint = savedEnrollment.validationEndpoint {
-                deviceTokenValidationState?.result = .success(.enrollment(savedValidation, validationEndpoint))
+                deviceTokenValidationState?.completion = .completed(.success(.enrollment(savedValidation, validationEndpoint)))
             }
         }
 
@@ -707,7 +725,10 @@ public actor MSALNativeAuthMFAManager {
             )
         }
 
-        guard let pendingValidation = deviceTokenValidationState, pendingValidation.result == nil else {
+        guard let pendingValidation = deviceTokenValidationState else {
+            throw Failure.unexpectedNotification
+        }
+        if case .completed? = pendingValidation.completion {
             throw Failure.unexpectedNotification
         }
 
@@ -715,9 +736,9 @@ public actor MSALNativeAuthMFAManager {
             // Keep unfinished token changes for a later callback, even when their caller stopped waiting.
             if let activeValidation = deviceTokenValidationState,
                activeValidation.id == pendingValidation.id,
-               !activeValidation.hasWaiter,
+               activeValidation.completion == nil,
                !activeValidation.isProcessingNotification,
-               activeValidation.scenario == .enrollment || activeValidation.result != nil {
+               activeValidation.scenario == .enrollment {
                 deviceTokenValidationState = nil
             }
         }
@@ -798,16 +819,12 @@ public actor MSALNativeAuthMFAManager {
                 try saveState(updatedState)
             }
 
-            deviceTokenValidationState?.result = .success(validationResult)
+            completeValidation(pendingValidation.id, result: .success(validationResult))
         } catch let error as Failure {
-            if deviceTokenValidationState?.id == pendingValidation.id {
-                deviceTokenValidationState?.result = .failure(error)
-            }
+            completeValidation(pendingValidation.id, result: .failure(error))
             throw error
         } catch {
-            if deviceTokenValidationState?.id == pendingValidation.id {
-                deviceTokenValidationState?.result = .failure(.transportFailure)
-            }
+            completeValidation(pendingValidation.id, result: .failure(.transportFailure))
             throw error
         }
 
@@ -1048,26 +1065,90 @@ public actor MSALNativeAuthMFAManager {
         }
     }
 
-    /// Waits up to 120 seconds for the matching validation state to settle, yielding between checks.
+    /// Suspends until validation completes, the caller cancels, or the one-shot 120-second deadline expires.
     /// - Parameter attemptId: The enrollment or token-change attempt being awaited.
     /// - Returns: The successful validation result recorded by notification handling.
     /// - Throws: Cancellation, missing/replaced validation state, the recorded failure, or `validationTimedOut`.
+    // swiftlint:disable:next function_body_length
     private func waitForValidation(_ attemptId: UUID) async throws -> ValidationResult {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(120))
-        while ContinuousClock.now < deadline {
+        let waiterId = UUID()
+        return try await withTaskCancellationHandler {
             try Task.checkCancellation()
-            guard let deviceTokenValidationState, deviceTokenValidationState.id == attemptId else {
-                throw Failure.unexpectedNotification
+            var timeoutTask: Task<Void, Never>?
+            defer {
+                timeoutTask?.cancel()
             }
 
-            if let result = deviceTokenValidationState.result {
-                return try result.get()
+            let result: ValidationResult = try await withCheckedThrowingContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+
+                guard let validationState = deviceTokenValidationState, validationState.id == attemptId else {
+                    continuation.resume(throwing: Failure.unexpectedNotification)
+                    return
+                }
+
+                switch validationState.completion {
+                case .pending?:
+                    deviceTokenValidationState?.completion = .waiting(id: waiterId, continuation: continuation)
+                    timeoutTask = Task {
+                        do {
+                            try await waitForValidationTimeout()
+                            stopWaitingForValidation(attemptId, waiterId: waiterId, error: Failure.validationTimedOut)
+                        } catch is CancellationError {
+                            // The operation settled before its deadline.
+                        } catch {
+                            stopWaitingForValidation(attemptId, waiterId: waiterId, error: error)
+                        }
+                    }
+                case .completed(let result)?:
+                    continuation.resume(with: result.mapError { $0 as Error })
+                case .waiting?, nil:
+                    continuation.resume(throwing: Failure.unexpectedNotification)
+                }
             }
 
-            try await Task.sleep(for: .milliseconds(100))
+            try Task.checkCancellation()
+            return result
+        } onCancel: {
+            Task {
+                await self.stopWaitingForValidation(attemptId, waiterId: waiterId, error: CancellationError())
+            }
+        }
+    }
+
+    /// Records an early result or resumes the waiting operation exactly once, after callback persistence has finished.
+    private func completeValidation(_ attemptId: UUID, result: Result<ValidationResult, Failure>) {
+        guard let validationState = deviceTokenValidationState, validationState.id == attemptId else {
+            return
         }
 
-        throw Failure.validationTimedOut
+        switch validationState.completion {
+        case .pending?:
+            deviceTokenValidationState?.completion = .completed(result)
+        case .waiting(_, let continuation)?:
+            deviceTokenValidationState?.completion = .completed(result)
+            continuation.resume(with: result.mapError { $0 as Error })
+        case nil:
+            deviceTokenValidationState = nil
+        case .completed?:
+            break
+        }
+    }
+
+    /// Detaches only this caller, preserving validation state so a delayed push can still finish the update.
+    private func stopWaitingForValidation(_ attemptId: UUID, waiterId: UUID, error: Error) {
+        guard let validationState = deviceTokenValidationState,
+              validationState.id == attemptId,
+              case .waiting(let currentWaiterId, let continuation)? = validationState.completion,
+              currentWaiterId == waiterId else {
+            return
+        }
+
+        deviceTokenValidationState?.completion = nil
+        continuation.resume(throwing: error)
     }
 
     /// Reuses an active session or fetches an authoritative challenge, validates its account, and caches the resulting session.
