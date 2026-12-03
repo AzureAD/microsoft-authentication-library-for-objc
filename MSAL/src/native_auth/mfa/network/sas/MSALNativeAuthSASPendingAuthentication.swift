@@ -29,7 +29,7 @@ import Foundation
 
 /// Discovery result identifying a pending authentication and the registration to which it belongs.
 ///
-/// This is not yet an actionable session. The service matches registration identity and then retrieves
+/// This is not yet an actionable session. The manager matches registration identity and then retrieves
 /// authoritative challenge details through `authentication`.
 internal struct MSALNativeAuthSASPendingAuthentication: Sendable {
     /// Challenge identifier supplied by discovery.

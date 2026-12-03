@@ -394,11 +394,20 @@ jobs:
       # Note: visionOS SPM validation is in visionos-validation.yml (runs on PRs to main, and on pushes to main and release/*)
 
       - task: Bash@3
+        displayName: Test XCFramework symbol validation
+        inputs:
+          targetType: 'inline'
+          script: |
+            set -e
+            sh -n spm-integration-test.sh
+            python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+
+      - task: Bash@3
         displayName: Set variable BRANCH_NAME to a temporary branch
         inputs:
           targetType: 'inline'
           script: |
-            BRANCH_NAME_LOCAL="${BUILD_SOURCEBRANCHNAME}-temp"
+            BRANCH_NAME_LOCAL="spm-${BUILD_BUILDID:?}-${SYSTEM_JOBID:?}-${SYSTEM_JOBATTEMPT:?}-temp"
             echo "##vso[task.setvariable variable=BRANCH_NAME]${BRANCH_NAME_LOCAL}"
 
       - task: Bash@3
@@ -423,10 +432,16 @@ jobs:
           targetType: 'inline'
           workingDirectory: '$(Build.SourcesDirectory)'
           script: |
-            cd "$(Build.SourcesDirectory)"
-            rm -rf "$SAMPLE_APP_TEMP_DIR" archive framework MSAL.zip
-            git checkout -- .
-            git fetch --quiet
-            git switch "$BUILD_SOURCEBRANCHNAME"
-            git branch -D "$BRANCH_NAME"
-            git push origin --delete "$BRANCH_NAME"
+            set -e
+            cd "${BUILD_SOURCESDIRECTORY:?}"
+            rm -rf NativeAuthSampleAppTemp archive framework MSAL.zip
+            git -c submodule.recurse=false switch --discard-changes --detach "${BUILD_SOURCEVERSION:?}"
+            if [ -n "${BRANCH_NAME:-}" ]; then
+              if git show-ref --verify --quiet "refs/heads/$BRANCH_NAME"; then
+                git branch -D "$BRANCH_NAME"
+              fi
+              remote_ref=$(git ls-remote --heads origin "refs/heads/$BRANCH_NAME")
+              if [ -n "$remote_ref" ]; then
+                git push origin --delete "$BRANCH_NAME"
+              fi
+            fi

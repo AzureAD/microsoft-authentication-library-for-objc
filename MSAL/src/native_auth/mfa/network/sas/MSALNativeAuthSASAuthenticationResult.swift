@@ -29,7 +29,7 @@ import Foundation
 
 /// Authoritative challenge details used to bind an authentication session and submit its decision.
 ///
-/// The service checks identity and policy before exposing a session, persists account routing metadata,
+/// The manager checks identity and policy before exposing a session, persists account routing metadata,
 /// and retains client-owned context only for the lifetime of the in-memory session.
 internal struct MSALNativeAuthSASAuthenticationResult: Sendable {
     /// Server challenge identifier used for session lookup and replay protection.
