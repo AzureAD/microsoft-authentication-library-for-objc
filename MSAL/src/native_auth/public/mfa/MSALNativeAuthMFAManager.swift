@@ -45,45 +45,108 @@ import Foundation
 /// - Warning: This API is experimental. It may be changed in the future without notice. Do not use in production applications.
 // swiftlint:disable:next type_body_length
 public actor MSALNativeAuthMFAManager {
+    /// Internal failure reasons converted to public MFA errors at the operation boundary.
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
+    /// Successful outcome of a validation push, consumed by the operation waiting for it.
     private enum ValidationResult {
+        /// Validated enrollment metadata and its SAS endpoint. Activation still needs confirmation.
         case enrollment(MSALNativeAuthSASValidationResult, URL)
+
+        /// SAS confirmed the device-token change and the updated token was saved locally.
         case tokenUpdated
     }
 
+    /// Coordinates one enrollment or token-change attempt with its asynchronous validation push.
+    /// Lives in memory; durable enrollment and token-change checkpoints are stored separately.
     private struct ValidationContext {
+        /// Matches the persisted attempt so a callback cannot update a different operation.
         let id: UUID
+
+        /// Encoded APNs token captured when this attempt started, not necessarily the latest token.
         let token: String
+
+        /// Determines whether the callback validates enrollment or completes a token change.
         let scenario: MSALNativeAuthSASValidationScenario
+
+        /// Existing registration for a token change; nil while enrolling a new account.
         let account: MSALNativeAuthMFAAccountRecord?
+
+        /// Keeps the callback result available until the initiating operation stops waiting.
         var hasWaiter = false
+
+        /// Prevents duplicate callbacks from processing this attempt across network suspension points.
         var isProcessingNotification = false
+
+        /// Outcome recorded by callback handling or restored from saved enrollment validation; nil until available.
         var result: Result<ValidationResult, Failure>?
     }
 
+    /// Binds an app-facing session to the account and SAS challenge used to submit its decision.
+    /// Kept only in memory; callers must return the original session object, not reconstruct one.
     private struct SessionContext {
+        /// Exact instance returned to the host, reused for duplicates and checked by identity on response.
         let session: MSALNativeAuthMFAAuthSession
+
+        /// Registration snapshot containing the credentials and routing metadata for this challenge.
         let account: MSALNativeAuthMFAAccountRecord
+
+        /// SAS endpoint used to fetch the challenge and submit its decision.
         let endpoint: URL
+
+        /// Encoded APNs token used when fetching this challenge, retained for the matching response.
         let token: String
+
+        /// Authoritative SAS response, including policy and protocol data needed to approve or deny.
         let challenge: MSALNativeAuthSASAuthenticationResult
+
+        /// Set after persisting replay protection and before sending a decision; blocks concurrent reuse.
         var isSubmittingDecision = false
     }
 
+    /// Owns SAS protocol operations. Nonisolated access allows push parsing on the caller's actor
+    /// before the non-Sendable payload is replaced with a normalized notification.
     private nonisolated let sasClient: any MSALNativeAuthSASClient
+
+    /// Persists registrations, APNs tokens, pending attempts and completed-session replay protection.
     private let storage: any MSALNativeAuthMFAStoring
+
+    /// Supplies device metadata for activation. A missing or blank value prevents a new activation request.
     private let deviceNameProvider: @Sendable () -> String?
+
+    /// Creates an account-specific Graph deletion request and its token requirements before invoking the host provider.
     private let graphRequestFactory: @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest
 
+    /// Latest loaded or successfully saved snapshot; nil until storage is first read or written successfully.
     private var cachedState: MSALNativeAuthMFAStoredState?
+
+    /// Validation attempt shared by the initiating operation and push handling.
+    /// An unsettled token-change context can remain after its caller cancels or times out.
     private var validationContext: ValidationContext?
+
+    /// Covers the entire sequential token-update loop, including gaps between per-account validations.
     private var isUpdatingDeviceToken = false
+
+    /// Registration reserved for deletion, including time spent acquiring a token. Prevents concurrent deletions.
     private var registrationIdBeingDeleted: String?
+
+    /// Set just before Graph submission and cleared on exit. Unlike token acquisition, this phase
+    /// blocks decisions for the selected registration as well as enrollment and token updates.
     private var isDeletionSubmitted = false
+
+    /// In-memory tombstones for confirmed remote deletions, even if local cleanup fails.
+    /// Retries skip Graph and finish cleanup; successful reenrollment removes the corresponding tombstone.
     private var remotelyDeletedRegistrationIds: Set<String> = []
+
+    /// Per-registration markers changed on enrollment and confirmed deletion.
+    /// Comparing snapshots across awaits rejects responses for a deleted or replaced registration.
     private var registrationGenerations: [String: UUID] = [:]
+
+    /// Active sessions keyed by challenge GUID. Reuses issued objects and tracks in-flight decisions.
     private var sessionContexts: [String: SessionContext] = [:]
+
+    /// Discovered SAS endpoint maps keyed by the account endpoint's absolute URL string.
+    /// Used for replication routing and validation-push host checks; invalidated on local account removal.
     private var endpointMapsByURL: [String: MSALNativeAuthSASEndpoints] = [:]
 
     /// Use one shared manager for the hosting app's enrollment, APNs callbacks and session operations.
