@@ -33,8 +33,6 @@ import Foundation
 // swiftlint:disable file_length
 // swiftlint:disable:next type_body_length
 internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
-    let isImplemented = true
-
     private typealias XML = MSALNativeAuthMFAXml
     private typealias Failure = MSALNativeAuthMFAError.Reason
     private let namespace = "http://www.phonefactor.com/PfPaWs"

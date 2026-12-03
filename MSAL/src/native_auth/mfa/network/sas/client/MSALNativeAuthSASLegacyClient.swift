@@ -30,8 +30,6 @@ import Foundation
 // swiftlint:disable file_length
 // swiftlint:disable:next type_body_length
 internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
-    let isImplemented = true
-
     private typealias XML = MSALNativeAuthMFAXml
     private typealias Failure = MSALNativeAuthMFAError.Reason
     private typealias Policy = MSALNativeAuthMFAEndpoint.Policy
