@@ -268,6 +268,8 @@ class MSALNativeAuthSignInControllerTests: MSALNativeAuthTestCase {
     }
 
     func test_submitCredentials_whenRawIdTokenIsMalformed_shouldReturnTerminalMismatch() async {
+        MSIDTestURLSession.clearResponses()
+        defer { MSIDTestURLSession.clearResponses() }
         let malformedTokens: [Any] = ["", " \t\n", NSNull(), 123, true, [], ["value": "token"]]
         for idToken in malformedTokens {
             prepareRawTokenResponse(idToken: idToken)
@@ -303,9 +305,12 @@ class MSALNativeAuthSignInControllerTests: MSALNativeAuthTestCase {
             XCTAssertEqual(cacheAccessorMock.clearCallCount, 0)
             XCTAssertEqual(cacheAccessorMock.saveCallCount, 0)
         }
+        XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
     }
 
     func test_signInAfterPreviousFlow_whenRawIdTokenIsMalformed_shouldPreserveMismatch() async {
+        MSIDTestURLSession.clearResponses()
+        defer { MSIDTestURLSession.clearResponses() }
         prepareRawTokenResponse(idToken: " \t\n")
         let result = await sut.signIn(
             username: nil, grantType: .continuationToken, continuationToken: "ct",
@@ -317,6 +322,7 @@ class MSALNativeAuthSignInControllerTests: MSALNativeAuthTestCase {
         XCTAssertEqual(tokenRequestProviderMock.tokenRequestCount, 1)
         XCTAssertEqual(cacheAccessorMock.clearCallCount, 0)
         XCTAssertEqual(cacheAccessorMock.saveCallCount, 0)
+        XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
     }
 
     private func prepareRawTokenResponse(idToken: Any) {
