@@ -43,6 +43,7 @@
 #import "MSALAuthenticationSchemeBearer+Internal.h"
 #import "MSALAuthenticationSchemePop+Internal.h"
 #import "MSALDevicePopManagerUtil.h"
+#import "NSString+MSIDExtensions.h"
 
 @interface MSALResultTests : MSALTestCase
 
@@ -246,6 +247,10 @@
     XCTAssertNil(result.account.tenantProfiles);
     XCTAssertNotNil(result.accessToken);
     XCTAssertTrue([result.authorizationHeader hasPrefix:@"Pop "]);
+    NSArray<NSString *> *jwtParts = [result.accessToken componentsSeparatedByString:@"."];
+    XCTAssertEqual(jwtParts.count, 3);
+    NSDictionary *header = [[jwtParts.firstObject msidBase64UrlDecode] msidJson];
+    XCTAssertEqualObjects(header[@"typ"], @"pop");
     XCTAssertEqualObjects(tokenResult.correlationId.UUIDString, @"00000000-0000-0000-0000-000000000001");
     
     MSIDAccessToken *emptyAccessToken = nil;
