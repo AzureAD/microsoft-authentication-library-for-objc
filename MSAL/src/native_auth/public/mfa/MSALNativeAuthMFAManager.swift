@@ -84,11 +84,14 @@ public actor MSALNativeAuthMFAManager {
         /// Existing registration for a token change; nil while enrolling a new account.
         let account: MSALNativeAuthMFAAccountRecord?
 
-        /// Delivery to the initiating operation; nil for restored callbacks or after that operation stops waiting.
+        /// Delivery to the initiating operation; nil after that operation stops waiting.
         var completion: ValidationCompletion?
 
         /// Prevents duplicate callbacks from processing this attempt across network suspension points.
         var isProcessingNotification = false
+
+        /// Enrollment accepts new validation pushes only while its activation request is in flight.
+        var acceptsEnrollmentNotifications = false
     }
 
     /// Binds an app-facing session to the account and SAS challenge used to submit its decision.
@@ -123,8 +126,8 @@ public actor MSALNativeAuthMFAManager {
     /// Supplies device metadata for activation. A missing or blank value prevents a new activation request.
     private let deviceNameProvider: @Sendable () -> String?
 
-    /// Enrollment-only validation deadline. Token updates wait for their callback without a local deadline.
-    private let waitForEnrollmentValidationTimeout: @Sendable () async throws -> Void
+    /// One-second grace for validation already accepted before activation returned, not a window for new pushes.
+    private let waitForEnrollmentValidationGracePeriod: @Sendable () async throws -> Void
 
     /// Observes waiter installation so callback and cancellation tests do not depend on timer scheduling.
     private let onValidationWaitStarted: (@Sendable () -> Void)?
@@ -170,7 +173,7 @@ public actor MSALNativeAuthMFAManager {
         sasClient = MSALNativeAuthSASLegacyClient()
         storage = MSALNativeAuthMFAKeychain()
         deviceNameProvider = { MSIDDeviceId.deviceHardwareType() }
-        waitForEnrollmentValidationTimeout = { try await Task.sleep(for: .seconds(120)) }
+        waitForEnrollmentValidationGracePeriod = { try await Task.sleep(for: .seconds(1)) }
         onValidationWaitStarted = nil
         graphRequestFactory = { try MSALNativeAuthMFAGraphDeletionRequest(account: $0) }
     }
@@ -179,8 +182,8 @@ public actor MSALNativeAuthMFAManager {
         sasClient: any MSALNativeAuthSASClient,
         storage: any MSALNativeAuthMFAStoring,
         deviceNameProvider: (@Sendable () -> String?)? = nil,
-        waitForEnrollmentValidationTimeout: @escaping @Sendable () async throws -> Void = {
-            try await Task.sleep(for: .seconds(120))
+        waitForEnrollmentValidationGracePeriod: @escaping @Sendable () async throws -> Void = {
+            try await Task.sleep(for: .seconds(1))
         },
         onValidationWaitStarted: (@Sendable () -> Void)? = nil,
         graphRequestFactory: @escaping @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest = {
@@ -190,7 +193,7 @@ public actor MSALNativeAuthMFAManager {
         self.sasClient = sasClient
         self.storage = storage
         self.deviceNameProvider = deviceNameProvider ?? { MSIDDeviceId.deviceHardwareType() }
-        self.waitForEnrollmentValidationTimeout = waitForEnrollmentValidationTimeout
+        self.waitForEnrollmentValidationGracePeriod = waitForEnrollmentValidationGracePeriod
         self.onValidationWaitStarted = onValidationWaitStarted
         self.graphRequestFactory = graphRequestFactory
     }
@@ -232,14 +235,17 @@ public actor MSALNativeAuthMFAManager {
     /// Validates and normalizes activation input, rejecting unsupported or unsafe input.
     /// Forward validation pushes through `handlePushNotification`, even while activation is in flight.
     /// This legacy POC persists pending enrollment context while activation and push validation complete.
-    /// If activation returns before validation completes, waits up to 120 seconds for validation.
+    /// Accepts new enrollment validation pushes only while activation is in flight, not after its response or failure.
+    /// On activation success, gives already accepted validation up to one second to finish; otherwise enrollment fails.
+    /// A late push cannot reopen enrollment, including after a process restart.
     /// Validates the expected account, then confirms with the service before saving the registration locally.
     /// Returns only after confirmation and local persistence succeed.
     /// A lost confirmation response or local save failure throws without returning a registration;
     /// the service may already have activated the method. Cancellation does not undo service calls.
     /// No automatic retry, status reconciliation or compensating deletion is provided.
-    /// Retrying the same activation input can resume a saved activation/validation; an unresolved activation or
-    /// confirmation outcome blocks replay. A fresh activation input is not recovery of the previous attempt.
+    /// Retrying the same activation input can resume saved activation and validation results. An accepted in-flight
+    /// validation may still save its result after the caller stops waiting; it does not automatically confirm enrollment.
+    /// Missing results or an unresolved confirmation outcome block replay. A fresh input is not recovery of the previous attempt.
     /// A different activation input cannot replace a pending enrollment.
     public func registerAuthMethod(
         registrationParameters: MSALNativeAuthMFARegistrationParameters
@@ -566,8 +572,10 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.outcomeUnknown
         }
 
-        // An uncertain activation or confirmation must not be sent again.
-        if let savedEnrollment, savedEnrollment.confirming || savedEnrollment.activation == nil {
+        // Never reopen the notification window or resend an uncertain activation or confirmation.
+        if let savedEnrollment,
+           savedEnrollment.confirming || savedEnrollment.activation == nil ||
+            savedEnrollment.validation == nil || savedEnrollment.validationEndpoint == nil {
             throw Failure.outcomeUnknown
         }
 
@@ -577,7 +585,8 @@ public actor MSALNativeAuthMFAManager {
             token: deviceToken,
             scenario: .enrollment,
             account: nil,
-            completion: .pending
+            completion: .pending,
+            acceptsEnrollmentNotifications: savedEnrollment == nil
         )
         defer {
             if deviceTokenValidationState?.id == enrollmentId {
@@ -616,6 +625,7 @@ public actor MSALNativeAuthMFAManager {
             try saveState(storedState)
 
             do {
+                defer { deviceTokenValidationState?.acceptsEnrollmentNotifications = false }
                 activation = try await sasClient.activate(
                     input: activationInput,
                     token: deviceToken,
@@ -699,8 +709,8 @@ public actor MSALNativeAuthMFAManager {
 
     /// Handles a normalized SAS push by fetching a challenge or settling an enrollment/token-change validation.
     ///
-    /// Validates callback identity and routing before changing the pending operation. Saved enrollment validation
-    /// can be restored. In-flight callbacks retain their validation state until persistence settles, even without a waiter.
+    /// Validates callback identity and routing before changing the pending operation. New enrollment validation
+    /// requires an active activation request. Accepted callbacks can finish persistence even without a waiter.
     /// - Parameter notification: Parsed push content, or `nil` for an unrelated notification.
     /// - Returns: One authentication session for a challenge push; otherwise an empty array.
     /// - Throws: Unexpected or untrusted callbacks, validation, challenge, network, storage, or cancellation errors.
@@ -723,19 +733,10 @@ public actor MSALNativeAuthMFAManager {
         }
 
         let validationEndpoint = validationNotification.endpoint
-        if deviceTokenValidationState == nil,
-           !isUpdatingDeviceToken,
-           let savedEnrollment = try loadState().pendingEnrollment,
-           !savedEnrollment.confirming {
-            deviceTokenValidationState = DeviceTokenValidationState(
-                id: savedEnrollment.id,
-                token: savedEnrollment.token,
-                scenario: .enrollment,
-                account: nil
-            )
-        }
-
         guard let pendingValidation = deviceTokenValidationState else {
+            throw Failure.unexpectedNotification
+        }
+        if pendingValidation.scenario == .enrollment, !pendingValidation.acceptsEnrollmentNotifications {
             throw Failure.unexpectedNotification
         }
         if case .completed? = pendingValidation.completion {
@@ -1075,7 +1076,7 @@ public actor MSALNativeAuthMFAManager {
         }
     }
 
-    /// Suspends until validation completes or the caller cancels. Only enrollment has a 120-second deadline.
+    /// Suspends until validation completes or the caller cancels. Enrollment gets a one-second post-activation grace.
     /// - Parameter attemptId: The enrollment or token-change attempt being awaited.
     /// - Returns: The successful validation result recorded by notification handling.
     /// - Throws: Cancellation, missing/replaced validation state, the recorded failure, or an enrollment `validationTimedOut`.
@@ -1106,7 +1107,7 @@ public actor MSALNativeAuthMFAManager {
                     if validationState.scenario == .enrollment {
                         timeoutTask = Task {
                             do {
-                                try await waitForEnrollmentValidationTimeout()
+                                try await waitForEnrollmentValidationGracePeriod()
                                 stopWaitingForValidation(attemptId, waiterId: waiterId, error: Failure.validationTimedOut)
                             } catch is CancellationError {
                                 // The operation settled before its deadline.
