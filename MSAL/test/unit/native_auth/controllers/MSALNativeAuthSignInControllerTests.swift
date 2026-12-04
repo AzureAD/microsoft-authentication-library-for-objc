@@ -267,6 +267,76 @@ class MSALNativeAuthSignInControllerTests: MSALNativeAuthTestCase {
         }
     }
 
+    func test_submitCredentials_whenRawIdTokenIsMalformed_shouldReturnTerminalMismatch() async {
+        let malformedTokens: [Any] = ["", " \t\n", NSNull(), 123, true, [], ["value": "token"]]
+        for idToken in malformedTokens {
+            prepareRawTokenResponse(idToken: idToken)
+            let before = tokenRequestProviderMock.tokenRequestCount
+            let password = await sut.submitPassword(
+                "password", username: "user", continuationToken: "ct", context: contextMock,
+                scopes: ["scope1"], claimsRequestJson: MSALNativeAuthTokenResponseFixtures.targetClaims)
+            guard case .error(let passwordError, let passwordState) = password.result else {
+                return XCTFail("Expected terminal password failure")
+            }
+            assertTargetMismatch(passwordError)
+            XCTAssertEqual(passwordError.correlationId, contextMock.correlationId())
+            XCTAssertNil(passwordState)
+
+            prepareRawTokenResponse(idToken: idToken)
+            let code = await sut.submitCode(
+                "123456", continuationToken: "ct", context: contextMock,
+                scopes: ["scope1"], claimsRequestJson: MSALNativeAuthTokenResponseFixtures.targetClaims)
+            guard case .error(let codeError, let codeState) = code.result else { return XCTFail("Expected terminal code failure") }
+            assertTargetMismatch(codeError)
+            XCTAssertEqual(codeError.correlationId, contextMock.correlationId())
+            XCTAssertNil(codeState)
+
+            prepareRawTokenResponse(idToken: idToken)
+            let mfa = await sut.submitChallenge(
+                challenge: "123456", continuationToken: "ct", context: contextMock,
+                scopes: ["scope1"], claimsRequestJson: MSALNativeAuthTokenResponseFixtures.targetClaims)
+            guard case .error(let mfaError, let mfaState) = mfa.result else { return XCTFail("Expected terminal MFA failure") }
+            assertTargetMismatch(mfaError)
+            XCTAssertEqual(mfaError.correlationId, contextMock.correlationId())
+            XCTAssertNil(mfaState)
+            XCTAssertEqual(tokenRequestProviderMock.tokenRequestCount - before, 3)
+            XCTAssertEqual(cacheAccessorMock.clearCallCount, 0)
+            XCTAssertEqual(cacheAccessorMock.saveCallCount, 0)
+        }
+    }
+
+    func test_signInAfterPreviousFlow_whenRawIdTokenIsMalformed_shouldPreserveMismatch() async {
+        prepareRawTokenResponse(idToken: " \t\n")
+        let result = await sut.signIn(
+            username: nil, grantType: .continuationToken, continuationToken: "ct",
+            scopes: ["scope1"], claimsRequestJson: MSALNativeAuthTokenResponseFixtures.targetClaims,
+            telemetryId: .telemetryApiIdSignInAfterSignUp, context: contextMock)
+        guard case .error(let error) = result.result else { return XCTFail("Expected target mismatch") }
+        assertTargetMismatch(error)
+        XCTAssertEqual(error.correlationId, contextMock.correlationId())
+        XCTAssertEqual(tokenRequestProviderMock.tokenRequestCount, 1)
+        XCTAssertEqual(cacheAccessorMock.clearCallCount, 0)
+        XCTAssertEqual(cacheAccessorMock.saveCallCount, 0)
+    }
+
+    private func prepareRawTokenResponse(idToken: Any) {
+        let factory = MSALNativeAuthResultFactoryMock()
+        sut = .init(
+            clientId: DEFAULT_TEST_CLIENT_ID,
+            signInRequestProvider: signInRequestProviderMock,
+            tokenRequestProvider: tokenRequestProviderMock,
+            cacheAccessor: cacheAccessorMock,
+            factory: factory,
+            signInResponseValidator: signInResponseValidatorMock,
+            tokenResponseValidator: MSALNativeAuthTokenResponseValidator(factory: factory, msidValidator: MSIDTokenResponseValidator()),
+            nativeAuthConfig: MSALNativeAuthConfigStubs.configuration
+        )
+        let request = MSIDHttpRequest()
+        HttpModuleMockConfigurator.configure(request: request, responseJson: ["id_token": idToken])
+        tokenRequestProviderMock.mockRequestTokenFunc(request)
+        cacheAccessorMock.mockUserAccounts = [MSALNativeAuthUserAccountResultStub.account]
+    }
+
     private func prepareTokenReceipt(_ receipt: String?) throws {
         tokenResponse.idToken = try MSALNativeAuthTokenResponseFixtures.idToken(receipt: receipt)
         tokenResponseValidatorMock.tokenValidatedResponse = .success(tokenResponse)
