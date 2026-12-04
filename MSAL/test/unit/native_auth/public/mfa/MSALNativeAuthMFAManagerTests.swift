@@ -456,15 +456,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let account = try XCTUnwrap(self.account)
         let endpoint = try XCTUnwrap(self.endpoint)
         let waiting = expectation(description: "Validation continuation installed")
-        let deadlineStopped = expectation(description: "Validation deadline cancelled")
-        let deadline = AsyncStream<Void>.makeStream()
-        defer { deadline.continuation.finish() }
-        let sut = try makeManager(waitForValidationTimeout: {
-            defer { deadlineStopped.fulfill() }
+        let sut = try makeManager(onValidationWaitStarted: {
             waiting.fulfill()
-            var iterator = deadline.stream.makeAsyncIterator()
-            _ = await iterator.next()
-            try Task.checkCancellation()
         })
         let duplicateSessionCount = MSALNativeAuthMFAMockState<Int?>(nil)
         let notification = MSALNativeAuthSASNotification.validation(MSALNativeAuthSASValidationNotification(
@@ -491,7 +484,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         await fulfillment(of: [waiting], timeout: 1)
         _ = try await sut.handlePushNotification(payload: [:])
         let error = await update.value
-        await fulfillment(of: [deadlineStopped], timeout: 1)
         let repeatedPush = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
 
         // Assert
@@ -513,13 +505,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let account = try XCTUnwrap(self.account)
         let endpoint = try XCTUnwrap(self.endpoint)
         let waiting = expectation(description: "Validation continuation installed")
-        let deadline = AsyncStream<Void>.makeStream()
-        defer { deadline.continuation.finish() }
-        let sut = try makeManager(waitForValidationTimeout: {
+        let sut = try makeManager(onValidationWaitStarted: {
             waiting.fulfill()
-            var iterator = deadline.stream.makeAsyncIterator()
-            _ = await iterator.next()
-            try Task.checkCancellation()
         })
         let notification = MSALNativeAuthSASNotification.validation(MSALNativeAuthSASValidationNotification(
             guid: guid, endpoint: endpoint, scenario: .tokenChange, counter: 7, tenantId: account.tenantId
@@ -552,20 +539,17 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(storage.state.snapshot.stored.tokenChangeAttempts?.isEmpty == true)
     }
 
-    func testUpdatePushRegistration_whenDeadlineExpires_shouldDetachAndAcceptDelayedPush() async throws {
+    func testUpdatePushRegistration_whenEnrollmentDeadlineIsImmediate_shouldStillWaitForValidation() async throws {
         // Arrange
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
         let account = try XCTUnwrap(self.account)
         let endpoint = try XCTUnwrap(self.endpoint)
         let waiting = expectation(description: "Validation continuation installed")
-        let deadline = AsyncStream<Void>.makeStream()
-        defer { deadline.continuation.finish() }
-        let sut = try makeManager(waitForValidationTimeout: {
+        let sut = try makeManager(waitForEnrollmentValidationTimeout: {
+            XCTFail("Token updates must not start a validation deadline")
+        }, onValidationWaitStarted: {
             waiting.fulfill()
-            var iterator = deadline.stream.makeAsyncIterator()
-            _ = await iterator.next()
-            try Task.checkCancellation()
         })
         let notification = MSALNativeAuthSASNotification.validation(MSALNativeAuthSASValidationNotification(
             guid: guid, endpoint: endpoint, scenario: .tokenChange, counter: 7, tenantId: account.tenantId
@@ -585,13 +569,12 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
         defer { update.cancel() }
         await fulfillment(of: [waiting], timeout: 1)
-        deadline.continuation.yield(())
-        let error = await update.value
         let stateBeforePush = storage.state.snapshot.stored
         _ = try await sut.handlePushNotification(payload: [:])
+        let error = await update.value
 
         // Assert
-        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .validationTimedOut)
+        XCTAssertNil(error)
         XCTAssertEqual(stateBeforePush.accounts.first?.activatedToken, token)
         XCTAssertNotNil(stateBeforePush.tokenChangeAttempts?[account.id])
         XCTAssertEqual(storage.state.snapshot.stored.accounts.first?.activatedToken, "replacement-token")
@@ -605,13 +588,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let account = try XCTUnwrap(self.account)
         let endpoint = try XCTUnwrap(self.endpoint)
         let waiting = expectation(description: "Validation continuation installed")
-        let deadline = AsyncStream<Void>.makeStream()
-        defer { deadline.continuation.finish() }
-        let sut = try makeManager(waitForValidationTimeout: {
+        let sut = try makeManager(onValidationWaitStarted: {
             waiting.fulfill()
-            var iterator = deadline.stream.makeAsyncIterator()
-            _ = await iterator.next()
-            try Task.checkCancellation()
         })
         let notification = MSALNativeAuthSASNotification.validation(MSALNativeAuthSASValidationNotification(
             guid: guid, endpoint: endpoint, scenario: .tokenChange, counter: 7, tenantId: account.tenantId
@@ -639,6 +617,61 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual((updateError as? MSALNativeAuthMFAError)?.reason, .invalidResponse)
         XCTAssertEqual(storage.state.snapshot.stored.accounts.first?.activatedToken, token)
         XCTAssertNotNil(storage.state.snapshot.stored.tokenChangeAttempts?[account.id])
+    }
+
+    func testUpdatePushRegistration_whenNewTokenArrivesWhileWaiting_shouldNotStartAnotherRequest() async throws {
+        // Arrange
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let waiting = expectation(description: "Token A validation continuation installed")
+        let sut = try makeManager(onValidationWaitStarted: {
+            waiting.fulfill()
+        })
+        let notification = MSALNativeAuthSASNotification.validation(MSALNativeAuthSASValidationNotification(
+            guid: guid, endpoint: endpoint, scenario: .tokenChange, counter: 7, tenantId: account.tenantId
+        ))
+        sas.state.withValue {
+            $0.token = .success("token-a")
+            $0.startTokenChange = .success(())
+            $0.completeTokenChange = .success(())
+            $0.notification = .success(notification)
+        }
+
+        // Act
+        let update = Task {
+            await captureMFAOperationError {
+                try await sut.updatePushRegistration(deviceToken: Data([1]), apnsEnvironment: .production)
+            }
+        }
+        defer { update.cancel() }
+        await fulfillment(of: [waiting], timeout: 1)
+        let originalAttempt = try XCTUnwrap(storage.state.snapshot.stored.tokenChangeAttempts?[account.id])
+        sas.state.withValue { $0.token = .success("token-b") }
+        let overlapError = await captureMFAOperationError {
+            try await sut.updatePushRegistration(deviceToken: Data([2]), apnsEnvironment: .production)
+        }
+        let stateBeforePush = storage.state.snapshot.stored
+        _ = try await sut.handlePushNotification(payload: [:])
+        let updateError = await update.value
+
+        // Assert
+        XCTAssertEqual((overlapError as? MSALNativeAuthMFAError)?.reason, .operationInProgress)
+        XCTAssertEqual(stateBeforePush.currentToken, "token-b")
+        XCTAssertEqual(stateBeforePush.tokenChangeAttempts?[account.id]?.id, originalAttempt.id)
+        XCTAssertEqual(stateBeforePush.tokenChangeAttempts?[account.id]?.token, "token-a")
+        XCTAssertEqual((updateError as? MSALNativeAuthMFAError)?.reason, .operationInProgress)
+        XCTAssertEqual(storage.state.snapshot.stored.currentToken, "token-b")
+        XCTAssertEqual(storage.state.snapshot.stored.accounts.first?.activatedToken, "token-a")
+        XCTAssertTrue(storage.state.snapshot.stored.tokenChangeAttempts?.isEmpty == true)
+        XCTAssertEqual(sas.state.snapshot.calls, [
+            .deviceToken(Data([1]), .production),
+            .startTokenChange(account.id, "token-a", .production, endpoint),
+            .deviceToken(Data([2]), .production),
+            .notification,
+            .completeTokenChange(account.id, "token-a", 7, endpoint)
+        ])
     }
 
     func testRegisterAuthMethod_whenPushTokenMissing_shouldFailWithoutActivation() async throws {
@@ -731,9 +764,11 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let account = try XCTUnwrap(self.account)
         let endpoint = try XCTUnwrap(self.endpoint)
         let waiting = expectation(description: "Enrollment continuation installed")
+        let deadlineStopped = expectation(description: "Enrollment deadline cancelled")
         let deadline = AsyncStream<Void>.makeStream()
         defer { deadline.continuation.finish() }
-        let sut = try makeManager(waitForValidationTimeout: {
+        let sut = try makeManager(waitForEnrollmentValidationTimeout: {
+            defer { deadlineStopped.fulfill() }
             waiting.fulfill()
             var iterator = deadline.stream.makeAsyncIterator()
             _ = await iterator.next()
@@ -767,6 +802,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let stateBeforePush = storage.state.snapshot.stored
         _ = try await sut.handlePushNotification(payload: [:])
         let result = try await registration.value
+        await fulfillment(of: [deadlineStopped], timeout: 1)
 
         // Assert
         XCTAssertNotNil(stateBeforePush.pendingEnrollment?.activation)
@@ -778,6 +814,77 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(sas.state.snapshot.calls, [
             .activationInput, .activate(activation, token, "Unit Test Device"), .notification,
             .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint)
+        ])
+    }
+
+    func testRegisterAuthMethod_whenDeadlineExpires_shouldKeepEnrollmentForDelayedValidation() async throws {
+        // Arrange
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let waiting = expectation(description: "Enrollment deadline started")
+        let finished = expectation(description: "Enrollment wait ended")
+        let deadline = AsyncStream<Void>.makeStream()
+        defer { deadline.continuation.finish() }
+        let sut = try makeManager(waitForEnrollmentValidationTimeout: {
+            waiting.fulfill()
+            var iterator = deadline.stream.makeAsyncIterator()
+            _ = await iterator.next()
+            try Task.checkCancellation()
+        })
+        let notification = MSALNativeAuthSASNotification.validation(MSALNativeAuthSASValidationNotification(
+            guid: guid, endpoint: endpoint, scenario: .enrollment, counter: 7, tenantId: account.tenantId
+        ))
+        let activation = MSALNativeAuthMFAActivation(code: "unit-test-activation", endpoint: endpoint)
+        storage.state.withValue { $0.stored.accounts = [] }
+        sas.state.withValue {
+            $0.input = .success(activation)
+            $0.activation = .success(MSALNativeAuthSASActivationResult(
+                username: account.username, secret: account.secret, confirmationCode: "unit-test-confirmation",
+                tenantId: account.tenantId, objectId: account.objectId
+            ))
+            $0.validation = .success(MSALNativeAuthSASValidationResult(
+                username: account.username, accountName: account.name,
+                groupKey: account.groupKey, dosPreventer: account.dosPreventer
+            ))
+            $0.confirmation = .success(account.id)
+            $0.notification = .success(notification)
+        }
+
+        // Act
+        let registration = Task {
+            defer { finished.fulfill() }
+            return await captureMFAOperationError {
+                try await sut.registerAuthMethod(registrationParameters: MSALNativeAuthMFARegistrationParameters(qrCode: "test-qr"))
+            }
+        }
+        defer { registration.cancel() }
+        await fulfillment(of: [waiting], timeout: 1)
+        deadline.continuation.yield(())
+        await fulfillment(of: [finished], timeout: 1)
+        registration.cancel()
+        let error = await registration.value
+        let stateBeforePush = storage.state.snapshot.stored
+        let sessions = try await sut.handlePushNotification(payload: [:])
+        let stateAfterPush = storage.state.snapshot.stored
+        let result = try await sut.registerAuthMethod(
+            registrationParameters: MSALNativeAuthMFARegistrationParameters(qrCode: "test-qr")
+        )
+
+        // Assert
+        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .validationTimedOut)
+        XCTAssertTrue(stateBeforePush.accounts.isEmpty)
+        XCTAssertNotNil(stateBeforePush.pendingEnrollment?.activation)
+        XCTAssertNil(stateBeforePush.pendingEnrollment?.validation)
+        XCTAssertTrue(sessions.isEmpty)
+        XCTAssertTrue(stateAfterPush.accounts.isEmpty)
+        XCTAssertNotNil(stateAfterPush.pendingEnrollment?.validation)
+        XCTAssertEqual(result.registrationId, account.id)
+        XCTAssertNil(storage.state.snapshot.stored.pendingEnrollment)
+        XCTAssertEqual(sas.state.snapshot.calls, [
+            .activationInput, .activate(activation, token, "Unit Test Device"), .notification,
+            .validate(guid, token, endpoint), .activationInput, .confirm("unit-test-confirmation", endpoint)
         ])
     }
 
@@ -1869,9 +1976,10 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     private func makeManager(
-        waitForValidationTimeout: @escaping @Sendable () async throws -> Void = {
+        waitForEnrollmentValidationTimeout: @escaping @Sendable () async throws -> Void = {
             try await Task.sleep(for: .seconds(120))
-        }
+        },
+        onValidationWaitStarted: (@Sendable () -> Void)? = nil
     ) throws -> MSALNativeAuthMFAManager {
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
@@ -1885,7 +1993,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                     return value.name
                 }
             },
-            waitForValidationTimeout: waitForValidationTimeout,
+            waitForEnrollmentValidationTimeout: waitForEnrollmentValidationTimeout,
+            onValidationWaitStarted: onValidationWaitStarted,
             graphRequestFactory: { try graph.request(account: $0) }
         )
     }

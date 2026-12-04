@@ -123,8 +123,11 @@ public actor MSALNativeAuthMFAManager {
     /// Supplies device metadata for activation. A missing or blank value prevents a new activation request.
     private let deviceNameProvider: @Sendable () -> String?
 
-    /// A one-shot validation deadline. Injected internally so timeout tests do not depend on elapsed time.
-    private let waitForValidationTimeout: @Sendable () async throws -> Void
+    /// Enrollment-only validation deadline. Token updates wait for their callback without a local deadline.
+    private let waitForEnrollmentValidationTimeout: @Sendable () async throws -> Void
+
+    /// Observes waiter installation so callback and cancellation tests do not depend on timer scheduling.
+    private let onValidationWaitStarted: (@Sendable () -> Void)?
 
     /// Creates an account-specific Graph deletion request and its token requirements before invoking the host provider.
     private let graphRequestFactory: @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest
@@ -133,7 +136,7 @@ public actor MSALNativeAuthMFAManager {
     private var cachedState: MSALNativeAuthMFAStoredState?
 
     /// In-memory validation state shared by the initiating operation and push handling.
-    /// An unsettled token-change state can remain after its caller cancels or times out.
+    /// An unsettled token-change state can remain after its caller cancels.
     private var deviceTokenValidationState: DeviceTokenValidationState?
 
     /// Covers the entire sequential token-update loop, including gaps between per-account validations.
@@ -167,7 +170,8 @@ public actor MSALNativeAuthMFAManager {
         sasClient = MSALNativeAuthSASLegacyClient()
         storage = MSALNativeAuthMFAKeychain()
         deviceNameProvider = { MSIDDeviceId.deviceHardwareType() }
-        waitForValidationTimeout = { try await Task.sleep(for: .seconds(120)) }
+        waitForEnrollmentValidationTimeout = { try await Task.sleep(for: .seconds(120)) }
+        onValidationWaitStarted = nil
         graphRequestFactory = { try MSALNativeAuthMFAGraphDeletionRequest(account: $0) }
     }
 
@@ -175,9 +179,10 @@ public actor MSALNativeAuthMFAManager {
         sasClient: any MSALNativeAuthSASClient,
         storage: any MSALNativeAuthMFAStoring,
         deviceNameProvider: (@Sendable () -> String?)? = nil,
-        waitForValidationTimeout: @escaping @Sendable () async throws -> Void = {
+        waitForEnrollmentValidationTimeout: @escaping @Sendable () async throws -> Void = {
             try await Task.sleep(for: .seconds(120))
         },
+        onValidationWaitStarted: (@Sendable () -> Void)? = nil,
         graphRequestFactory: @escaping @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest = {
             try MSALNativeAuthMFAGraphDeletionRequest(account: $0)
         }
@@ -185,7 +190,8 @@ public actor MSALNativeAuthMFAManager {
         self.sasClient = sasClient
         self.storage = storage
         self.deviceNameProvider = deviceNameProvider ?? { MSIDDeviceId.deviceHardwareType() }
-        self.waitForValidationTimeout = waitForValidationTimeout
+        self.waitForEnrollmentValidationTimeout = waitForEnrollmentValidationTimeout
+        self.onValidationWaitStarted = onValidationWaitStarted
         self.graphRequestFactory = graphRequestFactory
     }
 
@@ -196,13 +202,16 @@ public actor MSALNativeAuthMFAManager {
     /// Persists the latest token; with no accounts needing an update, returns without a service call.
     /// Updates existing registrations sequentially using V2 validation without reenrolling accounts.
     /// Forward validation pushes through `handlePushNotification`, including while this operation is pending.
+    /// After a successful start request, waits for validation without a local deadline; network request timeouts still apply.
+    /// A missing validation push can leave this call pending until cancellation. Overlapping updates are rejected,
+    /// not queued, even if a newer token arrives; the latest token is saved without starting another SAS request.
     /// Success requires validation and local persistence for every account needing an update.
     /// Failure or cancellation stops remaining work without rolling back completed accounts; the token may already be stored.
     /// After a process restart, supply the latest APNs token again to start fresh updates for unconfirmed registrations.
     /// A fresh update replaces the persisted attempt marker; it does not resume the previous validation callback.
     /// The marker binds local completion to the current attempt rather than blocking retries across process restarts.
     /// Confirmed completion is persisted by the validation callback even if the initiating task was cancelled.
-    /// Keep forwarding validation pushes after cancellation or timeout: this manager retains an unsettled
+    /// Keep forwarding validation pushes after cancellation: this manager retains an unsettled
     /// token-change state until its callback settles. Unrelated validation pushes do not fail that attempt.
     /// A locally older token does not prove that the server update failed. SAS must support repeated start requests
     /// and validate completion against the supplied token and server counter; a fresh attempt does not guarantee recovery.
@@ -223,6 +232,7 @@ public actor MSALNativeAuthMFAManager {
     /// Validates and normalizes activation input, rejecting unsupported or unsafe input.
     /// Forward validation pushes through `handlePushNotification`, even while activation is in flight.
     /// This legacy POC persists pending enrollment context while activation and push validation complete.
+    /// If activation returns before validation completes, waits up to 120 seconds for validation.
     /// Validates the expected account, then confirms with the service before saving the registration locally.
     /// Returns only after confirmation and local persistence succeed.
     /// A lost confirmation response or local save failure throws without returning a registration;
@@ -439,7 +449,7 @@ public actor MSALNativeAuthMFAManager {
     /// Persists the current APNs token and updates affected registrations sequentially through validation callbacks.
     ///
     /// The token is saved before conflict checks. Durable attempt markers prevent replay after uncertain outcomes;
-    /// unsettled validation state can outlive cancellation or timeout of this call.
+    /// unsettled validation state can outlive cancellation of this call.
     /// - Parameters:
     ///   - data: Raw APNs device-token bytes.
     ///   - environment: APNs environment used to encode and register the token.
@@ -1065,10 +1075,10 @@ public actor MSALNativeAuthMFAManager {
         }
     }
 
-    /// Suspends until validation completes, the caller cancels, or the one-shot 120-second deadline expires.
+    /// Suspends until validation completes or the caller cancels. Only enrollment has a 120-second deadline.
     /// - Parameter attemptId: The enrollment or token-change attempt being awaited.
     /// - Returns: The successful validation result recorded by notification handling.
-    /// - Throws: Cancellation, missing/replaced validation state, the recorded failure, or `validationTimedOut`.
+    /// - Throws: Cancellation, missing/replaced validation state, the recorded failure, or an enrollment `validationTimedOut`.
     // swiftlint:disable:next function_body_length
     private func waitForValidation(_ attemptId: UUID) async throws -> ValidationResult {
         let waiterId = UUID()
@@ -1093,16 +1103,19 @@ public actor MSALNativeAuthMFAManager {
                 switch validationState.completion {
                 case .pending?:
                     deviceTokenValidationState?.completion = .waiting(id: waiterId, continuation: continuation)
-                    timeoutTask = Task {
-                        do {
-                            try await waitForValidationTimeout()
-                            stopWaitingForValidation(attemptId, waiterId: waiterId, error: Failure.validationTimedOut)
-                        } catch is CancellationError {
-                            // The operation settled before its deadline.
-                        } catch {
-                            stopWaitingForValidation(attemptId, waiterId: waiterId, error: error)
+                    if validationState.scenario == .enrollment {
+                        timeoutTask = Task {
+                            do {
+                                try await waitForEnrollmentValidationTimeout()
+                                stopWaitingForValidation(attemptId, waiterId: waiterId, error: Failure.validationTimedOut)
+                            } catch is CancellationError {
+                                // The operation settled before its deadline.
+                            } catch {
+                                stopWaitingForValidation(attemptId, waiterId: waiterId, error: error)
+                            }
                         }
                     }
+                    onValidationWaitStarted?()
                 case .completed(let result)?:
                     continuation.resume(with: result.mapError { $0 as Error })
                 case .waiting?, nil:
