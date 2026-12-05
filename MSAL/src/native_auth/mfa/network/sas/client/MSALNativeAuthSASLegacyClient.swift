@@ -174,7 +174,14 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             XML(name: "previousDeviceToken", text: previousToken ?? ""),
             XML(name: "version", text: version), XML(name: "osVersion", text: osVersion)
         ], headers: headers(account))
-        try requireSuccess(result, field: "checkForAuthenticationResult", operation: "CheckForAuthentication")
+        let code = try result.value("checkForAuthenticationResult")
+        guard Int(code) != nil, code.count <= 10 else { throw Failure.invalidResponse }
+        if code == "100" {
+            MSALNativeAuthLogger.log(level: .error, context: nil, format: "Pending MFA discovery rejected the DOS preventer.")
+            return nil
+        }
+        if code == "101" { return nil }
+        guard code == "1" else { throw Failure.serviceFailure(operation: "CheckForAuthentication", code: code) }
         let host = try result.value("padUrl")
         if host.isEmpty { return nil }
         let registrationId = try result.value("phoneAppDetailId")
@@ -184,6 +191,19 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             guid: "", registrationId: registrationId, groupKey: result.value("groupKey"),
             endpoint: MSALNativeAuthMFAEndpoint.notification(host), username: result.value("username"), counter: counter
         )
+    }
+
+    func canSharePendingAuthenticationQuery(
+        _ account: MSALNativeAuthMFAAccountRecord, with other: MSALNativeAuthMFAAccountRecord
+    ) -> Bool {
+        headers(account) == headers(other)
+            && account.activatedToken == other.activatedToken
+            && account.dosPreventer == other.dosPreventer
+    }
+
+    func shouldSuppressPendingAuthenticationError(_ error: Error) -> Bool {
+        guard let failure = error as? Failure else { return false }
+        return failure == .serviceFailure(operation: "PhoneAppAuthentication", code: "Expired")
     }
 
     func fetchAuthenticationChallenge(
@@ -213,13 +233,18 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         } catch Failure.unsupportedPolicy {
             policySupported = false
         }
-        return try MSALNativeAuthSASAuthenticationResult(
+        let challenge = try MSALNativeAuthSASAuthenticationResult(
             guid: id, registrationId: info.value("phoneAppDetailId"),
             tenantId: info.value("tenantId"), objectId: info.value("azureObjectId"),
             replicationScope: info.value("replicationScope"), routingHint: info.optionalValue("routingHint") ?? "",
             countryCode: info.optionalValue("countryCode") ?? "", dosPreventer: result.value("dosPreventer"),
             requiresNumberMatching: requiresNumber, policySupported: policySupported, serverContext: nil
         )
+        if try info.optionalValue("username") == "",
+           try challenge.registrationId.isEmpty || info.optionalValue("groupKey") == "" {
+            throw Failure.serviceFailure(operation: "PhoneAppAuthentication", code: "Expired")
+        }
+        return challenge
     }
 
     func submitNumberMatchingResponse(
