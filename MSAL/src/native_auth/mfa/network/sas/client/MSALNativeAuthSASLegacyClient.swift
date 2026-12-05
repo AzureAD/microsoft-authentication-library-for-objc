@@ -124,7 +124,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
                 XML(name: "account", children: [
                     XML(name: "azureObjectId", text: account.objectId),
                     XML(name: "azureTenantId", text: account.tenantId),
-                    XML(name: "phoneAppDetailId", text: account.id),
+                    XML(name: "phoneAppDetailId", text: account.phoneAppDetailId),
                     XML(name: "oathCode", text: try MSALNativeAuthSASProof.validation(secret: account.secret, counter: counter))
                 ])
             ])
@@ -132,7 +132,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         try requireSuccess(result, field: "deviceTokenChangeResult", operation: "CompleteDeviceTokenChange")
         let results = try result.child("accountValidationResults").children
         guard try results.contains(where: {
-            try $0.value("phoneAppDetailId") == account.id && $0.value("validationResult") == "Success"
+            try $0.value("phoneAppDetailId") == account.phoneAppDetailId && $0.value("validationResult") == "Success"
         }) else { throw Failure.serviceFailure(operation: "CompleteDeviceTokenChange", code: "AccountRejected") }
     }
 
@@ -157,7 +157,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         )
     }
 
-    func authentication(
+    func fetchAuthenticationChallenge(
         guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL
     ) async throws -> MSALNativeAuthSASAuthenticationResult {
         let proof: String
@@ -193,7 +193,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         )
     }
 
-    func pinValidation(
+    func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
     ) async throws {
