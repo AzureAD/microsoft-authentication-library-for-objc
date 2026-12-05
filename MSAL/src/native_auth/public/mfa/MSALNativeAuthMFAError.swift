@@ -33,7 +33,7 @@ import Foundation
 /// SDK-created errors never include raw underlying errors, response bodies, claims, notification payloads or credentials.
 ///
 /// Recovery does not automatically authorize replay. Failure or cancellation does not imply rollback;
-/// preserve replay protection and confirmed partial outcomes. Swift `CancellationError` propagates separately.
+/// preserve confirmed partial outcomes and do not retry automatically. Swift `CancellationError` propagates separately.
 ///
 /// - Warning: This API is experimental. It may be changed in the future without notice. Do not use in production applications.
 @objcMembers
@@ -93,8 +93,8 @@ public final class MSALNativeAuthMFAError: NSObject, LocalizedError {
     /// An empty list is successful; storage failures and in-flight context mismatches are general errors.
     public var isRegistrationNotFound: Bool { type == .registrationNotFound }
 
-    /// An authoritative outcome establishes that the session is unusable, including a known completed or
-    /// replay-blocked manager-issued session. Discard it. Malformed or untrusted context is a general error.
+    /// The service reports an unusable challenge, or this manager has a cached completion or an in-flight decision.
+    /// Do not submit concurrently or reuse a known completed session. Malformed or untrusted context is a general error.
     public var isInvalidChallenge: Bool { type == .invalidChallenge }
 
     /// The matching number is invalid and another attempt on the same session is permitted. Ask for the number again.

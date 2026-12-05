@@ -32,7 +32,7 @@ import Foundation
 /// The manager checks identity and policy before exposing a session, persists account routing metadata,
 /// and retains client-owned context only for the lifetime of the in-memory session.
 internal struct MSALNativeAuthSASAuthenticationResult: Sendable {
-    /// Server challenge identifier used for session lookup and replay protection.
+    /// Server challenge identifier used for session lookup and in-memory duplicate suppression.
     let guid: String
     /// Registration identifier to bind to a locally stored account.
     let registrationId: String

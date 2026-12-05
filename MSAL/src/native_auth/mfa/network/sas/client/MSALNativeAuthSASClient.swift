@@ -30,7 +30,7 @@ import Foundation
 /// Defines the SAS operations used by MFA orchestration for enrollment, token updates, and authentication.
 ///
 /// Implementations own input and endpoint validation, token encoding, request proofs, wire formats, and policy decoding.
-/// Results expose normalized values rather than wire envelopes or service result codes. Persistence, replay protection,
+/// Results expose normalized values rather than wire envelopes or service result codes. Persistence, duplicate suppression,
 /// callback coordination, and public error mapping remain the caller's responsibility.
 ///
 /// Operations throw internal MFA failure reasons or propagate underlying operation errors. Only a definitive enrollment
