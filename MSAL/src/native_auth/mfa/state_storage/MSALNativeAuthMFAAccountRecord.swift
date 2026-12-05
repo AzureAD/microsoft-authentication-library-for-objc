@@ -36,8 +36,8 @@ import Foundation
 /// Contains credentials and personal data. Never log the record or its encoded representation.
 /// `Codable` provides serialization, not encryption; protection at rest is the storage implementation's responsibility.
 internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable {
-    /// Server-issued authentication-method registration ID, distinct from the user's directory object ID.
-    var id: String
+    /// SAS server registration ID, distinct from the user's directory object ID.
+    var phoneAppDetailId: String
 
     /// Account display name returned by enrollment validation.
     var name: String
@@ -75,4 +75,20 @@ internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable {
 
     /// Opaque SAS anti-abuse value returned by validation or challenge retrieval and sent when polling for authentication.
     var dosPreventer: String
+
+    enum CodingKeys: String, CodingKey {
+        case phoneAppDetailId = "id"
+        case name
+        case username
+        case secret
+        case groupKey
+        case tenantId
+        case objectId
+        case endpoint
+        case replicationScope
+        case routingHint
+        case countryCode
+        case activatedToken
+        case dosPreventer
+    }
 }

@@ -62,7 +62,7 @@ internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
             correlationId: MSALNativeAuthMFARequestContext.correlationId ?? UUID()
         )
         guard let endpoint = URL(string:
-            "https://graph.microsoft.com/v1.0/users/\(account.objectId)/authentication/microsoftAuthenticatorMethods/\(account.id)"
+            "https://graph.microsoft.com/v1.0/users/\(account.objectId)/authentication/microsoftAuthenticatorMethods/\(account.phoneAppDetailId)"
         ) else { throw Failure.invalidResponse }
         try MSALNativeAuthMFAEndpoint.Policy.graphDeletion.validate(endpoint)
         self.endpoint = endpoint
