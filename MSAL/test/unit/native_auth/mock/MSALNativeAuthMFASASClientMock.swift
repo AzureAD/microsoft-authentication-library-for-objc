@@ -38,6 +38,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         case completeTokenChange(String, String, UInt64, URL)
         case discover(String, String?, URL)
         case authentication(String, String, String?, UInt64?, URL)
+        case enhancedAuthentication(String, String, URL)
         case pin(String, String, Data?)
         case decision(String, Bool, Data?)
         case endpoints(URL)
@@ -57,6 +58,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         var completeTokenChange: Result<Void, Error>?
         var discoveries: [Result<MSALNativeAuthSASPendingAuthentication?, Error>] = []
         var authentications: [Result<MSALNativeAuthSASAuthenticationResult, Error>] = []
+        var enhancedChallenge: Result<MSALNativeAuthSASAuthenticationResult?, Error> = .success(nil)
         var pin: Result<MSALNativeAuthMFADecision, Error>?
         var decision: Result<Void, Error>?
         var endpoints: Result<MSALNativeAuthSASEndpoints, Error>?
@@ -172,6 +174,17 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         }
         try await callback?()
         return try mfaMockResult(result, operation: "authentication")
+    }
+
+    func authenticationChallenge(
+        from fields: [String: String], guid: String, token: String,
+        accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
+    ) throws -> MSALNativeAuthSASAuthenticationResult? {
+        let result = state.withValue { value in
+            value.calls.append(.enhancedAuthentication(guid, token, endpoint))
+            return value.enhancedChallenge
+        }
+        return try result.get()
     }
 
     func submitNumberMatchingResponse(

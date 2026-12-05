@@ -64,7 +64,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             throw Failure.unexpectedNotification
         }
         let endpoint = try MSALNativeAuthMFAEndpoint.notification(url)
-        if type == "auth" { return .authentication(guid: guid, endpoint: endpoint) }
+        if type == "auth" { return .authentication(guid: guid, endpoint: endpoint, fields: fields) }
         let scenario: MSALNativeAuthSASValidationScenario?
         switch fields["validationScenario"]?.lowercased() {
         case nil, "":
@@ -82,6 +82,23 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
 
     func endpoint(for scope: String, in endpoints: MSALNativeAuthSASEndpoints) throws -> URL {
         try MSALNativeAuthMFAEndpoint.phoneApp(endpoints.endpoints[scope] ?? endpoints.defaultURL)
+    }
+
+    func authenticationChallenge(
+        from fields: [String: String], guid: String, token: String,
+        accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
+    ) throws -> MSALNativeAuthSASAuthenticationResult? {
+        _ = try MSALNativeAuthMFAEndpoint.phoneApp(endpoint.absoluteString)
+        guard let enhanced = try MSALNativeAuthMFANotification.enhancedChallenge(
+            from: fields, guid: guid, accounts: accounts, allowsDeviceBasedPush: false
+        ) else { return nil }
+        let account = enhanced.account
+        return MSALNativeAuthSASAuthenticationResult(
+            guid: guid, registrationId: account.phoneAppDetailId, tenantId: account.tenantId, objectId: account.objectId,
+            replicationScope: enhanced.replicationScope, routingHint: enhanced.routingHint, countryCode: enhanced.countryCode,
+            dosPreventer: enhanced.dosPreventer, requiresNumberMatching: enhanced.requiresNumberMatching,
+            policySupported: true, serverContext: nil, expiresAt: enhanced.expiresAt
+        )
     }
 
     func activate(input: MSALNativeAuthMFAActivation, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
