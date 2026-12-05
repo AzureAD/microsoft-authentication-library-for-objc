@@ -34,6 +34,8 @@ No active session or expiry is stored on disk. After restart, a complete push ca
 
 ## EEID pending discovery
 
+Endpoint resolution belongs to the SAS adapter. EEID validates and returns the account's gateway, preserving its permitted routing query. It performs no endpoint-discovery request, holds no endpoint cache and treats invalidation as a no-op; no disk cache, version refresh or fallback is introduced.
+
 EEID shares pending queries only when their effective headers, activated token and DOS preventer match, after registration binding validation; the manager also compares resolved endpoints. Discovery results `100` and `101` mean no pending session, with a nonsecret warning for an invalid DOS preventer. Other failures remain errors.
 
 A positive discovery may omit its GUID. Only the subsequent account-and-counter-bound lookup may send an empty GUID; every actionable response must supply a valid GUID and match the selected registration, tenant and object ID before constructing the existing decision context. The manager matches discovery registration/group/username to a local account, without username migration. An explicit empty group/username detail response is classified as expired and may contain an empty GUID; malformed supplied identifiers, missing required elements, mismatched binding/trust and unrelated service errors are not suppressed.

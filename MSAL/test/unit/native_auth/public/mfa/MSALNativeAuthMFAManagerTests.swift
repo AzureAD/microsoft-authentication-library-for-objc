@@ -887,6 +887,45 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         MSIDTestURLSession.add(fixture)
     }
 
+    func testEEIDEndpointOwnership_shouldPreserveGatewayQueryWithoutDiscoveryOrCaching() async throws {
+        MSIDTestURLSession.clearResponses()
+        defer { MSIDTestURLSession.clearResponses() }
+        let client = MSALNativeAuthSASEEIDClient()
+        var account = try eeidEnhancedAccount()
+        for query in ["?su=first&ts=true", "?su=second&ts=false"] {
+            account.endpoint = try XCTUnwrap(URL(
+                string: "https://mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc" + query
+            ))
+            let resolved = try await client.resolveEndpoint(for: account)
+            XCTAssertEqual(resolved, account.endpoint)
+            client.invalidateEndpoints(for: account)
+            let afterInvalidation = try await client.resolveEndpoint(for: account)
+            XCTAssertEqual(afterInvalidation, account.endpoint)
+        }
+        XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
+    }
+
+    func testEEIDEndpointOwnership_shouldRejectUntrustedGatewayWithoutFallback() async throws {
+        MSIDTestURLSession.clearResponses()
+        defer { MSIDTestURLSession.clearResponses() }
+        let client = MSALNativeAuthSASEEIDClient()
+        var account = try eeidEnhancedAccount()
+        for endpoint in [
+            "http://mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc",
+            "https://example.com/eeid/mac/MobileAppCommunicator.svc",
+            "https://mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc?unexpected=value"
+        ] {
+            account.endpoint = try XCTUnwrap(URL(string: endpoint))
+            do {
+                _ = try await client.resolveEndpoint(for: account)
+                XCTFail("Expected gateway validation")
+            } catch {
+                XCTAssertEqual(error as? Failure, .untrustedEndpoint)
+            }
+        }
+        XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
+    }
+
     private func eeidEnhancedAccount() throws -> MSALNativeAuthMFAAccountRecord {
         var account = try eeidNotificationAccount()
         account.endpoint = try XCTUnwrap(URL(

@@ -418,6 +418,13 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         try validateDecisionIdentity(result, account: account)
     }
 
+    func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
+        try Task.checkCancellation()
+        return try Route.phoneApp.url(account.endpoint.absoluteString)
+    }
+
+    func invalidateEndpoints(for _: MSALNativeAuthMFAAccountRecord) {}
+
     func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASEndpoints {
         try Task.checkCancellation()
         // EEID has no GetEndpoints operation. Keep the validated gateway and its routing query, without a discovery request.
