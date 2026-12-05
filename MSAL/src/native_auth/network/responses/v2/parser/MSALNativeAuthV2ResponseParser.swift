@@ -498,8 +498,9 @@ extension MSALNativeAuthV2ResponseParser {
             MSALLogMask.maskPII((error as NSError).localizedDescription))
         return MSALNativeAuthFlowError(
             type: .generalError,
-            errorDescription: (error as NSError).localizedDescription
-        )
+            errorDescription: (error as NSError).localizedDescription,
+            correlationId: context.correlationId()
+        ).withUnderlyingError(error)
     }
 
     private func isWebRedirectRequired(error: String?, suberror: String?) -> Bool {
