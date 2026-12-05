@@ -1906,7 +1906,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
         let issuedSessions = try await sut.handlePushNotification(payload: [:])
         let session = try XCTUnwrap(issuedSessions.first)
-        sas.state.withValue { $0.pin = .success(()) }
+        sas.state.withValue { $0.pin = .success(.approved) }
         let invalid: [String?] = [nil, "", "1a", "12345678901", "\u{FF11}\u{FF12}"]
 
         // Act
@@ -1926,6 +1926,88 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             .notification, .authentication(guid, token, nil, nil, endpoint),
             .pin(guid, "42", serverContext)
         ])
+    }
+
+    func testRespond_whenNumberRejected_shouldReturnDeniedAndCompleteWithoutAdditionalRequest() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let guid = self.guid
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let sut = try makeManager()
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: guid, endpoint: endpoint))
+            $0.authentications = [.success(challenge)]
+            $0.pin = .success(.denied)
+        }
+        let sessions = try await sut.handlePushNotification(payload: [:])
+        let session = try XCTUnwrap(sessions.first)
+        let savesBeforeDecision = storage.state.snapshot.saveAttempts.count
+
+        let decision = try await sut.respond(authSession: session, action: .approve(number: "42"))
+        let retry = await captureMFAOperationError {
+            try await sut.respond(authSession: session, action: .approve(number: "43"))
+        }
+        let duplicate = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
+
+        XCTAssertEqual(decision, .denied)
+        XCTAssertEqual((retry as? MSALNativeAuthMFAError)?.reason, .completedSession)
+        XCTAssertEqual((duplicate as? MSALNativeAuthMFAError)?.reason, .completedSession)
+        XCTAssertEqual(storage.state.snapshot.saveAttempts.count, savesBeforeDecision)
+        XCTAssertEqual(sas.state.snapshot.calls.filter {
+            if case .pin = $0 { return true }
+            return false
+        }, [.pin(guid, "42", serverContext)])
+        XCTAssertFalse(sas.state.snapshot.calls.contains {
+            if case .decision = $0 { return true }
+            return false
+        })
+    }
+
+    func testRespond_whenNumberValidationFails_shouldThrowWithoutDenialFallback() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let guid = self.guid
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let failures: [(Error, Failure?)] = [
+            (Failure.completedSession, .completedSession),
+            (Failure.transportFailure, .transportFailure),
+            (Failure.serviceFailure(operation: "PhoneAppPinValidation", code: "8"),
+             .serviceFailure(operation: "PhoneAppPinValidation", code: "8")),
+            (Failure.invalidResponse, .invalidResponse),
+            (CancellationError(), nil)
+        ]
+
+        for (failure, expected) in failures {
+            let sut = try makeManager()
+            sas.state.withValue {
+                $0.calls = []
+                $0.notification = .success(.authentication(guid: guid, endpoint: endpoint))
+                $0.authentications = [.success(challenge)]
+                $0.pin = .failure(failure)
+            }
+            let sessions = try await sut.handlePushNotification(payload: [:])
+            let session = try XCTUnwrap(sessions.first)
+
+            let error = await captureMFAOperationError {
+                try await sut.respond(authSession: session, action: .approve(number: "42"))
+            }
+
+            if let expected {
+                XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, expected)
+                XCTAssertFalse((error as? MSALNativeAuthMFAError)?.isInvalidCode == true)
+            } else {
+                XCTAssertTrue(error is CancellationError)
+            }
+            XCTAssertEqual(sas.state.snapshot.calls.filter {
+                if case .pin = $0 { return true }
+                return false
+            }.count, 1)
+            XCTAssertFalse(sas.state.snapshot.calls.contains {
+                if case .decision = $0 { return true }
+                return false
+            })
+        }
     }
 
     func testRespond_whenDenyingNumberMatchingChallenge_shouldSendDenialWithoutPinValidation() async throws {
