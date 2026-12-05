@@ -83,14 +83,14 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         throw Failure.sasClientUnavailable
     }
 
-    func authentication(
+    func fetchAuthenticationChallenge(
         guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL
     ) async throws -> MSALNativeAuthSASAuthenticationResult {
         try Task.checkCancellation()
         throw Failure.sasClientUnavailable
     }
 
-    func pinValidation(
+    func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
     ) async throws {
