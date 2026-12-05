@@ -42,7 +42,8 @@ internal struct MSALNativeAuthMFAStoredState: Codable, Sendable {
     /// Prior APNs token captured from the most recently completed registration token change, used during polling.
     var previousToken: String?
 
-    /// Enrollment checkpoint retained until confirmation is persisted or activation is definitively rejected.
+    /// Legacy decoding compatibility only. The manager ignores this field and omits it on the next successful save.
+    /// New enrollments retain their pending state only in memory.
     var pendingEnrollment: MSALNativeAuthMFAPendingEnrollment?
 
     /// Replay-blocked challenge IDs, recorded before decision submission.

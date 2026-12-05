@@ -1,6 +1,9 @@
 #TBD
 * Implement shared experimental MFA networking through MSIDHttpRequest: Graph deletion, endpoint validation, and SAS wire helpers; concrete SAS clients remain separate. Responses are limited to 1 MiB after download, not while buffering.
 * Implement experimental MFA Keychain state storage with historical pending-enrollment snapshot decoding, independent of network clients.
+* Correlate experimental MFA V2 validation pushes with captured account routing and Start destination, require V2 identification, and reject mismatched callbacks without consuming the pending update.
+* Keep experimental MFA enrollment pending state in memory, persist only confirmed accounts, and allow fresh enrollment after failure or restart; ignore legacy enrollment checkpoints and retire them on the next successful save.
+* Continue experimental MFA token updates after reported per-account failures, preserve successful updates, and release the busy state before reporting the first failure so unconfirmed accounts can be retried.
 * Deliver experimental MFA validation results through checked continuations instead of polling, preserving early callbacks, cancellation, timeout, and delayed-push completion.
 * Allow experimental MFA token updates to start fresh after process restart, replacing abandoned attempt markers while retaining validation and live-operation guards.
 * Keep pending MFA token-change callbacks usable after cancellation or timeout, reject unrelated validation pushes without failing the active attempt, and enforce account identity on cached challenge lookups.
