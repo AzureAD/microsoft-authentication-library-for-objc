@@ -31,7 +31,8 @@ import Foundation
 // swiftlint:disable file_length
 /// Registers MFA accounts and responds to pending sign-in requests using the configured SAS client.
 ///
-/// Owns registration state, pending validation, authentication sessions, duplicate suppression, and endpoint caching.
+/// Owns registration state, pending validation, authentication sessions, and duplicate suppression.
+/// Protocol-specific endpoint resolution and routing caches belong to the SAS client.
 /// Actor isolation protects mutable state; operation and identity guards also protect against interleaving across awaits.
 /// Network clients own wire protocols and requests, storage owns persistence, and the host owns UI and notification permissions.
 /// Raw notification parsing stays on the caller's actor; only normalized Sendable values enter this actor's workflow state.
@@ -139,6 +140,7 @@ public actor MSALNativeAuthMFAManager {
 
     /// Internal rollout gate; disabling the fast path retains SAS details retrieval.
     private let enhancedPushEnabled: Bool
+    private let pendingNotificationParityEnabled: Bool
 
     private let now: @Sendable () -> Date
 
@@ -183,10 +185,6 @@ public actor MSALNativeAuthMFAManager {
     /// This is not durable replay protection; SAS owns terminal challenge validation.
     private var recentAuthSessions: [(id: String, state: AuthSessionState)] = []
 
-    /// Discovered SAS endpoint maps keyed by the account endpoint's absolute URL string.
-    /// Used for replication routing and validation-push host checks; invalidated on local account removal.
-    private var endpointMapsByURL: [String: MSALNativeAuthSASEndpoints] = [:]
-
     /// Use one shared manager for the hosting app's enrollment, APNs callbacks and session operations.
     /// Enrollment derives device metadata internally; no device name is supplied by the host.
     public init() {
@@ -194,6 +192,7 @@ public actor MSALNativeAuthMFAManager {
         storage = MSALNativeAuthMFAKeychain()
         deviceNameProvider = { MSIDDeviceId.deviceHardwareType() }
         enhancedPushEnabled = true
+        pendingNotificationParityEnabled = true
         now = { Date() }
         waitForEnrollmentValidationGracePeriod = { try await Task.sleep(for: .seconds(1)) }
         onValidationWaitStarted = nil
@@ -212,6 +211,7 @@ public actor MSALNativeAuthMFAManager {
             try MSALNativeAuthMFAGraphDeletionRequest(account: $0)
         },
         enhancedPushEnabled: Bool = true,
+        pendingNotificationParityEnabled: Bool = true,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.sasClient = sasClient
@@ -221,6 +221,7 @@ public actor MSALNativeAuthMFAManager {
         self.onValidationWaitStarted = onValidationWaitStarted
         self.graphRequestFactory = graphRequestFactory
         self.enhancedPushEnabled = enhancedPushEnabled
+        self.pendingNotificationParityEnabled = pendingNotificationParityEnabled
         self.now = now
     }
 
@@ -283,12 +284,15 @@ public actor MSALNativeAuthMFAManager {
         }
     }
 
-    /// Retrieves pending sign-in requests. An empty array means there are no pending requests.
-    /// Returns sessions deduplicated by GUID. No accounts means no service calls.
-    /// Throws if any account check or fetch fails, rather than returning partial results.
+    /// Checks for pending sign-in requests, returning at most one actionable session per call.
+    /// Equivalent discovery requests are checked once. No accounts means no service calls.
+    /// Stops after the first positive discovery, including when its details identify an unsupported or expired request.
+    /// An empty array means this pass found no actionable session, not that every registration has no pending work.
+    /// Recognized no-work discovery responses continue to the next query. Other discovery failures throw.
+    /// Protocol-classified expired details and unsupported policy return an empty array; cancellation, transport,
+    /// storage, malformed data and identity/endpoint binding failures still throw. No automatic retry is performed.
     /// The host owns presentation and passes the original returned session to `respond`.
-    /// Every returned session supports both approval and denial. Unsupported policy throws rather than returning
-    /// a deny-only session or partial results. The manager still validates each submitted action.
+    /// Every returned session supports both approval and denial. The manager still validates each submitted action.
     public func pullPendingNotifications() async throws -> [MSALNativeAuthMFAAuthSession] {
         try await withErrorMapping { manager in
             try await manager.fetchPendingSessions()
@@ -562,7 +566,7 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.missingSecretKey
         }
 
-        let requestEndpoint = try await resolveEndpoint(account)
+        let requestEndpoint = try await sasClient.resolveEndpoint(for: account)
         var pendingState = try loadState()
         guard pendingState.currentToken == token else {
             throw Failure.operationInProgress
@@ -848,21 +852,29 @@ public actor MSALNativeAuthMFAManager {
         return []
     }
 
-    /// Discovers pending challenges across local registrations and fetches their authoritative session details.
+    /// Checks distinct discovery requests until the first positive result, then processes only that result.
     ///
     /// Matches discovery results to registration identity and rechecks availability across suspension points.
-    /// - Returns: Sessions deduplicated by challenge identifier; an empty array when no challenges are pending.
+    /// - Returns: At most one session, or no session for recognized no-work/unsupported details.
     /// - Throws: Unavailable or mismatched registrations, invalid sessions, routing, network, storage, or cancellation errors.
     // swiftlint:disable:next function_body_length
     private func fetchPendingSessions() async throws -> [MSALNativeAuthMFAAuthSession] {
         let storedState = try loadState()
         var pendingSessions: [MSALNativeAuthMFAAuthSession] = []
+        var checkedQueries: [(account: MSALNativeAuthMFAAccountRecord, endpoint: URL)] = []
 
         for account in storedState.accounts {
+            try Task.checkCancellation()
             try ensureRegistrationAvailable(account.phoneAppDetailId)
             let registrationGeneration = registrationGenerations[account.phoneAppDetailId]
-            let requestEndpoint = try await resolveEndpoint(account)
+            let requestEndpoint = try await sasClient.resolveEndpoint(for: account)
             try ensureRegistrationAvailable(account.phoneAppDetailId)
+            if pendingNotificationParityEnabled, checkedQueries.contains(where: {
+                $0.endpoint == requestEndpoint && sasClient.canSharePendingAuthenticationQuery(account, with: $0.account)
+            }) {
+                continue
+            }
+            checkedQueries.append((account, requestEndpoint))
 
             let pendingAuthentication = try await sasClient.checkForAuthentication(
                 account: account,
@@ -886,12 +898,27 @@ public actor MSALNativeAuthMFAManager {
                 throw Failure.unknownAccount
             }
 
-            let session = try await fetchAuthSession(
-                guid: pendingAuthentication.guid,
-                endpoint: pendingAuthentication.endpoint,
-                account: matchingAccount,
-                counter: pendingAuthentication.counter
-            )
+            let session: MSALNativeAuthMFAAuthSession
+            do {
+                session = try await fetchAuthSession(
+                    guid: pendingAuthentication.guid,
+                    endpoint: pendingAuthentication.endpoint,
+                    account: matchingAccount,
+                    counter: pendingAuthentication.counter
+                )
+            } catch {
+                try Task.checkCancellation()
+                guard pendingNotificationParityEnabled,
+                      (error as? Failure) == .unsupportedPolicy || sasClient.shouldSuppressPendingAuthenticationError(error) else {
+                    throw error
+                }
+                MSALNativeAuthLogger.log(level: .info, context: nil, format: "MFA polling found no supported active session")
+                return []
+            }
+            try Task.checkCancellation()
+            if pendingNotificationParityEnabled {
+                return [session]
+            }
             if !pendingSessions.contains(where: { $0.guid == session.guid }) {
                 pendingSessions.append(session)
             }
@@ -1042,7 +1069,7 @@ public actor MSALNativeAuthMFAManager {
     /// - Throws: Storage errors; sessions and routing cache remain invalidated if persistence fails.
     private func removeDeletedRegistrationLocally(_ account: MSALNativeAuthMFAAccountRecord) throws {
         sessionContexts = sessionContexts.filter { $0.value.account.phoneAppDetailId != account.phoneAppDetailId }
-        endpointMapsByURL.removeValue(forKey: account.endpoint.absoluteString)
+        sasClient.invalidateEndpoints(for: account)
 
         var updatedState = try (cachedState ?? storage.load())
         updatedState.accounts.removeAll { $0.phoneAppDetailId == account.phoneAppDetailId }
@@ -1336,25 +1363,5 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.unknownAccount
         }
         try validateExpiration(context.challenge)
-    }
-
-    /// Selects a SAS endpoint from the cached map or discovers and caches a map for the account's replication scope.
-    /// Without a cached map or replication scope, returns the account's existing endpoint without discovery.
-    /// - Returns: The endpoint selected and validated by the SAS client, or the account endpoint on the no-scope path.
-    /// - Throws: Endpoint-selection or discovery errors; a newly discovered map is cached only after selection succeeds.
-    private func resolveEndpoint(_ account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
-        let endpointCacheKey = account.endpoint.absoluteString
-        if let cachedEndpoints = endpointMapsByURL[endpointCacheKey] {
-            return try sasClient.endpoint(for: account.replicationScope, in: cachedEndpoints)
-        }
-
-        guard !account.replicationScope.isEmpty else {
-            return account.endpoint
-        }
-
-        let discoveredEndpoints = try await sasClient.getEndpoints(endpoint: account.endpoint)
-        let endpoint = try sasClient.endpoint(for: account.replicationScope, in: discoveredEndpoints)
-        endpointMapsByURL[endpointCacheKey] = discoveredEndpoints
-        return endpoint
     }
 }

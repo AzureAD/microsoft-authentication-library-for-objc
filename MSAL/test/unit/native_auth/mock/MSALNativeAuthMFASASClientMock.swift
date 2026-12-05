@@ -51,6 +51,10 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         var token: Result<String, Error>?
         var notification: Result<MSALNativeAuthSASNotification?, Error>?
         var endpoint: Result<URL, Error>?
+        var resolvedEndpoint: Result<URL, Error>?
+        var resolvedAccounts: [MSALNativeAuthMFAAccountRecord] = []
+        var invalidatedEndpoints: [URL] = []
+        var decisionEndpoints: [URL] = []
         var activation: Result<MSALNativeAuthSASActivationResult, Error>?
         var confirmation: Result<String, Error>?
         var validation: Result<MSALNativeAuthSASValidationResult, Error>?
@@ -62,6 +66,8 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         var pin: Result<MSALNativeAuthMFADecision, Error>?
         var decision: Result<Void, Error>?
         var endpoints: Result<MSALNativeAuthSASEndpoints, Error>?
+        var sharePendingQueries = false
+        var suppressedPendingError: MSALNativeAuthMFAError.Reason?
         var onActivate: (@Sendable () async throws -> Void)?
         var onConfirmActivation: (@Sendable () async throws -> Void)?
         var onValidateDeviceToken: (@Sendable () async throws -> Void)?
@@ -104,6 +110,18 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             return value.endpoint
         }
         return try mfaMockResult(result, operation: "endpoint")
+    }
+
+    func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
+        try Task.checkCancellation()
+        return try state.withValue { value in
+            value.resolvedAccounts.append(account)
+            return try value.resolvedEndpoint?.get() ?? account.endpoint
+        }
+    }
+
+    func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord) {
+        state.withValue { $0.invalidatedEndpoints.append(account.endpoint) }
     }
 
     func activate(input: MSALNativeAuthMFAActivation, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
@@ -176,6 +194,17 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         return try mfaMockResult(result, operation: "authentication")
     }
 
+    func canSharePendingAuthenticationQuery(
+        _ account: MSALNativeAuthMFAAccountRecord, with other: MSALNativeAuthMFAAccountRecord
+    ) -> Bool {
+        state.snapshot.sharePendingQueries
+    }
+
+    func shouldSuppressPendingAuthenticationError(_ error: Error) -> Bool {
+        guard let reason = error as? MSALNativeAuthMFAError.Reason else { return false }
+        return state.snapshot.suppressedPendingError == reason
+    }
+
     func authenticationChallenge(
         from fields: [String: String], guid: String, token: String,
         accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
@@ -193,6 +222,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     ) async throws -> MSALNativeAuthMFADecision {
         let snapshot = state.withValue { value in
             value.calls.append(.pin(challenge.guid, number, challenge.serverContext))
+            value.decisionEndpoints.append(endpoint)
             return value
         }
         try await snapshot.onDecision?()
@@ -205,6 +235,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     ) async throws {
         let snapshot = state.withValue { value in
             value.calls.append(.decision(challenge.guid, approved, challenge.serverContext))
+            value.decisionEndpoints.append(endpoint)
             return value
         }
         try await snapshot.onDecision?()

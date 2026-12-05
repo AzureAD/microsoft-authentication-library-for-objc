@@ -2,6 +2,8 @@
 * Preserve accepted experimental MFA Graph deletion success through later cancellation so local cleanup runs; cancellation before response acceptance still leaves the remote outcome unknown. SAS cancellation behavior is unchanged.
 * Implement shared experimental MFA networking through MSIDHttpRequest: Graph deletion, endpoint validation, and SAS wire helpers; concrete SAS clients remain separate. Responses are limited to 1 MiB after download, not while buffering.
 * Implement experimental MFA Keychain state storage with historical pending-enrollment snapshot decoding, independent of network clients.
+- Move experimental MFA endpoint resolution and routing-cache ownership from the manager to protocol-specific SAS clients, preserving captured operation destinations.
+- Align experimental MFA polling with Authenticator: group equivalent discovery requests, finish after the first positive discovery, and omit only recognized non-actionable details while retaining other failures.
 - Experimental MFA supports complete enhanced-push session projection without an initial SAS details request, with SAS fallback for incomplete data, server-provided expiration checks, and invalidation of sessions after registration replacement.
 * Broaden experimental MFA `.denied` to include a confirmed wrong matching number, following Authenticator; complete the local session without an extra denial request. Hosts must no longer assume `.denied` means the user explicitly selected Deny.
 * Replace experimental MFA persisted decision markers with an Authenticator-style five-entry in-memory session cache; retain concurrent-submission guards, allow explicit resubmission after errors, and ignore legacy decision IDs on decode.
