@@ -31,7 +31,7 @@ import Foundation
 // swiftlint:disable file_length
 /// Registers MFA accounts and responds to pending sign-in requests using the configured SAS client.
 ///
-/// Owns registration state, pending validation, authentication sessions, replay protection, and endpoint caching.
+/// Owns registration state, pending validation, authentication sessions, duplicate suppression, and endpoint caching.
 /// Actor isolation protects mutable state; operation and identity guards also protect against interleaving across awaits.
 /// Network clients own wire protocols and requests, storage owns persistence, and the host owns UI and notification permissions.
 /// Raw notification parsing stays on the caller's actor; only normalized Sendable values enter this actor's workflow state.
@@ -115,15 +115,20 @@ public actor MSALNativeAuthMFAManager {
         /// Authoritative SAS response, including policy and protocol data needed to approve or deny.
         let challenge: MSALNativeAuthSASAuthenticationResult
 
-        /// Set after persisting replay protection and before sending a decision; blocks concurrent reuse.
+        /// Set before sending a decision; blocks concurrent reuse even if the recent-session cache evicts this ID.
         var isSubmittingDecision = false
+    }
+
+    private enum AuthSessionState {
+        case inProgress
+        case complete
     }
 
     /// Owns SAS protocol operations. Nonisolated access allows push parsing on the caller's actor
     /// before the non-Sendable payload is replaced with a normalized notification.
     private nonisolated let sasClient: any MSALNativeAuthSASClient
 
-    /// Persists registrations, APNs tokens, pending attempts and completed-session replay protection.
+    /// Persists registrations, APNs tokens, and pending token-change attempts, never decision history.
     private let storage: any MSALNativeAuthMFAStoring
 
     /// Supplies device metadata for activation. A missing or blank value prevents a new activation request.
@@ -165,6 +170,10 @@ public actor MSALNativeAuthMFAManager {
 
     /// Active sessions keyed by challenge GUID. Reuses issued objects and tracks in-flight decisions.
     private var sessionContexts: [String: SessionContext] = [:]
+
+    /// Authenticator-style five-entry memory cache. Completion does not refresh order or reinsert evicted entries.
+    /// This is not durable replay protection; SAS owns terminal challenge validation.
+    private var recentAuthSessions: [(id: String, state: AuthSessionState)] = []
 
     /// Discovered SAS endpoint maps keyed by the account endpoint's absolute URL string.
     /// Used for replication routing and validation-push host checks; invalidated on local account removal.
@@ -282,8 +291,10 @@ public actor MSALNativeAuthMFAManager {
     /// Unsupported policy detected on revalidation fails before submission rather than permitting a deny-only fallback.
     /// Returns `.approved` or `.denied` only after acknowledgment of that action, not sign-in completion or token issuance.
     /// Wrong numbers, service rejection, transport failure and cancellation throw, never return `.denied` as a fallback.
-    /// Persists replay protection before submission. Subsequent failure or cancellation does not permit automatic retry,
-    /// switching actions or changing approval mode. Server wrong-number continuation is not assumed.
+    /// Concurrent submissions are rejected. Acknowledged decisions are remembered in a five-entry in-memory cache,
+    /// not persisted; eviction or a new manager loses that history. Errors and cancellation leave the session incomplete.
+    /// The host may explicitly submit again; the SDK never retries automatically and SAS decides whether it is still valid.
+    /// Neither an error nor a cache miss proves that an earlier decision was not applied. Wrong-number continuation is not assumed.
     /// The expected number is never exposed. Do not log the entered number.
     public func respond(
         authSession: MSALNativeAuthMFAAuthSession,
@@ -320,7 +331,7 @@ public actor MSALNativeAuthMFAManager {
     /// Retrieval and decisions remain available while token acquisition is pending. A target decision still submitting
     /// prevents Graph deletion; once DELETE is submitted, decisions for that registration are blocked until deletion finishes.
     /// Conflicting enrollment, token reconciliation or deletion is rejected without automatic retry.
-    /// Only the selected method is removed; other registrations, APNs state, replay records and the host OAuth cache remain.
+    /// Only the selected method is removed; other registrations, APNs state and the host OAuth cache remain.
     /// Token acquisition may present UI; the provider must marshal UI work to the main actor. Never log token requests/results.
     public func deleteAuthMethod(
         registrationId: String,
@@ -878,8 +889,8 @@ public actor MSALNativeAuthMFAManager {
 
     /// Submits approval or denial for a session issued by this manager, validating number matching when required.
     ///
-    /// Persists the replay guard before submission and removes the in-memory session afterward, including on failure.
-    /// An uncertain submission cannot be retried with a different decision.
+    /// Reserves the live session before submission and remembers acknowledged decisions only in the bounded memory cache.
+    /// Failure releases the in-flight guard without marking completion; explicit subsequent submissions remain server-validated.
     /// - Parameters:
     ///   - session: The exact session instance previously returned by this manager.
     ///   - action: Approval with an optional matching number, or denial.
@@ -890,8 +901,8 @@ public actor MSALNativeAuthMFAManager {
         _ session: MSALNativeAuthMFAAuthSession,
         action: MSALNativeAuthMFAAction
     ) async throws -> MSALNativeAuthMFADecision {
-        let storedState = try loadState()
-        guard !storedState.completedSessionIds.contains(session.guid) else {
+        _ = try loadState()
+        guard !isCompletedAuthSession(session.guid) else {
             throw Failure.completedSession
         }
 
@@ -929,15 +940,11 @@ public actor MSALNativeAuthMFAManager {
             }
         }
 
-        var pendingState = try loadState()
-        pendingState.completedSessionIds.insert(session.guid)
-        try saveState(pendingState)
-
+        try Task.checkCancellation()
         context.isSubmittingDecision = true
         sessionContexts[session.guid] = context
-        // Once submitted, an ambiguous transport failure must not enable a second, conflicting decision.
         defer {
-            sessionContexts.removeValue(forKey: session.guid)
+            sessionContexts[session.guid]?.isSubmittingDecision = false
         }
 
         if shouldApprove && context.challenge.requiresNumberMatching {
@@ -958,10 +965,30 @@ public actor MSALNativeAuthMFAManager {
             )
         }
 
+        if let index = recentAuthSessions.firstIndex(where: { $0.id == session.guid }) {
+            recentAuthSessions[index].state = .complete
+        }
+        sessionContexts.removeValue(forKey: session.guid)
         return shouldApprove ? .approved : .denied
     }
 
     // MARK: - State and validation
+
+    private func isCompletedAuthSession(_ guid: String) -> Bool {
+        recentAuthSessions.contains { $0.id == guid && $0.state == .complete }
+    }
+
+    /// Refreshes incomplete entries on delivery, but never refreshes completed entries or persists decision history.
+    private func rememberAuthSession(_ guid: String) {
+        guard !isCompletedAuthSession(guid) else {
+            return
+        }
+        recentAuthSessions.removeAll { $0.id == guid }
+        if recentAuthSessions.count == 5 {
+            recentAuthSessions.removeFirst()
+        }
+        recentAuthSessions.append((guid, .inProgress))
+    }
 
     /// Returns cached state or loads it from storage, checking task cancellation before either path.
     /// - Throws: Cancellation or a storage-loading failure.
@@ -1127,8 +1154,8 @@ public actor MSALNativeAuthMFAManager {
 
     /// Reuses an active session or fetches an authoritative challenge, validates its account, and caches the resulting session.
     ///
-    /// Newly fetched challenges update persisted account routing metadata. Registration-generation and replay checks
-    /// prevent responses from reviving deleted/replaced registrations or completed sessions.
+    /// Newly fetched challenges update persisted account routing metadata. Registration-generation and recent-completion checks
+    /// prevent responses from reviving deleted/replaced registrations or recently completed sessions still in the cache.
     /// - Parameters:
     ///   - guid: Expected challenge identifier; may be empty when the SAS flow supplies an account instead.
     ///   - endpoint: SAS endpoint used to retrieve the challenge.
@@ -1152,7 +1179,7 @@ public actor MSALNativeAuthMFAManager {
             try ensureRegistrationAvailable(account.phoneAppDetailId)
         }
 
-        guard !storedState.completedSessionIds.contains(guid) else {
+        guard !isCompletedAuthSession(guid) else {
             throw Failure.completedSession
         }
 
@@ -1166,6 +1193,7 @@ public actor MSALNativeAuthMFAManager {
                 throw Failure.unknownAccount
             }
 
+            rememberAuthSession(guid)
             return existingContext.session
         }
 
@@ -1193,7 +1221,7 @@ public actor MSALNativeAuthMFAManager {
         }
 
         var updatedState = try loadState()
-        guard !updatedState.completedSessionIds.contains(sessionId) else {
+        guard !isCompletedAuthSession(sessionId) else {
             throw Failure.completedSession
         }
 
@@ -1207,6 +1235,7 @@ public actor MSALNativeAuthMFAManager {
                 throw Failure.unknownAccount
             }
 
+            rememberAuthSession(sessionId)
             return existingContext.session
         }
 
@@ -1253,6 +1282,7 @@ public actor MSALNativeAuthMFAManager {
             token: deviceToken,
             challenge: challenge
         )
+        rememberAuthSession(sessionId)
         return session
     }
 

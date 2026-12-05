@@ -29,8 +29,9 @@ import Foundation
 
 /// Complete persisted snapshot of MFA registrations and durable operation markers.
 ///
-/// The manager saves this snapshot before operations requiring durable completion tracking or replay protection.
-/// Active authentication sessions and endpoint-discovery caches remain in memory and are not serialized here.
+/// The manager saves registration state and token-change attempt markers here.
+/// Authentication sessions, decision history and endpoint-discovery caches remain in memory and are not serialized.
+/// Older snapshots' `completedSessionIds` key is ignored when decoding and omitted on the next successful save.
 /// Contains credentials and personal data through its nested records; never log the snapshot or its encoded form.
 internal struct MSALNativeAuthMFAStoredState: Codable, Sendable {
     /// Server-confirmed registrations, each retaining its own validated APNs token.
@@ -45,10 +46,6 @@ internal struct MSALNativeAuthMFAStoredState: Codable, Sendable {
     /// Legacy decoding compatibility only. The manager ignores this field and omits it on the next successful save.
     /// New enrollments retain their pending state only in memory.
     var pendingEnrollment: MSALNativeAuthMFAPendingEnrollment?
-
-    /// Replay-blocked challenge IDs, recorded before decision submission.
-    /// Membership does not prove server success: uncertain outcomes remain blocked to prevent duplicate decisions.
-    var completedSessionIds: Set<String> = []
 
     /// Outstanding token-change attempts keyed by registration ID; retained across uncertain remote outcomes.
     /// A fresh update replaces an abandoned attempt; completion must match the replacement ID and token.
