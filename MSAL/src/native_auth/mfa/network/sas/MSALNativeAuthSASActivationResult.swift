@@ -29,7 +29,7 @@ import Foundation
 
 /// Account identity and credentials returned by activation, before enrollment is confirmed.
 ///
-/// Saved with the pending enrollment so confirmation can resume without repeating activation.
+/// Retained in memory for the current enrollment flow; not saved as a resumable checkpoint.
 /// Contains sensitive identity and credential material; do not log the result.
 internal struct MSALNativeAuthSASActivationResult: Codable, Sendable {
     /// Account username used as the enrollment identity source.

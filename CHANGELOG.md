@@ -1,4 +1,5 @@
 #TBD
+* Keep experimental MFA enrollment pending state in memory, persist only confirmed accounts, and allow fresh enrollment after failure or restart; ignore legacy enrollment checkpoints and retire them on the next successful save.
 * Continue experimental MFA token updates after reported per-account failures, preserve successful updates, and release the busy state before reporting the first failure so unconfirmed accounts can be retried.
 * Deliver experimental MFA validation results through checked continuations instead of polling, preserving early callbacks, cancellation, timeout, and delayed-push completion.
 * Allow experimental MFA token updates to start fresh after process restart, replacing abandoned attempt markers while retaining validation and live-operation guards.

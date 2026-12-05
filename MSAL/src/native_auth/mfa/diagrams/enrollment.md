@@ -4,6 +4,8 @@ The host calls `registerAuthMethod(registrationParameters:)` with decoded QR con
 
 New enrollment validation pushes are accepted only while `ActivateNew` is in flight. After activation succeeds, validation that was already accepted gets up to one second to finish. This is a grace period for an HTTP response, not an extra window for receiving pushes.
 
+Pending activation and validation results live only in memory, following Authenticator's QR/manual flow. The manager writes the account only after `ConfirmActivation` succeeds. A later call after failure or restart starts a fresh activation, not a durable continuation.
+
 ## Validation finishes before activation returns
 
 ```mermaid
@@ -21,7 +23,7 @@ sequenceDiagram
     App->>SDK: handlePushNotification(payload:)
     SDK->>SAS: PhoneAppValidateDeviceToken
     SAS-->>SDK: Validation metadata
-    SDK->>SDK: Save validation result
+    SDK->>SDK: Retain validation result in memory
     SDK-->>App: handlePushNotification returns []
 
     SAS-->>SDK: ActivateNew success
@@ -51,7 +53,7 @@ sequenceDiagram
 
     alt Validation completes within grace
         SAS-->>SDK: Validation metadata
-        SDK->>SDK: Save validation and cancel grace timer
+        SDK->>SDK: Retain validation in memory and cancel grace timer
         SDK-->>App: handlePushNotification returns []
         SDK->>SAS: ConfirmActivation
         SAS-->>SDK: Registration ID
@@ -61,9 +63,9 @@ sequenceDiagram
         SDK-->>App: registerAuthMethod fails
         Note over SDK,SAS: No automatic ConfirmActivation
         SAS-->>SDK: Validation metadata arrives later
-        SDK->>SDK: Save result from already-accepted request
+        SDK->>SDK: Discard result and release transient validation state
         SDK-->>App: handlePushNotification returns []
-        Note over App,SDK: Explicit same-input retry can resume from complete saved results
+        Note over App,SDK: Another enrollment starts from ActivateNew and validates again
     end
 ```
 
@@ -98,12 +100,45 @@ sequenceDiagram
 
 If no push arrives at all, enrollment likewise fails after the grace period. If `ActivateNew` fails, new-push admission closes and its error is returned without starting the grace period.
 
-## Recovery boundaries
+## Failure, restart, and persistence
 
-- A late push cannot reopen enrollment, even after restarting the manager or process.
-- Already-accepted validation can finish saving after the caller times out or cancels. It does not automatically confirm enrollment.
-- An explicit retry with the same activation input can resume only when the saved activation and validation results are complete and confirmation is not unresolved.
-- Incomplete checkpoints or uncertain activation/confirmation outcomes block replay. A new activation input cannot replace a pending enrollment.
+```mermaid
+sequenceDiagram
+    participant App
+    participant SDK as MFA Manager
+    participant SAS
+    participant Storage
+
+    App->>SDK: registerAuthMethod(registrationParameters:)
+    SDK->>SAS: ActivateNew and validate push
+    SAS-->>SDK: Activation and validation results
+    Note over SDK,Storage: No pending enrollment writes
+    SDK->>SAS: ConfirmActivation
+    alt Confirmation fails
+        SAS-->>SDK: Error
+        SDK-->>App: Throw error and release flow state
+    else Confirmation succeeds
+        SAS-->>SDK: Registration ID
+        SDK->>Storage: Save confirmed account
+        alt Save succeeds
+            Storage-->>SDK: Saved
+            SDK-->>App: Return registration
+        else Save fails
+            Storage-->>SDK: Storage error
+            SDK-->>App: Throw error and release flow state
+            Note over App,SAS: Remote registration may exist without a local account
+        end
+    end
+    Note over App,SDK: After failure or restart, an explicit new call starts a fresh flow
+```
+
+- Failure or cancellation does not write a resumable enrollment checkpoint. Existing confirmed accounts remain stored.
+- A late push cannot reopen an abandoned enrollment. Already-accepted validation may finish after timeout/cancellation, but its result is discarded rather than saved or automatically confirmed. Its live callback guard remains until that request finishes.
+- Overlapping enrollment is rejected while the current flow or accepted validation request remains active.
+- Another explicit call, with the same or different activation input, runs activation and validation again. The service may reject reuse of a code; no retry queue or automatic recovery is provided.
+- Known confirmation success is saved even if the caller cancels during confirmation. Local saving must succeed before returning a registration.
+- A lost confirmation response or failed local save can leave a remote method without local credentials. Starting fresh does not undo or reconcile that remote operation.
+- Legacy snapshots containing `pendingEnrollment` still decode, but the checkpoint is ignored and omitted on the next successful state write. No old activation or confirmation is resumed.
 - The one-second value follows the researched Authenticator QR flow. It is not a SAS protocol requirement or an APNs delivery guarantee.
 
 ## Source references
@@ -111,4 +146,4 @@ If no push arrives at all, enrollment likewise fails after the grace period. If 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `enrollAccount`, `processNotification`, `waitForValidation`.
 - [Validation metadata](../network/sas/MSALNativeAuthSASValidationResult.swift): `username`, `accountName`, `groupKey`, `dosPreventer`.
 - [SAS operations](../network/sas/client/MSALNativeAuthSASClient.swift): `activate`, `validateDeviceToken`, `confirmActivation`.
-- [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): early validation, in-flight validation within/beyond grace, late/restarted pushes, and activation failure.
+- [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): validation timing, fresh enrollment after failure/restart, final-save failure, cancellation, and legacy-checkpoint compatibility.
