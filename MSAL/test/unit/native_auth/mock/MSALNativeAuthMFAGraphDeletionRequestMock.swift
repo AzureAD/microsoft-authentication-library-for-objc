@@ -46,3 +46,82 @@ final class MSALNativeAuthMFAGraphDeletionRequestMock: MSALNativeAuthMFAGraphDel
         try mfaMockResult(snapshot.result, operation: "Graph deletion")
     }
 }
+
+// Replaces only HTTP delivery: the real serializers, error handler, async bridge and cancellation arbiter still run.
+final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
+    enum CancellationOrder: Sendable, Equatable {
+        case none
+        case beforeCompletion
+        case afterCompletion
+    }
+
+    let statusCode: Int
+    let cancellationOrder: CancellationOrder
+    let duplicateCompletion: Bool
+    let sendCount = MSALNativeAuthMFAMockState(0)
+
+    init(statusCode: Int, cancellationOrder: CancellationOrder, duplicateCompletion: Bool = false) {
+        self.statusCode = statusCode
+        self.cancellationOrder = cancellationOrder
+        self.duplicateCompletion = duplicateCompletion
+    }
+
+    func complete(_ request: MSIDHttpRequest, completion: MSIDHttpRequestDidCompleteBlock?) {
+        sendCount.withValue { $0 += 1 }
+        guard let url = request.urlRequest?.url,
+              let response = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: nil, headerFields: nil),
+              let serializer = request.responseSerializer, let handler = request.errorHandler else {
+            completion?(nil, MSALNativeAuthMFAError.Reason.invalidResponse)
+            return
+        }
+        handler.handleError(
+            nil, httpResponse: response, data: Data("response".utf8),
+            httpRequest: request, responseSerializer: serializer,
+            externalSSOContext: nil, context: request.context
+        ) { [self] response, error in
+            // Synchronous delivery orders cancellation before the awaiting task can resume, without timing sleeps.
+            if cancellationOrder == .beforeCompletion { withUnsafeCurrentTask { $0?.cancel() } }
+            completion?(response, error)
+            if cancellationOrder == .afterCompletion { withUnsafeCurrentTask { $0?.cancel() } }
+            if duplicateCompletion { completion?(nil, MSALNativeAuthMFAError.Reason.transportFailure) }
+        }
+    }
+
+    func sendSAS(isolation: isolated (any Actor)? = #isolation) async throws -> Data {
+        let request = MSALNativeAuthMFASerializedHttpRequestMock(completion: self)
+        guard let url = URL(string: "https://sas.microsoft.com/pad") else {
+            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
+        }
+        try MSALNativeAuthMFAHttpRequest.configure(
+            request, urlRequest: URLRequest(url: url),
+            acceptsEmptyResponse: { try MSALNativeAuthMFAEndpoint.Policy.phoneApp.acceptsEmptyResponse($0) }
+        )
+        return try await MSALNativeAuthMFAHttpRequest.send(request, isolation: isolation)
+    }
+}
+
+final class MSALNativeAuthMFASerializedGraphRequestMock: MSALNativeAuthMFAGraphDeletionRequest {
+    private let completion: MSALNativeAuthMFAHttpCompletionMock
+
+    init(account: MSALNativeAuthMFAAccountRecord, completion: MSALNativeAuthMFAHttpCompletionMock) throws {
+        self.completion = completion
+        try super.init(account: account)
+    }
+
+    override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {
+        completion.complete(self, completion: completionBlock)
+    }
+}
+
+private final class MSALNativeAuthMFASerializedHttpRequestMock: MSIDHttpRequest {
+    private let completion: MSALNativeAuthMFAHttpCompletionMock
+
+    init(completion: MSALNativeAuthMFAHttpCompletionMock) {
+        self.completion = completion
+        super.init()
+    }
+
+    override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {
+        completion.complete(self, completion: completionBlock)
+    }
+}

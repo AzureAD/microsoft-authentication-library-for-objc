@@ -1,5 +1,6 @@
 #TBD
 * Implement the alternative experimental EEID SAS client for enrollment, number matching, denial and V2 push-token rotation. Reuse the existing Keychain service with separate legacy and EEID account entries selected by storage type. Legacy SAS remains selected by default; EEID deployment validation is separate.
+* Preserve accepted experimental MFA Graph deletion success through later cancellation so local cleanup runs; cancellation before response acceptance still leaves the remote outcome unknown. SAS cancellation behavior is unchanged.
 * Implement shared experimental MFA networking through MSIDHttpRequest: Graph deletion, endpoint validation, and SAS wire helpers; concrete SAS clients remain separate. Responses are limited to 1 MiB after download, not while buffering.
 * Implement experimental MFA Keychain state storage with historical pending-enrollment snapshot decoding, independent of network clients.
 * Broaden experimental MFA `.denied` to include a confirmed wrong matching number, following Authenticator; complete the local session without an extra denial request. Hosts must no longer assume `.denied` means the user explicitly selected Deny.

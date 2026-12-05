@@ -2630,6 +2630,122 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }.count, 2)
     }
 
+    func testDeleteAuthMethod_when204AcceptedBeforeCancellation_shouldRemoveLocalState() async throws {
+        try await verifyAcceptedGraphDeletion(statusCode: 204)
+    }
+
+    func testDeleteAuthMethod_when404AcceptedBeforeCancellation_shouldRemoveLocalState() async throws {
+        try await verifyAcceptedGraphDeletion(statusCode: 404)
+    }
+
+    func testDeleteAuthMethod_whenCancelledBeforeSuccessCallback_shouldRetainLocalState() async throws {
+        for statusCode in [204, 404] {
+            let transport = try configureSerializedGraph(statusCode: statusCode, cancellationOrder: .beforeCompletion)
+            let storage = try XCTUnwrap(self.storage)
+            let provider = try XCTUnwrap(self.provider)
+            let registrationId = try XCTUnwrap(self.account).phoneAppDetailId
+            let sut = try makeManager()
+
+            let operation = Task {
+                await captureMFAOperationError {
+                    try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
+                }
+            }
+            let error = await operation.value
+
+            XCTAssertTrue(operation.isCancelled)
+            XCTAssertTrue(error is CancellationError)
+            XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [registrationId])
+            XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+            XCTAssertEqual(transport.sendCount.snapshot, 1)
+        }
+    }
+
+    func testDeleteAuthMethod_whenGraphStatusNotAccepted_shouldRetainLocalState() async throws {
+        for statusCode in [200, 202, 400, 500] {
+            let transport = try configureSerializedGraph(statusCode: statusCode, cancellationOrder: .none)
+            let storage = try XCTUnwrap(self.storage)
+            let provider = try XCTUnwrap(self.provider)
+            let registrationId = try XCTUnwrap(self.account).phoneAppDetailId
+            let sut = try makeManager()
+
+            let error = await captureMFAOperationError {
+                try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
+            }
+
+            XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .httpFailure(statusCode: statusCode))
+            XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [registrationId])
+            XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+            XCTAssertEqual(transport.sendCount.snapshot, 1)
+        }
+    }
+
+    func testDeleteAuthMethod_whenAcceptedThenCancelledAndCleanupFails_shouldPermitCleanupOnlyRetry() async throws {
+        let transport = try configureSerializedGraph(statusCode: 204, cancellationOrder: .afterCompletion)
+        let storage = try XCTUnwrap(self.storage)
+        let graph = try XCTUnwrap(self.graph)
+        let provider = try XCTUnwrap(self.provider)
+        let registrationId = try XCTUnwrap(self.account).phoneAppDetailId
+        let sut = try makeManager()
+        let session = try await issueSession(sut, guid: guid)
+        storage.state.withValue { $0.saveError = Failure.storageFailure(status: -1) }
+
+        let operation = Task {
+            await captureMFAOperationError {
+                try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
+            }
+        }
+        let error = await operation.value
+        let decisionError = await captureMFAOperationError { try await sut.respond(authSession: session, action: .deny) }
+
+        XCTAssertTrue(operation.isCancelled)
+        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .storageFailure(status: -1))
+        XCTAssertEqual((decisionError as? MSALNativeAuthMFAError)?.reason, .invalidSession)
+        XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [registrationId])
+
+        storage.state.withValue { $0.saveError = nil }
+        try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
+
+        XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
+        XCTAssertEqual(provider.state.snapshot.requests.count, 1)
+        XCTAssertEqual(graph.state.snapshot.accounts.count, 1)
+        XCTAssertEqual(transport.sendCount.snapshot, 1)
+    }
+
+    func testDeleteAuthMethod_whenCallbackRepeated_shouldCompleteOnce() async throws {
+        let transport = try configureSerializedGraph(
+            statusCode: 204, cancellationOrder: .none, duplicateCompletion: true
+        )
+        let storage = try XCTUnwrap(self.storage)
+        let provider = try XCTUnwrap(self.provider)
+        let registrationId = try XCTUnwrap(self.account).phoneAppDetailId
+        let sut = try makeManager()
+
+        try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
+
+        XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
+        XCTAssertEqual(storage.state.snapshot.saveAttempts.count, 1)
+        XCTAssertEqual(transport.sendCount.snapshot, 1)
+    }
+
+    func testSASHttpSend_whenCancelledAroundSerializedSuccess_shouldStillThrowCancellation() async throws {
+        let successful = MSALNativeAuthMFAHttpCompletionMock(statusCode: 200, cancellationOrder: .none)
+        let data = try await successful.sendSAS()
+        XCTAssertEqual(data, Data("response".utf8))
+
+        for order in [MSALNativeAuthMFAHttpCompletionMock.CancellationOrder.beforeCompletion, .afterCompletion] {
+            let transport = MSALNativeAuthMFAHttpCompletionMock(statusCode: 200, cancellationOrder: order)
+            let operation = Task {
+                await captureMFAOperationError { try await transport.sendSAS() }
+            }
+            let error = await operation.value
+
+            XCTAssertTrue(operation.isCancelled)
+            XCTAssertTrue(error is CancellationError)
+            XCTAssertEqual(transport.sendCount.snapshot, 1)
+        }
+    }
+
     func testDeleteAuthMethod_whenSuccessful_shouldForwardProviderResultAndRemoveOnlySelectedRegistration() async throws {
         // Arrange
         let sas = try XCTUnwrap(self.sas)
@@ -3633,6 +3749,63 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             throw Failure.unexpectedNotification
         }
         return notification
+    }
+
+    private func configureSerializedGraph(
+        statusCode: Int,
+        cancellationOrder: MSALNativeAuthMFAHttpCompletionMock.CancellationOrder,
+        duplicateCompletion: Bool = false
+    ) throws -> MSALNativeAuthMFAHttpCompletionMock {
+        var account = try XCTUnwrap(self.account)
+        account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        self.account = account
+        self.endpoint = account.endpoint
+        let storage = try XCTUnwrap(self.storage)
+        storage.state.withValue { $0.stored.accounts = [account] }
+        let transport = MSALNativeAuthMFAHttpCompletionMock(
+            statusCode: statusCode, cancellationOrder: cancellationOrder, duplicateCompletion: duplicateCompletion
+        )
+        let graph = try XCTUnwrap(self.graph)
+        graph.state.withValue { $0.httpCompletion = transport }
+        let provider = try XCTUnwrap(self.provider)
+        let authority = try XCTUnwrap(URL(string: "https://login.microsoftonline.com/" + account.tenantId))
+        let tokenResult = MSALTokenProviderResult(
+            accessToken: "unit-test-access-token", expiresOn: Date(timeIntervalSince1970: 4_000_000_000),
+            scopes: ["https://graph.microsoft.com/UserAuthenticationMethod.ReadWrite"],
+            tenantId: account.tenantId, objectId: account.objectId,
+            authorityURL: authority, authenticationScheme: "Bearer"
+        )
+        provider.state.withValue { $0.result = .success(tokenResult) }
+        return transport
+    }
+
+    private func verifyAcceptedGraphDeletion(statusCode: Int) async throws {
+        let transport = try configureSerializedGraph(statusCode: statusCode, cancellationOrder: .afterCompletion)
+        let storage = try XCTUnwrap(self.storage)
+        let provider = try XCTUnwrap(self.provider)
+        let registrationId = try XCTUnwrap(self.account).phoneAppDetailId
+        storage.state.withValue {
+            $0.stored.tokenChangeAttempts = [
+                registrationId: MSALNativeAuthMFATokenChangeAttempt(id: UUID(), token: "pending")
+            ]
+        }
+        let sut = try makeManager()
+        let session = try await issueSession(sut, guid: guid)
+
+        let operation = Task {
+            await captureMFAOperationError {
+                try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
+            }
+        }
+        let error = await operation.value
+        let decisionError = await captureMFAOperationError { try await sut.respond(authSession: session, action: .deny) }
+
+        XCTAssertTrue(operation.isCancelled)
+        XCTAssertNil(error)
+        XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
+        XCTAssertNil(storage.state.snapshot.stored.tokenChangeAttempts?[registrationId])
+        XCTAssertEqual((decisionError as? MSALNativeAuthMFAError)?.reason, .invalidSession)
+        XCTAssertEqual(transport.sendCount.snapshot, 1)
     }
 
     private func issueSession(
