@@ -1,5 +1,13 @@
 #TBD
-* Add experimental MFA internal error, Graph/SAS and storage contracts/models with fail-closed placeholders; preserve the public manager API as actor-based not-implemented stubs without orchestration, networking or persistence.
+* Replace experimental MFA persisted decision markers with an Authenticator-style five-entry in-memory session cache; retain concurrent-submission guards, allow explicit resubmission after errors, and ignore legacy decision IDs on decode.
+* Correlate experimental MFA V2 validation pushes with captured account routing and Start destination, require V2 identification, and reject mismatched callbacks without consuming the pending update.
+* Keep experimental MFA enrollment pending state in memory, persist only confirmed accounts, and allow fresh enrollment after failure or restart; ignore legacy enrollment checkpoints and retire them on the next successful save.
+* Continue experimental MFA token updates after reported per-account failures, preserve successful updates, and release the busy state before reporting the first failure so unconfirmed accounts can be retried.
+* Deliver experimental MFA validation results through checked continuations instead of polling, preserving early callbacks, cancellation, timeout, and delayed-push completion.
+* Allow experimental MFA token updates to start fresh after process restart, replacing abandoned attempt markers while retaining validation and live-operation guards.
+* Keep pending MFA token-change callbacks usable after cancellation or timeout, reject unrelated validation pushes without failing the active attempt, and enforce account identity on cached challenge lookups.
+* Harden experimental MFA orchestration against unresolved enrollment/token-change replay, bind discovery to registration identity, release completed challenge data, and block side effects for unimplemented SAS clients.
+* Add experimental MFA orchestration and network/storage contracts with fail-closed placeholders; persistence, shared networking and concrete SAS clients are supplied by separate implementation layers.
 * Align Native Auth receipt validation with IdentityCore's single ID-token representation; reject malformed supplied tokens before normalization and preserve validation before cache replacement.
 * Validate Native Auth responses against the original request targets before replacing cached accounts; expose terminal validation failures without retry or browser fallback.
 * Preserve cleared property-only claims and capability-merged additional info through the updated IdentityCore dependency. Receipt mismatches fail closed without automatic reacquisition; recovery guidance remains an SDK-owner release gate.
