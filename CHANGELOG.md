@@ -1,4 +1,5 @@
 #TBD
+* Broaden experimental MFA `.denied` to include a confirmed wrong matching number, following Authenticator; complete the local session without an extra denial request. Hosts must no longer assume `.denied` means the user explicitly selected Deny.
 * Replace experimental MFA persisted decision markers with an Authenticator-style five-entry in-memory session cache; retain concurrent-submission guards, allow explicit resubmission after errors, and ignore legacy decision IDs on decode.
 * Correlate experimental MFA V2 validation pushes with captured account routing and Start destination, require V2 identification, and reject mismatched callbacks without consuming the pending update.
 * Keep experimental MFA enrollment pending state in memory, persist only confirmed accounts, and allow fresh enrollment after failure or restart; ignore legacy enrollment checkpoints and retire them on the next successful save.
