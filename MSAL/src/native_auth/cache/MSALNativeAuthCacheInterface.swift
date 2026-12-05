@@ -119,11 +119,7 @@ extension MSALNativeAuthCacheInterface {
             claimsRequestJson: claimsRequestJson
         )
         if tokenResponse.error == nil {
-            // A non-string token must not become an absent token at the Objective-C boundary.
-            guard tokenResponse.rawIdToken == nil || tokenResponse.rawIdToken is String else {
-                throw MSALNativeAuthInternalError.invalidResponse
-            }
-            try parameters.validateAgeAssuranceIdToken(tokenResponse.rawIdToken as? String)
+            try parameters.validateAgeAssuranceIdToken(tokenResponse.idToken)
         }
         var validationError: NSError?
         guard let result = MSIDTokenResponseValidator().validate(
