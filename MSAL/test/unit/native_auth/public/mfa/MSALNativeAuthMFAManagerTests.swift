@@ -686,6 +686,207 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    func testEEIDPendingQueries_shouldCompareWireInputsAndKeepInvalidBindingsUnshared() throws {
+        let client = MSALNativeAuthSASEEIDClient()
+        let account = try eeidEnhancedAccount()
+        var other = account
+        other.phoneAppDetailId = "other-registration"
+        other.objectId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        other.username = "other-user"
+        XCTAssertTrue(client.canSharePendingAuthenticationQuery(account, with: other))
+        for field in [
+            \MSALNativeAuthMFAAccountRecord.tenantId, \.replicationScope, \.routingHint, \.countryCode,
+            \.activatedToken, \.dosPreventer
+        ] {
+            var changed = account
+            changed[keyPath: field] += "changed"
+            XCTAssertFalse(client.canSharePendingAuthenticationQuery(account, with: changed))
+        }
+        other.bundleId = nil
+        XCTAssertFalse(client.canSharePendingAuthenticationQuery(account, with: other))
+    }
+
+    func testEEIDPendingDiscovery_shouldHandleNoSessionCodesAndGuidlessPositiveResponse() async throws {
+        typealias XML = MSALNativeAuthMFAXml
+        let client = MSALNativeAuthSASEEIDClient()
+        let account = try eeidEnhancedAccount()
+        for code in ["100", "101", "1", "2", "invalid"] {
+            MSIDTestURLSession.clearResponses()
+            defer { MSIDTestURLSession.clearResponses() }
+            addEEIDPendingFixture(
+                operation: "PhoneAppCheckForAuthentication", account: account,
+                requestFields: [
+                    XML(name: "dosPreventer", text: account.dosPreventer),
+                    XML(name: "deviceToken", text: account.activatedToken, attributes: ["notificationType": "apns"]),
+                    XML(name: "version", text: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"),
+                    XML(name: "osVersion", text: ProcessInfo.processInfo.operatingSystemVersionString)
+                ],
+                responseFields: [
+                    XML(name: "checkForAuthenticationResult", text: code),
+                    XML(name: "username", text: account.username), XML(name: "phoneAppDetailId", text: account.phoneAppDetailId),
+                    XML(name: "groupKey", text: account.groupKey), XML(name: "padUrl", text: account.endpoint.absoluteString),
+                    XML(name: "oathCounter", text: "42")
+                ]
+            )
+            do {
+                let pending = try await client.checkForAuthentication(account: account, previousToken: nil, endpoint: account.endpoint)
+                if code == "1" {
+                    XCTAssertEqual(pending?.guid, "")
+                    XCTAssertEqual(pending?.registrationId, account.phoneAppDetailId)
+                    XCTAssertEqual(pending?.counter, 42)
+                } else {
+                    XCTAssertTrue(["100", "101"].contains(code))
+                    XCTAssertNil(pending)
+                }
+            } catch {
+                XCTAssertTrue(["2", "invalid"].contains(code))
+                XCTAssertEqual(error as? Failure, code == "2"
+                    ? .serviceFailure(operation: "CheckForAuthentication", code: "2") : .invalidResponse)
+            }
+            XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
+        }
+    }
+
+    func testEEIDPendingDetails_shouldBindServerGuidAndRejectMismatchedOrMissingIdentity() async throws {
+        for mutation in [nil, "tenantId", "azureObjectId", "phoneAppDetailId", "guid"] as [String?] {
+            do {
+                let result = try await fetchEEIDPendingDetailsFixture(mutation: mutation)
+                XCTAssertNil(mutation)
+                XCTAssertEqual(result.guid, guid)
+                let context = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(result.serverContext)) as? [String: Any])
+                XCTAssertEqual(context["guid"] as? String, guid)
+                XCTAssertEqual(context["sasSessionId"] as? String, "pending-session")
+                XCTAssertEqual(context["counter"] as? Int, 42)
+            } catch {
+                XCTAssertNotNil(mutation)
+                XCTAssertEqual(error as? Failure, .invalidResponse)
+            }
+        }
+    }
+
+    func testEEIDPendingDetails_shouldSuppressOnlyExplicitExpiredIdentity() async throws {
+        let client = MSALNativeAuthSASEEIDClient()
+        let expiredCases = ["expired", "expiredEmptyGuid", "expiredBlankIdentity"]
+        for mutation in expiredCases + [
+            "expiredMalformedGuid", "expiredMissingGuid", "expiredMissingIdentity", "expiredMalformedTenant", "expiredMismatchedTenant"
+        ] {
+            do {
+                _ = try await fetchEEIDPendingDetailsFixture(mutation: mutation)
+                XCTFail("Expected explicit empty identity or malformed response to throw")
+            } catch {
+                XCTAssertEqual(client.shouldSuppressPendingAuthenticationError(error), expiredCases.contains(mutation))
+            }
+        }
+        for error in [
+            Failure.invalidResponse, .untrustedEndpoint, .invalidSession,
+            .serviceFailure(operation: "PFPEnvelope", code: "1"),
+            .serviceFailure(operation: "PhoneAppAuthentication", code: "Other"),
+            .serviceFailure(operation: "Other", code: "Expired"),
+            .serviceFailure(operation: "EEIDRegistrationBinding", code: "InvalidBinding")
+        ] {
+            XCTAssertFalse(client.shouldSuppressPendingAuthenticationError(error))
+        }
+        XCTAssertFalse(client.shouldSuppressPendingAuthenticationError(CancellationError()))
+        XCTAssertFalse(client.shouldSuppressPendingAuthenticationError(URLError(.timedOut)))
+    }
+
+    func testEEIDPendingDetails_whenEmptyGuidHasNoDiscoveryBinding_shouldRejectWithoutRequest() async throws {
+        let account = try eeidEnhancedAccount()
+        let counters: [UInt64?] = [nil, 42]
+        for counter in counters {
+            do {
+                _ = try await MSALNativeAuthSASEEIDClient().fetchAuthenticationChallenge(
+                    guid: "", token: account.activatedToken, account: nil, counter: counter, endpoint: account.endpoint
+                )
+                XCTFail("Expected an account-bound discovery lookup")
+            } catch {
+                XCTAssertEqual(error as? Failure, .invalidSession)
+            }
+        }
+    }
+
+    private func fetchEEIDPendingDetailsFixture(mutation: String?) async throws -> MSALNativeAuthSASAuthenticationResult {
+        typealias XML = MSALNativeAuthMFAXml
+        let account = try eeidEnhancedAccount()
+        MSIDTestURLSession.clearResponses()
+        defer {
+            XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
+            MSIDTestURLSession.clearResponses()
+        }
+        let identity = [
+            "tenantId": account.tenantId, "azureObjectId": account.objectId, "phoneAppDetailId": account.phoneAppDetailId,
+            "sasSessionId": "pending-session", "groupKey": account.groupKey, "username": account.username,
+            "isAppLockRequired": "no", "userCredentialPolicy": "EgIoAg=="
+        ]
+        let info = identity.sorted { $0.key < $1.key }.filter {
+            mutation != "expiredMissingIdentity" || $0.key != "username"
+        }.map { key, value in
+            var text = value
+            if mutation == key || mutation == "expiredMismatchedTenant" && key == "tenantId" {
+                text = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+            } else if mutation == "expiredMalformedTenant" && key == "tenantId" {
+                text = "invalid"
+            } else if mutation?.hasPrefix("expired") == true && ["groupKey", "username"].contains(key)
+                        || mutation == "expiredBlankIdentity" && ["tenantId", "azureObjectId", "phoneAppDetailId"].contains(key) {
+                text = ""
+            }
+            return XML(name: key, text: text)
+        }
+        let responseGuid = ["guid", "expiredEmptyGuid", "expiredBlankIdentity"].contains(mutation ?? "") ? ""
+            : mutation == "expiredMalformedGuid" ? "invalid" : guid.uppercased()
+        addEEIDPendingFixture(
+            operation: "PhoneAppAuthentication", account: account,
+            requestFields: [
+                XML(name: "phoneAppContext", children: [
+                    XML(name: "guid"), XML(name: "oathCode", text: try MSALNativeAuthSASProof.validation(secret: account.secret, counter: 42)),
+                    XML(name: "needDosPreventer", text: "yes"), XML(name: "deviceToken", text: account.activatedToken),
+                    XML(name: "version", text: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"),
+                    XML(name: "osVersion", text: ProcessInfo.processInfo.operatingSystemVersionString)
+                ])
+            ],
+            responseFields: [
+                XML(name: "guid", text: responseGuid),
+                XML(name: "oathCounter", text: "42"), XML(name: "dosPreventer", text: account.dosPreventer),
+                XML(name: "phoneAppInfo", children: info)
+            ].filter { mutation != "expiredMissingGuid" || $0.name != "guid" }
+        )
+        return try await MSALNativeAuthSASEEIDClient().fetchAuthenticationChallenge(
+            guid: "", token: account.activatedToken, account: account, counter: 42, endpoint: account.endpoint
+        )
+    }
+
+    private func addEEIDPendingFixture(
+        operation: String, account: MSALNativeAuthMFAAccountRecord,
+        requestFields: [MSALNativeAuthMFAXml], responseFields: [MSALNativeAuthMFAXml]
+    ) {
+        typealias XML = MSALNativeAuthMFAXml
+        let tag = operation.prefix(1).lowercased() + operation.dropFirst()
+        let fixture = MSALNativeAuthMFAEEIDResponseFixture()
+        fixture.correlationPlaceholder = guid
+        fixture.expectedBody = XML(name: "pfpMessage", attributes: ["version": "1.6"], children: [
+            XML(name: "header"), XML(name: "request", attributes: [
+                "request-id": guid, "language": "en_us", "async": "no", "response-url": "", "synthetic": "no"
+            ], children: [XML(name: tag + "Request", children: requestFields)])
+        ]).encoded
+        fixture.responseBody = XML(name: "pfpMessage", attributes: ["version": "1.6"], children: [
+            XML(name: "response", attributes: ["request-id": guid], children: [
+                XML(name: "status", attributes: ["disposition": "success"], children: [XML(name: "error-id", text: "0")]),
+                XML(name: tag + "Response", children: responseFields)
+            ])
+        ]).encoded
+        fixture.setRequestURL(account.endpoint)
+        fixture.setResponseURL(account.endpoint.absoluteString, code: 200, headerFields: ["Content-Type": "text/xml"])
+        var headers: [String: Any] = [
+            "Content-Type": "text/xml; charset=utf-8", "client-request-id": MSIDTestRequireValueSentinel.sentinel(),
+            "AppName": account.bundleId ?? "", "x-ms-mac-action": operation,
+            "x-ms-client-tenant-id": account.tenantId, "x-ms-client-replication-scope": account.replicationScope,
+            "x-ms-routing-hint": account.routingHint, "x-ms-client-tenant-country-code": account.countryCode
+        ]
+        headers["AppVersion"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        fixture.setRequestHeaders(headers)
+        MSIDTestURLSession.add(fixture)
+    }
+
     private func eeidEnhancedAccount() throws -> MSALNativeAuthMFAAccountRecord {
         var account = try eeidNotificationAccount()
         account.endpoint = try XCTUnwrap(URL(
