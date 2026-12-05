@@ -181,7 +181,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
                 XML(name: "azureObjectId", text: account.objectId), XML(name: "azureTenantId", text: account.tenantId),
                 XML(name: "groupKey", text: account.groupKey),
                 XML(name: "oathCode", text: try MSALNativeAuthSASProof.validation(secret: account.secret, counter: counter)),
-                XML(name: "phoneAppDetailId", text: account.id), XML(name: "username", text: account.username)
+                XML(name: "phoneAppDetailId", text: account.phoneAppDetailId), XML(name: "username", text: account.username)
             ])]),
             XML(name: "newDeviceToken", text: token),
             XML(name: "version", text: version), XML(name: "osVersion", text: osVersion)
@@ -189,7 +189,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         try requireSuccess(result, field: "deviceTokenChangeResult", operation: "CompleteDeviceTokenChangeV2")
         let results = try result.child("accountValidationResults").children
         guard results.count == 1, let entry = results.first, entry.name == "accountValidationResult",
-              try entry.value("phoneAppDetailId") == account.id, try entry.value("groupKey") == account.groupKey,
+              try entry.value("phoneAppDetailId") == account.phoneAppDetailId, try entry.value("groupKey") == account.groupKey,
               try identifier(entry, "azureTenantId") == account.tenantId.lowercased(),
               try identifier(entry, "azureObjectId") == account.objectId.lowercased(),
               try entry.value("username").caseInsensitiveCompare(account.username) == .orderedSame else { throw Failure.invalidResponse }
@@ -216,7 +216,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         let username = try requiredText(result, "username")
         let registrationId = try requiredText(result, "phoneAppDetailId")
         let groupKey = try requiredText(result, "groupKey")
-        guard registrationId == account.id, groupKey == account.groupKey,
+        guard registrationId == account.phoneAppDetailId, groupKey == account.groupKey,
               username.caseInsensitiveCompare(account.username) == .orderedSame else { throw Failure.invalidResponse }
         let discoveredEndpoint = try Route.phoneApp.url(requiredText(result, "padUrl"))
         let counter = try unsigned(result.value("oathCounter"))
@@ -232,7 +232,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
     }
 
     // swiftlint:disable:next function_body_length
-    func authentication(
+    func fetchAuthenticationChallenge(
         guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL
     ) async throws -> MSALNativeAuthSASAuthenticationResult {
         guard let guid = UUID(uuidString: guid)?.uuidString.lowercased() else { throw Failure.invalidSession }
@@ -259,7 +259,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         let serverCounter = try unsigned(result.value("oathCounter"))
         let dosPreventer = try requiredText(result, "dosPreventer")
         if let account {
-            guard registrationId == account.id, tenantId == account.tenantId.lowercased(),
+            guard registrationId == account.phoneAppDetailId, tenantId == account.tenantId.lowercased(),
                   objectId == account.objectId.lowercased() else { throw Failure.invalidResponse }
         }
         if let mode = info.attributes["mode"], mode != "standard" { throw Failure.unsupportedPolicy }
@@ -286,7 +286,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         )
     }
 
-    func pinValidation(
+    func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
     ) async throws {
@@ -352,7 +352,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         guard let hash = (Data(token.utf8) as NSData).msidSHA256(),
               let tokenDigest = (hash as NSData).msidHexString() else { throw Failure.invalidResponse }
         guard UUID(uuidString: stored.guid) != nil, stored.guid == challenge.guid,
-              stored.registrationId == challenge.registrationId, stored.registrationId == account.id,
+              stored.registrationId == challenge.registrationId, stored.registrationId == account.phoneAppDetailId,
               stored.tenantId == challenge.tenantId, stored.tenantId == account.tenantId.lowercased(),
               stored.objectId == challenge.objectId, stored.objectId == account.objectId.lowercased(),
               !stored.sasSessionId.isEmpty, stored.endpoint == endpoint,
@@ -385,7 +385,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         _ = try Route.phoneApp.url(account.endpoint.absoluteString)
         guard let bundleId = account.bundleId, try bundleId == nativeBundleId(),
               UUID(uuidString: account.tenantId) != nil, UUID(uuidString: account.objectId) != nil,
-              !account.id.isEmpty, !account.username.isEmpty, !account.groupKey.isEmpty else {
+              !account.phoneAppDetailId.isEmpty, !account.username.isEmpty, !account.groupKey.isEmpty else {
             throw Failure.serviceFailure(operation: "EEIDRegistrationBinding", code: "InvalidBinding")
         }
         try validateToken(account.activatedToken)

@@ -136,7 +136,7 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     ///   - endpoint: Validated challenge-retrieval destination.
     /// - Returns: Challenge identity, policy, routing metadata, and opaque context to retain for the decision.
     /// - Throws: Invalid or unsupported lookup data, an invalid response, or an operation error.
-    func authentication(
+    func fetchAuthenticationChallenge(
         guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL
     ) async throws -> MSALNativeAuthSASAuthenticationResult
 
@@ -148,7 +148,7 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     ///   - number: User-entered matching number.
     ///   - endpoint: Destination retained when the challenge was fetched.
     /// - Throws: Invalid number or challenge data, a rejected response, or an operation error.
-    func pinValidation(
+    func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
     ) async throws
