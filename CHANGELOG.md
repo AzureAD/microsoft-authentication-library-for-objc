@@ -1,4 +1,5 @@
 #TBD
+* Implement experimental MFA Keychain state storage with historical pending-enrollment snapshot decoding, independent of network clients.
 - Move experimental MFA endpoint resolution and routing-cache ownership from the manager to protocol-specific SAS clients, preserving captured operation destinations.
 - Align experimental MFA polling with Authenticator: group equivalent discovery requests, finish after the first positive discovery, and omit only recognized non-actionable details while retaining other failures.
 - Experimental MFA supports complete enhanced-push session projection without an initial SAS details request, with SAS fallback for incomplete data, server-provided expiration checks, and invalidation of sessions after registration replacement.
