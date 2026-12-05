@@ -133,7 +133,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL
     ) async throws {
         let snapshot = state.withValue { value in
-            value.calls.append(.startTokenChange(account.id, token, environment, endpoint))
+            value.calls.append(.startTokenChange(account.phoneAppDetailId, token, environment, endpoint))
             return value
         }
         try await snapshot.onStartTokenChange?(account)
@@ -144,7 +144,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL
     ) async throws {
         let snapshot = state.withValue { value in
-            value.calls.append(.completeTokenChange(account.id, token, counter, endpoint))
+            value.calls.append(.completeTokenChange(account.phoneAppDetailId, token, counter, endpoint))
             return value
         }
         try await snapshot.onCompleteTokenChange?()
@@ -155,24 +155,24 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL
     ) async throws -> MSALNativeAuthSASPendingAuthentication? {
         let result = state.withValue { value in
-            value.calls.append(.discover(account.id, previousToken, endpoint))
+            value.calls.append(.discover(account.phoneAppDetailId, previousToken, endpoint))
             return value.discoveries.isEmpty ? nil : value.discoveries.removeFirst()
         }
         return try mfaMockResult(result, operation: "checkForAuthentication")
     }
 
-    func authentication(
+    func fetchAuthenticationChallenge(
         guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL
     ) async throws -> MSALNativeAuthSASAuthenticationResult {
         let (result, callback) = state.withValue { value in
-            value.calls.append(.authentication(guid, token, account?.id, counter, endpoint))
+            value.calls.append(.authentication(guid, token, account?.phoneAppDetailId, counter, endpoint))
             return (value.authentications.isEmpty ? nil : value.authentications.removeFirst(), value.onAuthentication)
         }
         try await callback?()
         return try mfaMockResult(result, operation: "authentication")
     }
 
-    func pinValidation(
+    func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
     ) async throws {
@@ -181,7 +181,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             return value
         }
         try await snapshot.onDecision?()
-        try mfaMockResult(snapshot.pin, operation: "pinValidation")
+        try mfaMockResult(snapshot.pin, operation: "submitNumberMatchingResponse")
     }
 
     func authenticationResult(
