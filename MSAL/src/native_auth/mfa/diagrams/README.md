@@ -78,3 +78,9 @@ The host can explicitly submit again after a thrown failure, but not a confirmed
 Decision history is never written to Keychain. A new manager starts with an empty cache. Older snapshots' `completedSessionIds` are ignored on decode and disappear on the next successful state write; there is no eager migration write. Registration credentials and token-change markers remain persisted.
 
 The five-entry limit applies to duplicate metadata, not active session contexts. Existing object-identity and in-flight guards remain separate, so eviction never permits concurrent submission of a live session. Use one shared manager; this cache is not a cross-manager or cross-process lock. Host UI presentation deduplication remains the host's responsibility.
+
+## Remote-first Graph deletion and cancellation
+
+Deletion accepts only Graph HTTP 204 or 404 after response validation. The shared HTTP operation arbitrates its serialized completion callback and task cancellation under one lock, delivering at most one completion. If the validated success callback wins, Graph preserves that result through later cancellation. The manager records remote deletion, invalidates sessions and attempts local cleanup without a further cancellation check. SAS retains its post-response cancellation check.
+
+If cancellation wins before the callback, a later response cannot turn it into success. Local state remains, and the remote outcome may be unknown; sending DELETE alone is not confirmation. A caller-initiated retry can reconcile a 404. If accepted deletion is followed by a local storage failure, the same manager retains its in-memory deletion guard and retries only cleanup, without acquiring another token or sending another Graph request. No durable deletion marker or automatic retry is introduced.
