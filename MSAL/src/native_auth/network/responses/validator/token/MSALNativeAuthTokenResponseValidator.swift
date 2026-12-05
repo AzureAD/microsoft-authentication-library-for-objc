@@ -60,6 +60,11 @@ final class MSALNativeAuthTokenResponseValidator: MSALNativeAuthTokenResponseVal
             }
             return .success(tokenResponse)
         case .failure(let tokenResponseError):
+            let validationError = tokenResponseError as NSError
+            if validationError.domain == MSIDOAuthErrorDomain,
+               validationError.code == MSIDErrorCode.ageAssuranceTargetMismatch.rawValue {
+                return .error(.tokenValidationError(tokenResponseError))
+            }
             guard let tokenResponseError =
                     tokenResponseError as? MSALNativeAuthTokenResponseError else {
                 MSALNativeAuthLogger.logPII(

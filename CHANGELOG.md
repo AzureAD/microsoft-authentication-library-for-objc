@@ -1,5 +1,6 @@
 #TBD
 * Add experimental MFA internal error, Graph/SAS and storage contracts/models with fail-closed placeholders; preserve the public manager API as actor-based not-implemented stubs without orchestration, networking or persistence.
+* Align Native Auth receipt validation with IdentityCore's single ID-token representation; reject malformed supplied tokens before normalization and preserve validation before cache replacement.
 * Validate Native Auth responses against the original request targets before replacing cached accounts; expose terminal validation failures without retry or browser fallback.
 * Preserve cleared property-only claims and capability-merged additional info through the updated IdentityCore dependency. Receipt mismatches fail closed without automatic reacquisition; recovery guidance remains an SDK-owner release gate.
 * Report ID-token age-assurance receipt failures as MSALInternalErrorAgeAssuranceTargetMismatch, using the accompanying IdentityCore validation update. With no requested ID-token targets, accept only an absent/empty receipt or one +all/-all entry (case-insensitive); operations without an ID token remain valid. Explicit targets require an exact identity set.
