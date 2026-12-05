@@ -248,17 +248,20 @@ final class MSALNativeAuthCacheAccessorTest: XCTestCase {
         }
     }
 
-    func testCache_nonStringIdTokens_areNotTreatedAsAbsent() throws {
-        let rawTokens: [Any] = [NSNull(), 123, ["value": "token"]]
+    func testCache_whenIdTokenIsMalformed_shouldRejectBeforeEvictionOrWrite() {
+        let rawTokens: [Any] = ["", " \t\n", NSNull(), 123, true, [], ["value": "token"]]
         for rawToken in rawTokens {
             var json = MSALNativeAuthV2RequestProviderMock.successfulTokenResponseJson
             json["id_token"] = rawToken
-            let response = try MSALNativeAuthCIAMTokenResponse(jsonDictionary: json)
             let spy = makeCacheSpy()
             XCTAssertThrowsError(
-                try spy.cache(response, context: contextStub, msidConfiguration: parameters.msidConfiguration,
+                try spy.cache(MSALNativeAuthCIAMTokenResponse(jsonDictionary: json),
+                              context: contextStub, msidConfiguration: parameters.msidConfiguration,
                               claimsRequestJson: nil) { _, _ in true }
-            )
+            ) { error in
+                XCTAssertEqual((error as NSError).domain, MSIDOAuthErrorDomain)
+                XCTAssertEqual((error as NSError).code, MSIDErrorCode.ageAssuranceTargetMismatch.rawValue)
+            }
             XCTAssertEqual(spy.clearCallCount, 0)
             XCTAssertEqual(spy.saveCallCount, 0)
         }
