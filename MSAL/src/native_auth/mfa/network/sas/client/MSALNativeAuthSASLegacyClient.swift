@@ -39,6 +39,34 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
     private var counter: String { String(UInt64(Date().timeIntervalSince1970 / 30)) }
     private var osVersion: String { ProcessInfo.processInfo.operatingSystemVersionString }
     private let sendPhoneAppRequest: @Sendable (URLRequest) async throws -> Data
+    private let endpointCache = EndpointCache()
+
+    private final class EndpointCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var endpoints: [String: MSALNativeAuthSASEndpoints] = [:]
+        private var generations: [String: UUID] = [:]
+
+        func snapshot(for key: String) -> (endpoints: MSALNativeAuthSASEndpoints?, generation: UUID?) {
+            lock.lock()
+            defer { lock.unlock() }
+            return (endpoints[key], generations[key])
+        }
+
+        func store(_ value: MSALNativeAuthSASEndpoints, for key: String, generation: UUID?) {
+            lock.lock()
+            defer { lock.unlock() }
+            // An invalidated request may finish, but must not repopulate the cache.
+            guard generations[key] == generation else { return }
+            endpoints[key] = value
+        }
+
+        func invalidate(_ key: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            endpoints.removeValue(forKey: key)
+            generations[key] = UUID()
+        }
+    }
 
     init(sendPhoneAppRequest: @escaping @Sendable (URLRequest) async throws -> Data = { request in
         try await MSALNativeAuthMFAHttpRequest.send(
@@ -82,6 +110,23 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
 
     func endpoint(for scope: String, in endpoints: MSALNativeAuthSASEndpoints) throws -> URL {
         try MSALNativeAuthMFAEndpoint.phoneApp(endpoints.endpoints[scope] ?? endpoints.defaultURL)
+    }
+
+    func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
+        let key = account.endpoint.absoluteString
+        let snapshot = endpointCache.snapshot(for: key)
+        if let endpoints = snapshot.endpoints {
+            return try endpoint(for: account.replicationScope, in: endpoints)
+        }
+        guard !account.replicationScope.isEmpty else { return account.endpoint }
+        let endpoints = try await getEndpoints(endpoint: account.endpoint)
+        let selected = try endpoint(for: account.replicationScope, in: endpoints)
+        endpointCache.store(endpoints, for: key, generation: snapshot.generation)
+        return selected
+    }
+
+    func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord) {
+        endpointCache.invalidate(account.endpoint.absoluteString)
     }
 
     func authenticationChallenge(

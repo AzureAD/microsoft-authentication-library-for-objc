@@ -3363,6 +3363,116 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
     }
 
+    func testLegacyEndpointResolution_whenScoped_shouldCacheByExactURLAndInvalidateOnlyThatKey() async throws {
+        var account = try XCTUnwrap(self.account)
+        account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let response = legacyEndpointsFixture()
+        let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+            requests.withValue { $0.append(request) }
+            return response
+        })
+        let bypass = try await client.resolveEndpoint(for: account)
+        XCTAssertEqual(bypass, account.endpoint)
+        XCTAssertTrue(requests.snapshot.isEmpty)
+
+        account.replicationScope = "scope"
+        let selected = try await client.resolveEndpoint(for: account)
+        XCTAssertEqual(selected.absoluteString, "https://routed.microsoft.com/pad")
+        let cached = try await client.resolveEndpoint(for: account)
+        XCTAssertEqual(cached, selected)
+        account.replicationScope = ""
+        let cachedDefault = try await client.resolveEndpoint(for: account)
+        XCTAssertEqual(cachedDefault.absoluteString, "https://default.microsoft.com/pad")
+        XCTAssertEqual(requests.snapshot.count, 1)
+
+        var other = account
+        other.replicationScope = "scope"
+        other.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/mac/MobileAppCommunicator.svc"))
+        let otherRoute = try await client.resolveEndpoint(for: other)
+        XCTAssertEqual(otherRoute, selected)
+        client.invalidateEndpoints(for: account)
+        let stillCached = try await client.resolveEndpoint(for: other)
+        XCTAssertEqual(stillCached, selected)
+        XCTAssertEqual(requests.snapshot.count, 2)
+        account.replicationScope = "scope"
+        let reloaded = try await client.resolveEndpoint(for: account)
+        XCTAssertEqual(reloaded, selected)
+        XCTAssertEqual(requests.snapshot.map(\.url), [account.endpoint, other.endpoint, account.endpoint])
+        XCTAssertTrue(requests.snapshot.allSatisfy {
+            $0.value(forHTTPHeaderField: "x-ms-mac-action") == "PhoneAppGetEndpoints"
+        })
+    }
+
+    func testLegacyEndpointResolution_whenInvalidatedDuringDiscovery_shouldNotCacheLateResponse() async throws {
+        var account = try XCTUnwrap(self.account)
+        account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        account.replicationScope = "scope"
+        let capturedAccount = account
+        let started = expectation(description: "Endpoint discovery started")
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let response = legacyEndpointsFixture()
+        let count = MSALNativeAuthMFAMockState<Int>(0)
+        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in
+            let requestNumber = count.withValue { value in
+                value += 1
+                return value
+            }
+            if requestNumber == 1 {
+                started.fulfill()
+                var iterator = release.stream.makeAsyncIterator()
+                _ = await iterator.next()
+            }
+            return response
+        })
+        let discovery = Task { try await client.resolveEndpoint(for: capturedAccount) }
+        await fulfillment(of: [started], timeout: 1)
+        client.invalidateEndpoints(for: account)
+        release.continuation.yield(())
+        let first = try await discovery.value
+        let second = try await client.resolveEndpoint(for: account)
+        let third = try await client.resolveEndpoint(for: account)
+
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(second, third)
+        XCTAssertEqual(count.snapshot, 2)
+    }
+
+    func testLegacyEndpointResolution_whenSelectedEndpointInvalid_shouldNotCacheResponse() async throws {
+        var account = try XCTUnwrap(self.account)
+        account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        account.replicationScope = "scope"
+        let invalid = legacyEndpointsFixture(routed: "https://untrusted.example/pad")
+        let valid = legacyEndpointsFixture()
+        let count = MSALNativeAuthMFAMockState<Int>(0)
+        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in
+            let requestNumber = count.withValue { value in
+                value += 1
+                return value
+            }
+            return requestNumber == 1 ? invalid : valid
+        })
+        do {
+            _ = try await client.resolveEndpoint(for: account)
+            XCTFail("An untrusted discovered endpoint must fail")
+        } catch {
+            XCTAssertEqual(error as? Failure, .untrustedEndpoint)
+        }
+        let endpoint = try await client.resolveEndpoint(for: account)
+        XCTAssertEqual(endpoint.absoluteString, "https://routed.microsoft.com/pad")
+        XCTAssertEqual(count.snapshot, 2)
+    }
+
+    private func legacyEndpointsFixture(routed: String = "https://routed.microsoft.com/pad") -> Data {
+        Data("""
+        <pfpMessage><response><status disposition="success"/><phoneAppGetEndpointsResponse>
+        <version>1</version><defaultUrl>https://default.microsoft.com/pad</defaultUrl><endpoints>
+        <endpoint><url>\(routed)</url><replicationScopes>scope</replicationScopes></endpoint>
+        </endpoints></phoneAppGetEndpointsResponse></response></pfpMessage>
+        """.utf8)
+    }
+
     func testLegacyPendingDiscovery_whenKnownEmptyResults_shouldContinueButOtherCodesThrow() async throws {
         let account = try XCTUnwrap(self.account)
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
