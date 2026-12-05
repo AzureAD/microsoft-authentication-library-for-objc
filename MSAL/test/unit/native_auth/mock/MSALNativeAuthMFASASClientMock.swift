@@ -62,6 +62,8 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         var pin: Result<MSALNativeAuthMFADecision, Error>?
         var decision: Result<Void, Error>?
         var endpoints: Result<MSALNativeAuthSASEndpoints, Error>?
+        var sharePendingQueries = false
+        var suppressedPendingError: MSALNativeAuthMFAError.Reason?
         var onActivate: (@Sendable () async throws -> Void)?
         var onConfirmActivation: (@Sendable () async throws -> Void)?
         var onValidateDeviceToken: (@Sendable () async throws -> Void)?
@@ -174,6 +176,17 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         }
         try await callback?()
         return try mfaMockResult(result, operation: "authentication")
+    }
+
+    func canSharePendingAuthenticationQuery(
+        _ account: MSALNativeAuthMFAAccountRecord, with other: MSALNativeAuthMFAAccountRecord
+    ) -> Bool {
+        state.snapshot.sharePendingQueries
+    }
+
+    func shouldSuppressPendingAuthenticationError(_ error: Error) -> Bool {
+        guard let reason = error as? MSALNativeAuthMFAError.Reason else { return false }
+        return state.snapshot.suppressedPendingError == reason
     }
 
     func authenticationChallenge(

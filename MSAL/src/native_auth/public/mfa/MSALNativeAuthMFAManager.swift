@@ -139,6 +139,7 @@ public actor MSALNativeAuthMFAManager {
 
     /// Internal rollout gate; disabling the fast path retains SAS details retrieval.
     private let enhancedPushEnabled: Bool
+    private let pendingNotificationParityEnabled: Bool
 
     private let now: @Sendable () -> Date
 
@@ -194,6 +195,7 @@ public actor MSALNativeAuthMFAManager {
         storage = MSALNativeAuthMFAKeychain()
         deviceNameProvider = { MSIDDeviceId.deviceHardwareType() }
         enhancedPushEnabled = true
+        pendingNotificationParityEnabled = true
         now = { Date() }
         waitForEnrollmentValidationGracePeriod = { try await Task.sleep(for: .seconds(1)) }
         onValidationWaitStarted = nil
@@ -212,6 +214,7 @@ public actor MSALNativeAuthMFAManager {
             try MSALNativeAuthMFAGraphDeletionRequest(account: $0)
         },
         enhancedPushEnabled: Bool = true,
+        pendingNotificationParityEnabled: Bool = true,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.sasClient = sasClient
@@ -221,6 +224,7 @@ public actor MSALNativeAuthMFAManager {
         self.onValidationWaitStarted = onValidationWaitStarted
         self.graphRequestFactory = graphRequestFactory
         self.enhancedPushEnabled = enhancedPushEnabled
+        self.pendingNotificationParityEnabled = pendingNotificationParityEnabled
         self.now = now
     }
 
@@ -283,12 +287,15 @@ public actor MSALNativeAuthMFAManager {
         }
     }
 
-    /// Retrieves pending sign-in requests. An empty array means there are no pending requests.
-    /// Returns sessions deduplicated by GUID. No accounts means no service calls.
-    /// Throws if any account check or fetch fails, rather than returning partial results.
+    /// Checks for pending sign-in requests, returning at most one actionable session per call.
+    /// Equivalent discovery requests are checked once. No accounts means no service calls.
+    /// Stops after the first positive discovery, including when its details identify an unsupported or expired request.
+    /// An empty array means this pass found no actionable session, not that every registration has no pending work.
+    /// Recognized no-work discovery responses continue to the next query. Other discovery failures throw.
+    /// Protocol-classified expired details and unsupported policy return an empty array; cancellation, transport,
+    /// storage, malformed data and identity/endpoint binding failures still throw. No automatic retry is performed.
     /// The host owns presentation and passes the original returned session to `respond`.
-    /// Every returned session supports both approval and denial. Unsupported policy throws rather than returning
-    /// a deny-only session or partial results. The manager still validates each submitted action.
+    /// Every returned session supports both approval and denial. The manager still validates each submitted action.
     public func pullPendingNotifications() async throws -> [MSALNativeAuthMFAAuthSession] {
         try await withErrorMapping { manager in
             try await manager.fetchPendingSessions()
@@ -846,21 +853,29 @@ public actor MSALNativeAuthMFAManager {
         return []
     }
 
-    /// Discovers pending challenges across local registrations and fetches their authoritative session details.
+    /// Checks distinct discovery requests until the first positive result, then processes only that result.
     ///
     /// Matches discovery results to registration identity and rechecks availability across suspension points.
-    /// - Returns: Sessions deduplicated by challenge identifier; an empty array when no challenges are pending.
+    /// - Returns: At most one session, or no session for recognized no-work/unsupported details.
     /// - Throws: Unavailable or mismatched registrations, invalid sessions, routing, network, storage, or cancellation errors.
     // swiftlint:disable:next function_body_length
     private func fetchPendingSessions() async throws -> [MSALNativeAuthMFAAuthSession] {
         let storedState = try loadState()
         var pendingSessions: [MSALNativeAuthMFAAuthSession] = []
+        var checkedQueries: [(account: MSALNativeAuthMFAAccountRecord, endpoint: URL)] = []
 
         for account in storedState.accounts {
+            try Task.checkCancellation()
             try ensureRegistrationAvailable(account.phoneAppDetailId)
             let registrationGeneration = registrationGenerations[account.phoneAppDetailId]
             let requestEndpoint = try await resolveEndpoint(account)
             try ensureRegistrationAvailable(account.phoneAppDetailId)
+            if pendingNotificationParityEnabled, checkedQueries.contains(where: {
+                $0.endpoint == requestEndpoint && sasClient.canSharePendingAuthenticationQuery(account, with: $0.account)
+            }) {
+                continue
+            }
+            checkedQueries.append((account, requestEndpoint))
 
             let pendingAuthentication = try await sasClient.checkForAuthentication(
                 account: account,
@@ -884,12 +899,27 @@ public actor MSALNativeAuthMFAManager {
                 throw Failure.unknownAccount
             }
 
-            let session = try await fetchAuthSession(
-                guid: pendingAuthentication.guid,
-                endpoint: pendingAuthentication.endpoint,
-                account: matchingAccount,
-                counter: pendingAuthentication.counter
-            )
+            let session: MSALNativeAuthMFAAuthSession
+            do {
+                session = try await fetchAuthSession(
+                    guid: pendingAuthentication.guid,
+                    endpoint: pendingAuthentication.endpoint,
+                    account: matchingAccount,
+                    counter: pendingAuthentication.counter
+                )
+            } catch {
+                try Task.checkCancellation()
+                guard pendingNotificationParityEnabled,
+                      (error as? Failure) == .unsupportedPolicy || sasClient.shouldSuppressPendingAuthenticationError(error) else {
+                    throw error
+                }
+                MSALNativeAuthLogger.log(level: .info, context: nil, format: "MFA polling found no supported active session")
+                return []
+            }
+            try Task.checkCancellation()
+            if pendingNotificationParityEnabled {
+                return [session]
+            }
             if !pendingSessions.contains(where: { $0.guid == session.guid }) {
                 pendingSessions.append(session)
             }

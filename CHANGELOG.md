@@ -1,4 +1,5 @@
 #TBD
+- Align experimental MFA polling with Authenticator: group equivalent discovery requests, finish after the first positive discovery, and omit only recognized non-actionable details while retaining other failures.
 - Experimental MFA supports complete enhanced-push session projection without an initial SAS details request, with SAS fallback for incomplete data, server-provided expiration checks, and invalidation of sessions after registration replacement.
 * Broaden experimental MFA `.denied` to include a confirmed wrong matching number, following Authenticator; complete the local session without an extra denial request. Hosts must no longer assume `.denied` means the user explicitly selected Deny.
 * Replace experimental MFA persisted decision markers with an Authenticator-style five-entry in-memory session cache; retain concurrent-submission guards, allow explicit resubmission after errors, and ignore legacy decision IDs on decode.

@@ -136,6 +136,18 @@ internal protocol MSALNativeAuthSASClient: Sendable {
         account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL
     ) async throws -> MSALNativeAuthSASPendingAuthentication?
 
+    /// Whether two registrations produce equivalent discovery requests at the same destination.
+    /// The manager separately compares exact URLs and supplies the same previous token for the whole pass.
+    /// Implementations must compare all remaining wire inputs, including credentials and routing metadata.
+    func canSharePendingAuthenticationQuery(
+        _ account: MSALNativeAuthMFAAccountRecord, with other: MSALNativeAuthMFAAccountRecord
+    ) -> Bool
+
+    /// Classifies only protocol-specific auth-details failures that end a polling pass without a session.
+    /// Must not suppress transport, cancellation, malformed responses, or account/endpoint binding failures.
+    /// This classification is not used for push processing or authentication decisions.
+    func shouldSuppressPendingAuthenticationError(_ error: Error) -> Bool
+
     /// Fetches authoritative challenge details for account binding and decision submission.
     /// - Parameters:
     ///   - guid: Expected challenge identifier; empty lookup is permitted only when supported by the SAS protocol.
@@ -196,6 +208,16 @@ internal protocol MSALNativeAuthSASClient: Sendable {
 }
 
 internal extension MSALNativeAuthSASClient {
+    func canSharePendingAuthenticationQuery(
+        _ account: MSALNativeAuthMFAAccountRecord, with other: MSALNativeAuthMFAAccountRecord
+    ) -> Bool {
+        false
+    }
+
+    func shouldSuppressPendingAuthenticationError(_ error: Error) -> Bool {
+        false
+    }
+
     func authenticationChallenge(
         from fields: [String: String], guid: String, token: String,
         accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
