@@ -483,6 +483,8 @@ public actor MSALNativeAuthMFAManager {
         }
 
         var firstFailure: Error?
+        // For simplicity, we currently support one account per V2 validation cycle.
+        // Unlike this implementation, Authenticator's SDK batches accounts with compatible routing.
         for account in accountsToUpdate {
             guard try loadState().currentToken == deviceToken else {
                 throw Failure.operationInProgress
