@@ -156,6 +156,163 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    func testNotificationFields_whenEnhanced_shouldRetainContextAndIgnoreEnhancedFieldsOnValidation() throws {
+        let payload = enhancedPushFields()
+        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(payload), payload)
+        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(["data": payload]), payload)
+        let invalidValues: [Any] = [NSNull(), 7, String(repeating: "a", count: 4097)]
+        for key in ["userObjectId", "expiration", "mode", "firstEntropyChallenge", "sasSessionId", "userCredentialPolicy"] {
+            for invalid in invalidValues {
+                let auth: [AnyHashable: Any] = ["type": "auth", key: invalid]
+                XCTAssertThrowsError(try MSALNativeAuthMFANotification.fields(auth))
+                let validation: [AnyHashable: Any] = ["type": "validate", key: invalid]
+                XCTAssertEqual(try MSALNativeAuthMFANotification.fields(validation), ["type": "validate"])
+            }
+        }
+    }
+
+    func testEnhancedChallenge_whenBoundByPhoneAppDetailId_shouldUseAccountAndNonblankRouting() throws {
+        var account = try XCTUnwrap(self.account)
+        account.replicationScope = "stored-scope"
+        account.routingHint = "stored-hint"
+        account.countryCode = "stored-country"
+        account.dosPreventer = "stored-dos"
+        var fields = enhancedPushFields()
+        fields["phoneAppDetailId"] = account.phoneAppDetailId.uppercased()
+        fields["groupKey"] = "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
+        fields["userObjectId"] = String(repeating: "0", count: 64)
+        fields["mode"] = "sTaNdArD"
+        fields["pinChangeRequired"] = "FaLsE"
+        fields["oathTokenEnabled"] = "TrUe"
+        fields["replicationScope"] = "new-scope"
+        fields["routingHint"] = " \n"
+        fields["countryCode"] = ""
+        fields["dosPreventer"] = "new-dos"
+
+        let result = try XCTUnwrap(MSALNativeAuthMFANotification.enhancedChallenge(
+            from: fields, guid: guid, accounts: [account]
+        ))
+
+        XCTAssertEqual(result.account.phoneAppDetailId, account.phoneAppDetailId)
+        XCTAssertEqual(result.expiresAt, Date(timeIntervalSince1970: 4_000_000_000))
+        XCTAssertEqual(result.counter, 7)
+        XCTAssertFalse(result.requiresNumberMatching)
+        XCTAssertEqual(result.replicationScope, "new-scope")
+        XCTAssertEqual(result.routingHint, account.routingHint)
+        XCTAssertEqual(result.countryCode, account.countryCode)
+        XCTAssertEqual(result.dosPreventer, "new-dos")
+    }
+
+    func testEnhancedChallenge_whenBoundByHashAndGroup_shouldUseExactObjectIdUTF8AndRejectAADGroup() throws {
+        var account = try XCTUnwrap(self.account)
+        var fields = enhancedPushFields()
+        fields["phoneAppDetailId"] = nil
+        fields["groupKey"] = account.groupKey.uppercased()
+        fields["userObjectId"] = fields["userObjectId"]?.uppercased()
+        let matched = try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account])
+        XCTAssertEqual(matched?.account.phoneAppDetailId, account.phoneAppDetailId)
+
+        account.objectId = account.objectId.uppercased()
+        XCTAssertNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        fields["userObjectId"] = "575ae2e1ef8f184fdc9524d017714622c33faad6fbd31da6a20918744c0aeb44"
+        XCTAssertNotNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+
+        fields["groupKey"] = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        account.groupKey = "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
+        XCTAssertNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+    }
+
+    func testEnhancedChallenge_whenIncompleteOrUnmatched_shouldRequestFetchFallback() throws {
+        let account = try XCTUnwrap(self.account)
+        for key in ["guid", "url", "expiration", "userObjectId", "mode", "pinChangeRequired", "userCanChangePin",
+                    "pinRetries", "fraudAllowed", "fraudBlock", "oathTokenEnabled", "oathCounter"] {
+            var fields = enhancedPushFields()
+            fields[key] = nil
+            XCTAssertNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        }
+        var fields = enhancedPushFields()
+        fields["userObjectId"] = " \n"
+        XCTAssertNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        XCTAssertNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: enhancedPushFields(), guid: guid, accounts: []))
+        fields = enhancedPushFields()
+        fields["phoneAppDetailId"] = "unmatched"
+        fields["groupKey"] = "unmatched"
+        XCTAssertNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+    }
+
+    func testEnhancedChallenge_whenIdentityMalformedOrAmbiguous_shouldReject() throws {
+        let account = try XCTUnwrap(self.account)
+        for (key, value) in [("userObjectId", account.objectId), ("userObjectId", String(repeating: "z", count: 64)),
+                             ("guid", "not-a-guid"), ("tenantId", "different-tenant")] {
+            var fields = enhancedPushFields()
+            fields[key] = value
+            XCTAssertThrowsError(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        }
+        XCTAssertThrowsError(try MSALNativeAuthMFANotification.enhancedChallenge(
+            from: enhancedPushFields(), guid: guid, accounts: [account, account]
+        ))
+    }
+
+    func testEnhancedChallenge_whenNumericBoundsExceeded_shouldRejectWithoutChangingExpirySemantics() throws {
+        let account = try XCTUnwrap(self.account)
+        for (key, value) in [("expiration", "-1"), ("expiration", "18446744073709551616"),
+                             ("oathCounter", "-1"), ("oathCounter", "18446744073709551616"),
+                             ("pinRetries", "-2147483649"), ("pinRetries", "2147483648")] {
+            var fields = enhancedPushFields()
+            fields[key] = value
+            XCTAssertThrowsError(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        }
+        var fields = enhancedPushFields()
+        fields["expiration"] = "0"
+        fields["oathCounter"] = "18446744073709551615"
+        fields["pinRetries"] = "-2147483648"
+        let result = try XCTUnwrap(MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        XCTAssertEqual(result.expiresAt, Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(result.counter, UInt64.max)
+    }
+
+    func testEnhancedChallenge_whenUnsupportedPolicyPresent_shouldNeverDowngradeToFetch() throws {
+        let account = try XCTUnwrap(self.account)
+        for (key, value) in [("mode", "pIn"), ("mode", "voiceprint"), ("mode", "unknown"),
+                             ("pinChangeRequired", "true"), ("returnLocationData", "true"),
+                             ("isSilent", "true"), ("isAppLockRequired", "true"),
+                             ("fraudAllowed", "yes"), ("oathTokenEnabled", "no"), ("userCredentialPolicy", "not-base64")] {
+            for incomplete in [false, true] {
+                var fields = enhancedPushFields()
+                fields[key] = value
+                if incomplete { fields["expiration"] = nil }
+                XCTAssertThrowsError(try MSALNativeAuthMFANotification.enhancedChallenge(
+                    from: fields, guid: guid, accounts: [account]
+                )) {
+                    XCTAssertEqual($0 as? Failure, .unsupportedPolicy)
+                }
+            }
+        }
+    }
+
+    func testEnhancedChallenge_whenNumberMatchingOrEEIDPolicyPresent_shouldDecodeWithoutWideningLegacy() throws {
+        let account = try XCTUnwrap(self.account)
+        var fields = enhancedPushFields()
+        fields["firstEntropyChallenge"] = "10"
+        XCTAssertThrowsError(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        fields["secondEntropyChallenge"] = "20"
+        fields["thirdEntropyChallenge"] = "30"
+        XCTAssertTrue(try XCTUnwrap(MSALNativeAuthMFANotification.enhancedChallenge(
+            from: fields, guid: guid, accounts: [account]
+        )).requiresNumberMatching)
+
+        fields = enhancedPushFields()
+        fields["userCredentialPolicy"] = Data([0x12, 0x04, 0x10, 0x01, 0x28, 0x02]).base64EncodedString()
+        XCTAssertTrue(try XCTUnwrap(MSALNativeAuthMFANotification.enhancedChallenge(
+            from: fields, guid: guid, accounts: [account]
+        )).requiresNumberMatching)
+        fields["userCredentialPolicy"] = Data([0x12, 0x00]).base64EncodedString()
+        XCTAssertThrowsError(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        XCTAssertNotNil(try MSALNativeAuthMFANotification.enhancedChallenge(
+            from: fields, guid: guid, accounts: [account], allowsDeviceBasedPush: true
+        ))
+    }
+
     func testAccountRecord_whenDecodingExistingStorage_shouldPreserveIDKeyOnRoundTrip() throws {
         let legacyRecord: [String: String] = [
             "id": "registration-one", "name": "Test account", "username": "user@example.test",
@@ -3204,6 +3361,21 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(graph.state.snapshot.tokens.isEmpty)
         XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
+    }
+
+    private func enhancedPushFields() -> [String: String] {
+        [
+            "type": "auth", "guid": guid, "url": "https://sas.microsoft.com/pad",
+            "expiration": "4000000000", "userObjectId": "a83b6af711edf339cc1aef28ee798c11206babce931921301dd2bd0f9f721426",
+            "phoneAppDetailId": "registration-one", "groupKey": "unit-test-group",
+            "tenantId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            "mode": "standard", "pinChangeRequired": "false", "userCanChangePin": "false", "pinRetries": "0",
+            "fraudAllowed": "false", "fraudBlock": "false", "oathTokenEnabled": "true", "oathCounter": "7",
+            "firstEntropyChallenge": "", "secondEntropyChallenge": "", "thirdEntropyChallenge": "",
+            "sasSessionId": "test-sas-session", "userCredentialPolicy": "", "returnLocationData": "false",
+            "isAppLockRequired": "false", "isSilent": "false", "authDetails": "{}", "endpointMapVersion": "1",
+            "replicationScope": "", "routingHint": "", "countryCode": "", "dosPreventer": ""
+        ]
     }
 
     private func configureSerializedGraph(
