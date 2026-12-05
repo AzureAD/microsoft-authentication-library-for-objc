@@ -47,6 +47,15 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         throw Failure.sasClientUnavailable
     }
 
+    func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
+        try Task.checkCancellation()
+        throw Failure.sasClientUnavailable
+    }
+
+    func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord) {
+        // This unavailable placeholder has no routing state.
+    }
+
     func activate(input: MSALNativeAuthMFAActivation, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
         try Task.checkCancellation()
         throw Failure.sasClientUnavailable
