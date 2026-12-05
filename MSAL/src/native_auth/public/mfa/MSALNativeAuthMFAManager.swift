@@ -209,7 +209,9 @@ public actor MSALNativeAuthMFAManager {
     /// A missing validation push can leave this call pending until cancellation. Overlapping updates are rejected,
     /// not queued, even if a newer token arrives; the latest token is saved without starting another SAS request.
     /// Success requires validation and local persistence for every account needing an update.
-    /// Failure or cancellation stops remaining work without rolling back completed accounts; the token may already be stored.
+    /// Reported account failures do not stop remaining accounts; the first failure is thrown after processing finishes.
+    /// Completed accounts remain saved. Cancellation or a newer token stops remaining work without rolling back successes.
+    /// After reported failures, a later explicit call can retry unconfirmed registrations on the same manager.
     /// After a process restart, supply the latest APNs token again to start fresh updates for unconfirmed registrations.
     /// A fresh update replaces the persisted attempt marker; it does not resume the previous validation callback.
     /// The marker binds local completion to the current attempt rather than blocking retries across process restarts.
@@ -454,12 +456,12 @@ public actor MSALNativeAuthMFAManager {
 
     /// Persists the current APNs token and updates affected registrations sequentially through validation callbacks.
     ///
-    /// The token is saved before conflict checks. Durable attempt markers prevent replay after uncertain outcomes;
-    /// unsettled validation state can outlive cancellation of this call.
+    /// The token is saved before conflict checks. Account failures are reported after processing the remaining accounts;
+    /// unsettled validation state can outlive cancellation, but not a reported request failure.
     /// - Parameters:
     ///   - data: Raw APNs device-token bytes.
     ///   - environment: APNs environment used to encode and register the token.
-    /// - Throws: Invalid token, conflicting work, uncertain prior outcome, validation, network, storage, or cancellation errors.
+    /// - Throws: Invalid token, conflicting work, the first account failure, storage, or cancellation errors.
     // swiftlint:disable:next function_body_length
     private func updateDeviceToken(_ data: Data, environment: MSALNativeAuthMFAAPNsEnvironment) async throws {
         var storedState = try loadState()
@@ -480,62 +482,102 @@ public actor MSALNativeAuthMFAManager {
             account.activatedToken != deviceToken || storedState.tokenChangeAttempts?[account.phoneAppDetailId] != nil
         }
 
+        var firstFailure: Error?
         for account in accountsToUpdate {
-            try ensureRegistrationAvailable(account.phoneAppDetailId)
-            var pendingState = try loadState()
-            guard pendingState.currentToken == deviceToken else {
-                throw Failure.operationInProgress
-            }
-
-            guard !account.phoneAppDetailId.isEmpty else {
-                throw Failure.invalidResponse
-            }
-
-            guard !account.secret.isEmpty else {
-                throw Failure.missingSecretKey
-            }
-
-            let requestEndpoint = try await resolveEndpoint(account)
             guard try loadState().currentToken == deviceToken else {
                 throw Failure.operationInProgress
             }
 
-            // Replace an abandoned marker before sending; live validation state still prevents overlapping attempts.
-            let attemptId = UUID()
-            pendingState = try loadState()
-            var tokenChangeAttempts = pendingState.tokenChangeAttempts ?? [:]
-            tokenChangeAttempts[account.phoneAppDetailId] = MSALNativeAuthMFATokenChangeAttempt(id: attemptId, token: deviceToken)
-            pendingState.tokenChangeAttempts = tokenChangeAttempts
-            try saveState(pendingState)
-
-            deviceTokenValidationState = DeviceTokenValidationState(
-                id: attemptId,
-                token: deviceToken,
-                scenario: .tokenChange,
-                account: account,
-                completion: .pending
-            )
-            defer {
-                if deviceTokenValidationState?.id == attemptId {
-                    if case .completed? = deviceTokenValidationState?.completion {
-                        deviceTokenValidationState = nil
-                    } else {
-                        deviceTokenValidationState?.completion = nil
-                    }
+            do {
+                try await updateDeviceToken(for: account, token: deviceToken, environment: environment)
+            } catch {
+                if error is CancellationError || Task.isCancelled {
+                    throw CancellationError()
+                }
+                if firstFailure == nil {
+                    firstFailure = error
                 }
             }
 
-            try await sasClient.startDeviceTokenChange(
-                account: account,
-                token: deviceToken,
-                environment: environment,
-                endpoint: requestEndpoint
-            )
-            _ = try await waitForValidation(attemptId)
-
             guard try loadState().currentToken == deviceToken else {
                 throw Failure.operationInProgress
             }
+        }
+
+        if let firstFailure {
+            throw firstFailure
+        }
+    }
+
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    private func updateDeviceToken(
+        for account: MSALNativeAuthMFAAccountRecord,
+        token: String,
+        environment: MSALNativeAuthMFAAPNsEnvironment
+    ) async throws {
+        try ensureRegistrationAvailable(account.phoneAppDetailId)
+        guard !account.phoneAppDetailId.isEmpty else {
+            throw Failure.invalidResponse
+        }
+        guard !account.secret.isEmpty else {
+            throw Failure.missingSecretKey
+        }
+
+        let requestEndpoint = try await resolveEndpoint(account)
+        var pendingState = try loadState()
+        guard pendingState.currentToken == token else {
+            throw Failure.operationInProgress
+        }
+
+        // Replace a failed or abandoned marker; live validation state still prevents overlapping attempts.
+        let attemptId = UUID()
+        var tokenChangeAttempts = pendingState.tokenChangeAttempts ?? [:]
+        tokenChangeAttempts[account.phoneAppDetailId] = MSALNativeAuthMFATokenChangeAttempt(id: attemptId, token: token)
+        pendingState.tokenChangeAttempts = tokenChangeAttempts
+        try saveState(pendingState)
+
+        deviceTokenValidationState = DeviceTokenValidationState(
+            id: attemptId,
+            token: token,
+            scenario: .tokenChange,
+            account: account,
+            completion: .pending
+        )
+        var preservePendingValidation = false
+        defer {
+            if deviceTokenValidationState?.id == attemptId {
+                if case .completed? = deviceTokenValidationState?.completion {
+                    deviceTokenValidationState = nil
+                } else if preservePendingValidation {
+                    deviceTokenValidationState?.completion = nil
+                } else {
+                    deviceTokenValidationState = nil
+                }
+            }
+        }
+
+        do {
+            do {
+                try await sasClient.startDeviceTokenChange(
+                    account: account,
+                    token: token,
+                    environment: environment,
+                    endpoint: requestEndpoint
+                )
+            } catch {
+                if error is CancellationError || Task.isCancelled {
+                    throw CancellationError()
+                }
+                // An early callback already owns Complete; let it settle before installing the next account's handler.
+                if deviceTokenValidationState?.isProcessingNotification == true {
+                    _ = try await waitForValidation(attemptId)
+                }
+                throw error
+            }
+            _ = try await waitForValidation(attemptId)
+        } catch {
+            preservePendingValidation = error is CancellationError || Task.isCancelled
+            throw error
         }
     }
 

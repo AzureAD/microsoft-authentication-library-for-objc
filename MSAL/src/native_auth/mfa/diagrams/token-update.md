@@ -33,6 +33,48 @@ sequenceDiagram
 
 Validation can also finish before the start request returns. The manager retains that early result and consumes it after the start succeeds.
 
+## Reported failures do not block remaining accounts
+
+Start or Complete failures are recorded while processing continues sequentially for the remaining registrations. Successful account updates stay saved. After processing finishes, the manager releases the busy state and throws the first account error; it does not return success for a partially failed update.
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant SDK as MFA Manager
+    participant SAS
+
+    App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
+    SDK->>SDK: Save latest token A
+    SDK->>SAS: Start for account 1
+    alt Start reports failure
+        SAS-->>SDK: Error
+    else Start succeeds, Complete reports failure
+        SAS-->>SDK: Start success
+        App->>SDK: Forward validation push
+        SDK->>SAS: Complete for account 1
+        SAS-->>SDK: Error
+        SDK-->>App: handlePushNotification throws
+    end
+    SDK->>SDK: Record error and release account 1 callback state
+    SDK->>SAS: Start for account 2
+    SAS-->>SDK: Start success
+    App->>SDK: Forward validation push
+    SDK->>SAS: Complete for account 2
+    SAS-->>SDK: Success
+    SDK->>SDK: Save confirmed account 2 token A
+    SDK-->>App: handlePushNotification returns []
+    SDK->>SDK: Release busy state
+    SDK-->>App: updatePushRegistration throws first account error
+```
+
+A later explicit call on the same manager can retry unconfirmed registrations; already confirmed registrations are skipped. There is no automatic retry queue. Failed attempt markers remain until a fresh attempt replaces them or a confirmed update removes them.
+
+If an early validation callback is already executing Complete when Start reports failure, the manager waits for that callback to settle before advancing. This preserves confirmed updates and prevents overlapping callback ownership or duplicate Complete requests.
+
+Local storage errors are also reported, not suppressed. If Complete succeeds but saving fails, the account remains locally unconfirmed and may be retried on a later call. This policy follows Authenticator's reported-failure recovery, not a guarantee that the server rolled back: safe repeated requests and rejection of stale pushes still depend on SAS.
+
+Cancellation and a newer supplied token stop remaining work instead of being collected as ordinary account failures. Successful Start without a push still waits indefinitely; it is not a reported failure.
+
 ## Cancellation ends the wait, not the pending attempt
 
 ```mermaid
@@ -76,4 +118,4 @@ B is not automatically queued. A later explicit call can attempt B after A settl
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `updateDeviceToken`, `processNotification`, `waitForValidation`, `persistConfirmedTokenChange`.
 - [SAS operations](../network/sas/client/MSALNativeAuthSASClient.swift): `startDeviceTokenChange`, `completeDeviceTokenChange`.
-- [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): token-update waiting, cancellation, early/duplicate callbacks, and newer-token overlap.
+- [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): failure recovery and retry, partial persistence, token-update waiting, cancellation, early/duplicate callbacks, and newer-token overlap.

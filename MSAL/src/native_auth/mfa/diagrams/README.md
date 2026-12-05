@@ -2,7 +2,7 @@
 
 These diagrams describe `MSALNativeAuthMFAManager` orchestration, including host-facing SDK calls and SAS operations:
 
-- [V2 push-token updates](token-update.md): callback-driven waiting, cancellation, and overlapping updates.
+- [V2 push-token updates](token-update.md): callback-driven waiting, reported-failure recovery, cancellation, and overlapping updates.
 - [QR/manual enrollment](enrollment.md): validation before activation returns, the one-second grace period, and late pushes.
 
 GitHub renders the Mermaid blocks. Xcode displays the Markdown source under the MFA `diagrams` group; these files have no target membership and are not framework resources.
