@@ -1,4 +1,5 @@
 #TBD
+* Implement shared experimental MFA networking through MSIDHttpRequest: Graph deletion, endpoint validation, and SAS wire helpers; concrete SAS clients remain separate. Responses are limited to 1 MiB after download, not while buffering.
 * Implement experimental MFA Keychain state storage with historical pending-enrollment snapshot decoding, independent of network clients.
 * Replace experimental MFA persisted decision markers with an Authenticator-style five-entry in-memory session cache; retain concurrent-submission guards, allow explicit resubmission after errors, and ignore legacy decision IDs on decode.
 * Correlate experimental MFA V2 validation pushes with captured account routing and Start destination, require V2 identification, and reject mismatched callbacks without consuming the pending update.

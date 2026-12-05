@@ -102,6 +102,60 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         try super.tearDownWithError()
     }
 
+    func testNotificationFields_whenOptionalMetadataPresent_shouldPreserveValuesWithoutInterpretingScenario() throws {
+        let payload: [String: String] = [
+            "type": "validate", "guid": guid,
+            "url": "https://sas.example.test/validation", "oathCounter": "7",
+            "tenantId": "test-tenant", "deviceToken": token,
+            "validationScenario": "dEvIcEtOkEnChAnGe", "deviceTokenChangeVersion": "V2",
+            "replicationScope": "scope", "routingHint": "hint", "countryCode": "US"
+        ]
+
+        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(payload), payload)
+        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(["data": payload]), payload)
+    }
+
+    func testNotificationFields_whenScenarioAndRoutingMissingOrEmpty_shouldNotInferScenario() throws {
+        let absent = try MSALNativeAuthMFANotification.fields(["type": "validate", "deviceTokenChangeVersion": "V2"])
+        XCTAssertEqual(absent, ["type": "validate", "deviceTokenChangeVersion": "V2"])
+
+        let empty: [String: String] = [
+            "type": "validate", "validationScenario": "", "replicationScope": "",
+            "routingHint": "", "countryCode": "", "deviceTokenChangeVersion": ""
+        ]
+        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(empty), empty)
+    }
+
+    func testNotificationFields_whenOptionalMetadataInvalid_shouldRejectNonStringsAndOversizedValues() throws {
+        let keys = ["validationScenario", "replicationScope", "routingHint", "countryCode", "deviceTokenChangeVersion"]
+        let limit = String(repeating: "a", count: 4096)
+        let invalidValues: [Any] = [7, true, NSNull(), ["nested": "value"], limit + "a",
+                                    String(repeating: "\u{00E9}", count: 2049)]
+
+        for key in keys {
+            XCTAssertEqual(
+                try MSALNativeAuthMFANotification.fields(["type": "validate", key: limit])[key],
+                limit
+            )
+            for value in invalidValues {
+                XCTAssertThrowsError(try MSALNativeAuthMFANotification.fields(["type": "validate", key: value])) {
+                    XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+                }
+            }
+        }
+    }
+
+    func testNotificationFields_whenRequiredFieldEmptyOrInvalid_shouldStillReject() {
+        let invalidValues: [Any] = ["", 7, NSNull(), String(repeating: "a", count: 4097)]
+        for key in ["guid", "url", "oathCounter", "tenantId", "deviceToken"] {
+            for value in invalidValues {
+                XCTAssertThrowsError(try MSALNativeAuthMFANotification.fields(["type": "validate", key: value])) {
+                    XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+                }
+            }
+        }
+    }
+
     func testAccountRecord_whenDecodingExistingStorage_shouldPreserveIDKeyOnRoundTrip() throws {
         let legacyRecord: [String: String] = [
             "id": "registration-one", "name": "Test account", "username": "user@example.test",
