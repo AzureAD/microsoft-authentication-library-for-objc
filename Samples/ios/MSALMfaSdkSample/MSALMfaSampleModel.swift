@@ -88,6 +88,7 @@ final class MSALMfaSampleModel: ObservableObject
         case noPendingChallenge
         case approved
         case denied
+        case incorrectNumber
         case invalidNumber
         case requestFailed
         case decisionFailed(String)
@@ -497,18 +498,20 @@ final class MSALMfaSampleModel: ObservableObject
                 self.submittedSessions.insert(prompt.session.guid)
                 let result = try await self.respond(prompt.session, approve, submittedNumber)
                 guard self.challengeOperation == operation, !Task.isCancelled else { return }
-                let wasApproved: Bool
                 switch result
                 {
-                case .approved: wasApproved = true
-                case .denied: wasApproved = false
+                case .approved:
+                    self.challengeStatus = approve ? .approved : .unexpectedResult
+                case .denied:
+                    if approve
+                    {
+                        self.challengeStatus = prompt.session.requiresNumberMatching ? .incorrectNumber : .unexpectedResult
+                    }
+                    else
+                    {
+                        self.challengeStatus = .denied
+                    }
                 }
-                guard wasApproved == approve else
-                {
-                    self.challengeStatus = .unexpectedResult
-                    return
-                }
-                self.challengeStatus = wasApproved ? .approved : .denied
             }
             catch let error as MSALNativeAuthMFAError
             {

@@ -20,7 +20,7 @@ Keep these documents synchronized with the [manager implementation](../../public
 
 ## Authentication decision lifetime
 
-The shared manager follows Authenticator's five-entry, memory-only recent-session cache. Retrieving a session records it as in progress; duplicate delivery refreshes an in-progress entry's order. An acknowledged approve/deny marks an existing entry complete without refreshing its order. New entries evict the oldest regardless of state, and completing an already-evicted entry does not reinsert it.
+The shared manager follows Authenticator's five-entry, memory-only recent-session cache. Retrieving a session records it as in progress; duplicate delivery refreshes an in-progress entry's order. A confirmed approval or denial, including a wrong matching number, marks an existing entry complete without refreshing its order. New entries evict the oldest regardless of state, and completing an already-evicted entry does not reinsert it.
 
 ```mermaid
 sequenceDiagram
@@ -32,8 +32,8 @@ sequenceDiagram
     SDK->>SDK: Reject cached completion or concurrent submission
     SDK->>SDK: Reserve live session (memory only)
     SDK->>SAS: Submit decision
-    alt Acknowledged decision
-        SAS-->>SDK: Success
+    alt Confirmed approval, explicit denial, or wrong number
+        SAS-->>SDK: Decision outcome
         SDK->>SDK: Mark existing cache entry complete; release session
         SDK-->>App: approved or denied
     else Error or cancellation
@@ -43,7 +43,11 @@ sequenceDiagram
     end
 ```
 
-The host can explicitly submit again after failure. This does not establish that SAS accepts a retry, a changed answer, or a wrong-number correction; service-result interpretation is unchanged. An error can still hide an applied decision, so SAS remains responsible for rejecting invalid or already-terminal decisions.
+The number-matching client returns approved for SAS result `6` and denied for the confirmed wrong-number result `7`. Result `5` (no active challenge), other rejections, malformed responses and transport errors still throw. A wrong number never causes a second explicit denial request. EEID keeps `authenticate=no`; legacy keeps `authenticate=yes`.
+
+This intentionally broadens the experimental `.denied` result: it now includes a rejected number-matching approval, not only an acknowledged explicit denial. Hosts must not treat it as proof that the user tapped Deny. The sample shows an incorrect-number denial message and does not reopen that prompt. Local format errors still permit correction before submission.
+
+The host can explicitly submit again after a thrown failure, but not a confirmed wrong-number denial still retained by the cache. This does not establish that SAS accepts a retry or a changed answer. An error can still hide an applied decision, so SAS remains responsible for rejecting invalid or already-terminal decisions.
 
 Decision history is never written to Keychain. A new manager starts with an empty cache. Older snapshots' `completedSessionIds` are ignored on decode and disappear on the next successful state write; there is no eager migration write. Registration credentials and token-change markers remain persisted.
 
