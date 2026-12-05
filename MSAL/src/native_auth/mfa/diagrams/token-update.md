@@ -33,6 +33,16 @@ sequenceDiagram
 
 Validation can also finish before the start request returns. The manager retains that early result and consumes it after the start succeeds.
 
+## Validation-push correlation
+
+Before Start, the manager captures the account's routing metadata and the selected request endpoint. A token-change push must identify V2, contain a counter, and match that account's tenant. An unmarked push can still be an enrollment callback, but is never inferred to be V2 merely because a token update is pending.
+
+The default SAS validation follows Authenticator's legacy V2 rules: replication scope, routing hint, and country code must also match, treating absent values as empty strings. The EEID adapter can allow omitted routing echoes because their requiredness is not established, but must reject any supplied mismatch. Parsers are responsible for recognizing protocol-supported V2 markers; unsupported V1 scenarios remain rejected.
+
+Callback hosts must match the captured account or Start destination, case-insensitively. Endpoint trust validation remains the adapter's responsibility; legacy `/pad` and MAC service paths are not compared as raw URLs. Mismatched callbacks fail before taking ownership of the pending attempt, so a later matching callback can still complete it. Existing one-in-flight and duplicate guards remain in effect.
+
+These checks establish matching request context, not unique server-attempt identity. Neither a local attempt UUID nor identical routing distinguishes an old, previously unseen push from a new attempt with the same context; SAS must validate the counter/proof and replacement token.
+
 ## Reported failures do not block remaining accounts
 
 Start or Complete failures are recorded while processing continues sequentially for the remaining registrations. Successful account updates stay saved. After processing finishes, the manager releases the busy state and throws the first account error; it does not return success for a partially failed update.

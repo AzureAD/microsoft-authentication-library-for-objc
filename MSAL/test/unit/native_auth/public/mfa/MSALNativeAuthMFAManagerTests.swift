@@ -2507,6 +2507,160 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }.count, 1)
     }
 
+    func testUpdatePushRegistration_whenRoutingMismatches_shouldKeepCapturedContextUntilMatchingPush() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        var account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let routed = try XCTUnwrap(URL(string: "https://routed.example.test/validation"))
+        let unrelated = try XCTUnwrap(URL(string: "https://unrelated.example.test/validation"))
+        account.replicationScope = "scope"
+        account.routingHint = "route"
+        account.countryCode = "US"
+        storage.state.withValue { $0.stored.accounts = [account] }
+        let matching = MSALNativeAuthSASValidationNotification(
+            guid: guid, endpoint: routed, scenario: .tokenChange, counter: 7, tenantId: account.tenantId,
+            replicationScope: "scope", routingHint: "route", countryCode: "US"
+        )
+        let mismatches: [(String?, String?, String?)] = [
+            (nil, "route", "US"), ("scope", nil, "US"), ("scope", "route", nil),
+            ("other", "route", "US"), ("scope", "other", "US"), ("scope", "route", "GB"),
+            ("", "route", "US"), ("scope", "route", "us")
+        ]
+        let notifications = mismatches.map { scope, hint, country in
+            MSALNativeAuthSASValidationNotification(
+                guid: matching.guid, endpoint: routed, scenario: .tokenChange, counter: 7, tenantId: matching.tenantId,
+                replicationScope: scope, routingHint: hint, countryCode: country
+            )
+        }
+        let rejected = MSALNativeAuthMFAMockState<[Error?]>([])
+        let sut = try makeManager()
+        sas.state.withValue {
+            $0.token = .success("replacement-token")
+            $0.endpoints = .success(MSALNativeAuthSASEndpoints(
+                defaultURL: endpoint.absoluteString, endpoints: ["scope": routed.absoluteString]
+            ))
+            $0.endpoint = .success(routed)
+            $0.startTokenChange = .success(())
+            $0.completeTokenChange = .success(())
+            $0.onStartTokenChange = { _ in
+                // Callback checks must not resolve a new destination after Start captured its routing.
+                sas.state.withValue { $0.endpoint = .success(unrelated) }
+                for notification in notifications {
+                    sas.state.withValue { $0.notification = .success(.validation(notification)) }
+                    let error = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
+                    rejected.withValue { $0.append(error) }
+                }
+                XCTAssertFalse(sas.state.snapshot.calls.contains {
+                    if case .completeTokenChange = $0 { return true }
+                    return false
+                })
+                sas.state.withValue { $0.notification = .success(.validation(matching)) }
+                _ = try await sut.handlePushNotification(payload: [:])
+            }
+        }
+
+        try await sut.updatePushRegistration(deviceToken: Data([1]), apnsEnvironment: .sandbox)
+
+        XCTAssertEqual(rejected.snapshot.count, mismatches.count)
+        XCTAssertTrue(rejected.snapshot.allSatisfy { ($0 as? MSALNativeAuthMFAError)?.reason == .unexpectedNotification })
+        XCTAssertEqual(storage.state.snapshot.stored.accounts.first?.activatedToken, "replacement-token")
+        XCTAssertTrue(storage.state.snapshot.stored.tokenChangeAttempts?.isEmpty == true)
+        XCTAssertEqual(sas.state.snapshot.calls.filter {
+            if case .endpoint = $0 { return true }
+            return false
+        }.count, 1)
+        XCTAssertEqual(sas.state.snapshot.calls.filter {
+            if case .completeTokenChange = $0 { return true }
+            return false
+        }.count, 1)
+    }
+
+    func testUpdatePushRegistration_whenV2EvidenceMissing_shouldRejectWithoutConsumingAttempt() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let invalid = [
+            MSALNativeAuthSASValidationNotification(
+                guid: guid, endpoint: endpoint, scenario: nil, counter: 7, tenantId: account.tenantId
+            ),
+            MSALNativeAuthSASValidationNotification(
+                guid: guid, endpoint: endpoint, scenario: .enrollment, counter: 7, tenantId: account.tenantId
+            ),
+            MSALNativeAuthSASValidationNotification(
+                guid: guid, endpoint: endpoint, scenario: .tokenChange, counter: nil, tenantId: account.tenantId
+            ),
+            MSALNativeAuthSASValidationNotification(
+                guid: guid, endpoint: endpoint, scenario: .tokenChange, counter: 7, tenantId: nil
+            )
+        ]
+        let matching = MSALNativeAuthSASValidationNotification(
+            guid: guid, endpoint: endpoint, scenario: .tokenChange, counter: 7, tenantId: account.tenantId
+        )
+        let rejected = MSALNativeAuthMFAMockState<[Error?]>([])
+        let sut = try makeManager()
+        sas.state.withValue {
+            $0.token = .success("replacement-token")
+            $0.startTokenChange = .success(())
+            $0.completeTokenChange = .success(())
+            $0.onStartTokenChange = { _ in
+                for notification in invalid {
+                    sas.state.withValue { $0.notification = .success(.validation(notification)) }
+                    let error = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
+                    rejected.withValue { $0.append(error) }
+                }
+                XCTAssertFalse(sas.state.snapshot.calls.contains {
+                    if case .completeTokenChange = $0 { return true }
+                    return false
+                })
+                sas.state.withValue { $0.notification = .success(.validation(matching)) }
+                _ = try await sut.handlePushNotification(payload: [:])
+            }
+        }
+
+        try await sut.updatePushRegistration(deviceToken: Data([1]), apnsEnvironment: .sandbox)
+
+        XCTAssertEqual(rejected.snapshot.count, invalid.count)
+        XCTAssertTrue(rejected.snapshot.allSatisfy { ($0 as? MSALNativeAuthMFAError)?.reason == .unexpectedNotification })
+        XCTAssertEqual(sas.state.snapshot.calls.filter {
+            if case .completeTokenChange = $0 { return true }
+            return false
+        }.count, 1)
+    }
+
+    func testValidationRouting_whenEchoOptional_shouldAllowOmissionButRejectSuppliedMismatch() throws {
+        var account = try XCTUnwrap(self.account)
+        account.replicationScope = "scope"
+        account.routingHint = "route"
+        account.countryCode = "US"
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let omitted = MSALNativeAuthSASValidationNotification(
+            guid: guid, endpoint: endpoint, scenario: .tokenChange, counter: 7, tenantId: account.tenantId
+        )
+        XCTAssertNoThrow(try omitted.validateTokenChange(for: account, requireRoutingMetadata: false))
+        XCTAssertThrowsError(try omitted.validateTokenChange(for: account))
+
+        var partial = omitted
+        partial.routingHint = "route"
+        XCTAssertNoThrow(try partial.validateTokenChange(for: account, requireRoutingMetadata: false))
+        let mismatches: [(String?, String?, String?)] = [
+            ("other", nil, nil), (nil, "other", nil), (nil, nil, "GB"), (nil, "", nil)
+        ]
+        for (scope, hint, country) in mismatches {
+            var notification = omitted
+            notification.replicationScope = scope
+            notification.routingHint = hint
+            notification.countryCode = country
+            XCTAssertThrowsError(try notification.validateTokenChange(for: account, requireRoutingMetadata: false)) {
+                XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+            }
+        }
+        let unidentified = MSALNativeAuthSASValidationNotification(
+            guid: guid, endpoint: endpoint, scenario: nil, counter: 7, tenantId: account.tenantId
+        )
+        XCTAssertThrowsError(try unidentified.validateTokenChange(for: account, requireRoutingMetadata: false))
+    }
+
     func testRegisteredAuthMethodsAndPull_whenNoAccounts_shouldReturnEmptyWithoutNetwork() async throws {
         // Arrange
         let sas = try XCTUnwrap(self.sas)

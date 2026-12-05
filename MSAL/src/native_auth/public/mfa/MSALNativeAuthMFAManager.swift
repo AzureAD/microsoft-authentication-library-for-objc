@@ -84,6 +84,9 @@ public actor MSALNativeAuthMFAManager {
         /// Existing registration for a token change; nil while enrolling a new account.
         let account: MSALNativeAuthMFAAccountRecord?
 
+        /// Routed destination captured before Start, independent of later endpoint-map changes.
+        let requestEndpoint: URL?
+
         /// Delivery to the initiating operation; nil after that operation stops waiting.
         var completion: ValidationCompletion?
 
@@ -543,6 +546,7 @@ public actor MSALNativeAuthMFAManager {
             token: token,
             scenario: .tokenChange,
             account: account,
+            requestEndpoint: requestEndpoint,
             completion: .pending
         )
         var preservePendingValidation = false
@@ -616,6 +620,7 @@ public actor MSALNativeAuthMFAManager {
             token: deviceToken,
             scenario: .enrollment,
             account: nil,
+            requestEndpoint: nil,
             completion: .pending,
             acceptsEnrollmentNotifications: true
         )
@@ -734,22 +739,19 @@ public actor MSALNativeAuthMFAManager {
             }
         }
 
-        let scenario = validationNotification.scenario ?? pendingValidation.scenario
+        let scenario = validationNotification.scenario ?? .enrollment
         guard scenario == pendingValidation.scenario else {
             throw Failure.unexpectedNotification
         }
 
         if scenario == .tokenChange {
-            guard let account = pendingValidation.account,
-                  validationNotification.counter != nil,
-                  validationNotification.tenantId == account.tenantId else {
+            guard let account = pendingValidation.account else {
                 throw Failure.unexpectedNotification
             }
-        }
-
-        if let account = pendingValidation.account, account.endpoint.host != validationEndpoint.host {
-            guard let endpoints = endpointMapsByURL[account.endpoint.absoluteString],
-                  try sasClient.endpoint(for: account.replicationScope, in: endpoints).host == validationEndpoint.host else {
+            try sasClient.validateTokenChangeNotification(validationNotification, for: account)
+            guard let callbackHost = validationEndpoint.host?.lowercased(),
+                  callbackHost == account.endpoint.host?.lowercased()
+                    || callbackHost == pendingValidation.requestEndpoint?.host?.lowercased() else {
                 throw Failure.untrustedEndpoint
             }
         }
