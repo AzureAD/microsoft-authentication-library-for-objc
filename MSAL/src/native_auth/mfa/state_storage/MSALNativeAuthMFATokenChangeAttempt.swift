@@ -30,8 +30,8 @@ import Foundation
 /// Durable marker written before starting an APNs token change for one registration.
 ///
 /// The containing state's dictionary supplies the registration ID. The manager checks this marker before
-/// accepting completion and removes it when saving the validated token. After restart, a fresh update replaces
-/// an abandoned marker before contacting SAS. The ID is local bookkeeping, not a push correlation field.
+/// accepting completion and removes it when saving the validated token. After a reported failure or restart,
+/// a fresh update replaces the marker before contacting SAS. The ID is local bookkeeping, not a push correlation field.
 /// Never log its device token.
 internal struct MSALNativeAuthMFATokenChangeAttempt: Codable, Sendable {
     /// Locally generated operation ID used to reject completion from a different attempt.

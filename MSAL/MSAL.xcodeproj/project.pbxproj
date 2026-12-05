@@ -3267,6 +3267,9 @@
 		FA9000000000000000000103 /* MSALNativeAuthMFAActivation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAActivation.swift; sourceTree = "<group>"; };
 		FA9000000000000000000106 /* MSALNativeAuthMFAXml.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAXml.swift; sourceTree = "<group>"; };
 		FA9000000000000000000109 /* MSALNativeAuthMFARequestContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFARequestContext.swift; sourceTree = "<group>"; };
+		FAE200000000000000000101 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
+		FAE200000000000000000102 /* token-update.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "token-update.md"; sourceTree = "<group>"; };
+		FAE200000000000000000103 /* enrollment.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = enrollment.md; sourceTree = "<group>"; };
 		FAA000000000000000000101 /* MSALNativeAuthMFAAccountRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAAccountRecord.swift; sourceTree = "<group>"; };
 		FAA000000000000000000102 /* MSALNativeAuthMFAStoredState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAStoredState.swift; sourceTree = "<group>"; };
 		FAA000000000000000000103 /* MSALNativeAuthMFATokenChangeAttempt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFATokenChangeAttempt.swift; sourceTree = "<group>"; };
@@ -5968,11 +5971,22 @@
 		FA9000000000000000000302 /* mfa */ = {
 			isa = PBXGroup;
 			children = (
+				FAE200000000000000000301 /* diagrams */,
 				FAA000000000000000000301 /* state_storage */,
 				FA9000000000000000000301 /* network */,
 				FA6000000000000000000022 /* MSALNativeAuthMFAError+Internal.swift */,
 			);
 			path = mfa;
+			sourceTree = "<group>";
+		};
+		FAE200000000000000000301 /* diagrams */ = {
+			isa = PBXGroup;
+			children = (
+				FAE200000000000000000101 /* README.md */,
+				FAE200000000000000000102 /* token-update.md */,
+				FAE200000000000000000103 /* enrollment.md */,
+			);
+			path = diagrams;
 			sourceTree = "<group>";
 		};
 		FA9000000000000000000303 /* sas */ = {

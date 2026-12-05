@@ -56,15 +56,17 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         let endpoint = try MSALNativeAuthMFAEndpoint.notification(url)
         if type == "auth" { return .authentication(guid: guid, endpoint: endpoint) }
         let scenario: MSALNativeAuthSASValidationScenario?
-        switch fields["validationScenario"] {
-        case nil: scenario = nil
-        case "QrRegistration": scenario = .enrollment
-        case "DeviceTokenChangeV2": scenario = .tokenChange
+        switch fields["validationScenario"]?.lowercased() {
+        case nil, "":
+            scenario = fields["deviceTokenChangeVersion"]?.lowercased() == "v2" ? .tokenChange : nil
+        case "qrregistration": scenario = .enrollment
+        case "devicetokenchangev2": scenario = .tokenChange
         default: throw Failure.unexpectedNotification
         }
         return .validation(MSALNativeAuthSASValidationNotification(
             guid: guid, endpoint: endpoint, scenario: scenario,
-            counter: fields["oathCounter"].flatMap { UInt64($0) }, tenantId: fields["tenantId"]
+            counter: fields["oathCounter"].flatMap { UInt64($0) }, tenantId: fields["tenantId"],
+            replicationScope: fields["replicationScope"], routingHint: fields["routingHint"], countryCode: fields["countryCode"]
         ))
     }
 

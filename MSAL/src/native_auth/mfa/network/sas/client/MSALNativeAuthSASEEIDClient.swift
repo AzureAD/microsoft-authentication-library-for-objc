@@ -96,8 +96,17 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         if scenario == .tokenChange, counter == nil || fields["tenantId"] == nil { throw Failure.unexpectedNotification }
         return .validation(MSALNativeAuthSASValidationNotification(
             guid: guid, endpoint: endpoint, scenario: scenario, counter: counter,
-            tenantId: fields["tenantId"]?.lowercased()
+            tenantId: fields["tenantId"]?.lowercased(),
+            replicationScope: fields["replicationScope"], routingHint: fields["routingHint"],
+            countryCode: fields["countryCode"]
         ))
+    }
+
+    func validateTokenChangeNotification(
+        _ notification: MSALNativeAuthSASValidationNotification,
+        for account: MSALNativeAuthMFAAccountRecord
+    ) throws {
+        try notification.validateTokenChange(for: account, requireRoutingMetadata: false)
     }
 
     func endpoint(for _: String, in endpoints: MSALNativeAuthSASEndpoints) throws -> URL {
