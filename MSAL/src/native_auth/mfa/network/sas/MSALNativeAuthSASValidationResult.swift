@@ -30,7 +30,7 @@ import Foundation
 /// Registration metadata returned after validating delivery of an enrollment push.
 ///
 /// The manager reconciles this response with the activation identity before confirming enrollment.
-/// Saved validation can be reused when resuming the same pending enrollment.
+/// Retained only for the current flow; a later enrollment must validate again.
 internal struct MSALNativeAuthSASValidationResult: Codable, Sendable {
     /// Username to compare with activation; an empty value leaves activation as the identity source.
     let username: String

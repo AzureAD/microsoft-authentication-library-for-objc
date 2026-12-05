@@ -27,33 +27,31 @@
 
 import Foundation
 
-/// Persisted checkpoint for an enrollment that has not yet been saved as a confirmed registration.
+/// Legacy enrollment checkpoint retained for decoding snapshots written by earlier POC versions.
 ///
-/// Written before activation so an interrupted request cannot be retried as if it never reached SAS.
-/// Saved activation and validation results allow continuation only for matching input and APNs token;
-/// missing activation or an outstanding confirmation is treated as an unknown outcome rather than retried.
+/// The manager no longer creates or resumes these checkpoints. It discards them from loaded state and
+/// omits them on the next successful save; pending enrollment now belongs only to the live flow.
 /// Contains activation credentials and personal data; never log the checkpoint or its encoded representation.
 internal struct MSALNativeAuthMFAPendingEnrollment: Codable, Sendable {
-    /// Local operation ID tying validation callbacks and state updates to this enrollment attempt.
+    /// Former local enrollment operation ID.
     let id: UUID
 
-    /// Hex-encoded SHA-256 of the activation endpoint, newline, and activation code, used to match retry input.
+    /// Former input-matching digest of the activation endpoint and code.
     let inputDigest: String
 
-    /// APNs token used for activation; continuation requires the same token.
+    /// APNs token captured by the former attempt.
     let token: String
 
     /// Saved activation response, including credentials; nil means activation has no durably recorded result.
     var activation: MSALNativeAuthSASActivationResult?
 
-    /// Saved enrollment push-validation response, reusable with `validationEndpoint` when resuming.
+    /// Former saved enrollment push-validation response; no longer reused.
     var validation: MSALNativeAuthSASValidationResult?
 
     /// SAS endpoint associated with the saved validation response.
     var validationEndpoint: URL?
 
-    /// Set and persisted before confirmation is sent, blocking retries if its outcome is uncertain.
-    /// A definitive confirmation rejection clears this flag; successful enrollment removes the checkpoint.
+    /// Former confirmation-submission marker; no longer blocks a fresh enrollment.
     var confirming = false
 
     enum CodingKeys: String, CodingKey {
