@@ -57,6 +57,15 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// - Throws: Malformed SAS content, an untrusted endpoint, or an unavailable implementation.
     func notification(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASNotification?
 
+    /// Validates a V2 callback against the account snapshot captured before Start.
+    /// The default follows legacy SAS's exact routing-tuple comparison. Protocols with optional routing echoes
+    /// must still reject supplied mismatches and require V2 identification, tenant equality, and a counter.
+    /// - Throws: `unexpectedNotification` without consuming the pending attempt when the callback does not match.
+    func validateTokenChangeNotification(
+        _ notification: MSALNativeAuthSASValidationNotification,
+        for account: MSALNativeAuthMFAAccountRecord
+    ) throws
+
     /// Selects and validates a destination from a discovered SAS endpoint map.
     /// - Parameters:
     ///   - scope: The account's replication scope.
@@ -172,6 +181,15 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// - Returns: Routing values to pass to `endpoint(for:in:)` before use.
     /// - Throws: Unsupported discovery, invalid routing data, or an operation error.
     func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASEndpoints
+}
+
+internal extension MSALNativeAuthSASClient {
+    func validateTokenChangeNotification(
+        _ notification: MSALNativeAuthSASValidationNotification,
+        for account: MSALNativeAuthMFAAccountRecord
+    ) throws {
+        try notification.validateTokenChange(for: account)
+    }
 }
 
 /// Identifies why an APNs device token is being validated, not a user's approval or denial of a sign-in.

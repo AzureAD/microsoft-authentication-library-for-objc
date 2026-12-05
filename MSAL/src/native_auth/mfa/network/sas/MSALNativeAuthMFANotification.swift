@@ -34,9 +34,18 @@ internal enum MSALNativeAuthMFANotification {
         guard let type = type as? String else { throw MSALNativeAuthMFAError.Reason.unexpectedNotification }
         guard ["auth", "validate"].contains(type) else { return [:] }
         var fields = ["type": type]
-        for key in ["guid", "url", "validationScenario", "oathCounter", "tenantId", "deviceToken"] {
+        for key in ["guid", "url", "oathCounter", "tenantId", "deviceToken"] {
             if let value = source[key] {
                 guard let text = value as? String, !text.isEmpty, text.utf8.count <= 4096 else {
+                    throw MSALNativeAuthMFAError.Reason.unexpectedNotification
+                }
+                fields[key] = text
+            }
+        }
+        // Scenario compatibility and empty routing semantics belong to the protocol adapter.
+        for key in ["validationScenario", "replicationScope", "routingHint", "countryCode", "deviceTokenChangeVersion"] {
+            if let value = source[key] {
+                guard let text = value as? String, text.utf8.count <= 4096 else {
                     throw MSALNativeAuthMFAError.Reason.unexpectedNotification
                 }
                 fields[key] = text
