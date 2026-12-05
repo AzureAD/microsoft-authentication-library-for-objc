@@ -85,7 +85,9 @@ internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
         guard !hasStarted else { throw Failure.operationInProgress }
         self.tokenResult = tokenResult
         defer { self.tokenResult = nil }
-        _ = try await MSALNativeAuthMFAHttpRequest.send(self, isolation: isolation)
+        _ = try await MSALNativeAuthMFAHttpRequest.send(
+            self, preserveAcceptedResponseOnCancellation: true, isolation: isolation
+        )
     }
 
     override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {

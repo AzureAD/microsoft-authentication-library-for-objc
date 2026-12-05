@@ -33,6 +33,7 @@ final class MSALNativeAuthMFAGraphRequestFactoryMock: Sendable {
         var creationError: Error?
         var result: Result<Void, Error>?
         var onSend: (@Sendable () async throws -> Void)?
+        var httpCompletion: MSALNativeAuthMFAHttpCompletionMock?
     }
 
     let state: MSALNativeAuthMFAMockState<State>
@@ -45,6 +46,9 @@ final class MSALNativeAuthMFAGraphRequestFactoryMock: Sendable {
         try state.withValue { value in
             value.accounts.append(account)
             if let error = value.creationError { throw error }
+        }
+        if let completion = state.snapshot.httpCompletion {
+            return try MSALNativeAuthMFASerializedGraphRequestMock(account: account, completion: completion)
         }
         return MSALNativeAuthMFAGraphDeletionRequestMock(factory: self)
     }

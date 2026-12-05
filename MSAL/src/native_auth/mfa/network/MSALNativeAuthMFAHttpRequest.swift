@@ -45,8 +45,11 @@ internal enum MSALNativeAuthMFAHttpRequest {
     }
 
     /// Executes a configured request without moving a caller-owned mutable request out of its actor.
+    /// Graph opts into preserving a validated response that wins completion arbitration before cancellation.
+    /// Other callers retain the post-response cancellation check.
     static func send(
         _ request: MSIDHttpRequest,
+        preserveAcceptedResponseOnCancellation: Bool = false,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> Data {
         let operation = MSALNativeAuthMFAHttpOperation(request: request)
@@ -56,14 +59,16 @@ internal enum MSALNativeAuthMFAHttpRequest {
                 try Task.checkCancellation()
                 let data: Data = try await withCheckedThrowingContinuation { continuation in
                     operation.start { response, error in
-                        guard let response = response as? MSALNativeAuthMFAHttpResponse else {
+                        guard error == nil, let response = response as? MSALNativeAuthMFAHttpResponse else {
                             continuation.resume(throwing: error ?? MSALNativeAuthMFAError.Reason.invalidResponse)
                             return
                         }
                         continuation.resume(returning: response.data)
                     }
                 }
-                try Task.checkCancellation()
+                if !preserveAcceptedResponseOnCancellation {
+                    try Task.checkCancellation()
+                }
                 return data
             } onCancel: {
                 operation.cancel()
@@ -113,11 +118,14 @@ internal enum MSALNativeAuthMFAHttpRequest {
     }
 }
 
-/// Configured before sending. Only the originating task starts the request; cancellation touches
-/// its dedicated, thread-safe URL session, never the request or another MFA operation.
+/// Configured before sending. Only the originating task starts the request. The lock arbitrates
+/// cancellation against the serialized response callback; completion and session invalidation run outside it.
 private final class MSALNativeAuthMFAHttpOperation: @unchecked Sendable {
     private let request: MSIDHttpRequest
     private let sessionManager: MSIDURLSessionManager
+    private let lock = NSLock()
+    private var isCancelled = false
+    private var hasCompleted = false
 
     init(request: MSIDHttpRequest) {
         self.request = request
@@ -125,10 +133,35 @@ private final class MSALNativeAuthMFAHttpOperation: @unchecked Sendable {
     }
 
     func start(completion: @escaping MSIDHttpRequestDidCompleteBlock) {
-        request.send { response, error in completion(response, error) }
+        lock.lock()
+        let cancelled = isCancelled
+        lock.unlock()
+        if cancelled {
+            finish(response: nil, error: CancellationError(), completion: completion)
+            return
+        }
+        request.send { [weak self] response, error in
+            self?.finish(response: response, error: error, completion: completion)
+        }
+    }
+
+    private func finish(response: Any?, error: Error?, completion: MSIDHttpRequestDidCompleteBlock) {
+        lock.lock()
+        guard !hasCompleted else {
+            lock.unlock()
+            return
+        }
+        hasCompleted = true
+        let cancelled = isCancelled
+        lock.unlock()
+        // A validated Graph response that wins this lock must reach local cleanup despite later cancellation.
+        completion(cancelled ? nil : response, cancelled ? CancellationError() : error)
     }
 
     func cancel() {
+        lock.lock()
+        if !hasCompleted { isCancelled = true }
+        lock.unlock()
         sessionManager.session.invalidateAndCancel()
     }
 }
