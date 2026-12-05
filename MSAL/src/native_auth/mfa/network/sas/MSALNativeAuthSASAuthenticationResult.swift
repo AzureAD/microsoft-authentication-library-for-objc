@@ -27,7 +27,7 @@
 
 import Foundation
 
-/// Authoritative challenge details used to bind an authentication session and submit its decision.
+/// Validated SAS response or enhanced-push details used to bind a session and submit its decision.
 ///
 /// The manager checks identity and policy before exposing a session, persists account routing metadata,
 /// and retains client-owned context only for the lifetime of the in-memory session.
@@ -54,4 +54,6 @@ internal struct MSALNativeAuthSASAuthenticationResult: Sendable {
     let policySupported: Bool
     /// Client-owned challenge metadata, held only in memory and passed back unchanged for decisions.
     let serverContext: Data?
+    /// Server-provided enhanced-push deadline. Nil means unknown, not unlimited validity.
+    var expiresAt: Date? = nil
 }
