@@ -25,15 +25,16 @@
 //
 //------------------------------------------------------------------------------
 
-/// The service-acknowledged outcome of the explicit action submitted through `respond`.
+/// The service-confirmed outcome of an MFA response submitted through `respond`.
 /// Neither outcome means sign-in completed or a token was issued; the hosted flow obtains that outcome separately.
-/// Failures and cancellation throw instead of returning a decision.
+/// A confirmed wrong number returns `denied`; other failures and cancellation throw.
 ///
 /// - Warning: This API is experimental. It may be changed in the future without notice. Do not use in production applications.
 public enum MSALNativeAuthMFADecision: Sendable {
     /// The service acknowledged the requested approval.
     case approved
 
-    /// The service acknowledged the requested denial, never a fallback for failed approval.
+    /// The service acknowledged an explicit denial or rejected the submitted matching number as incorrect.
+    /// This completes the local session; it is never a fallback for transport errors or unrecognized service failures.
     case denied
 }

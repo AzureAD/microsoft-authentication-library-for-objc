@@ -209,6 +209,7 @@ struct MSALMfaSampleAccountsView: View
             case .noPendingChallenge: Text("No pending sign-in request.")
             case .approved: Text("Sign-in request approved.")
             case .denied: Text("Sign-in request denied.")
+            case .incorrectNumber: Text("The number was incorrect. This sign-in request was denied.")
             case .invalidNumber: Text("Enter 1-10 digits (0-9).")
             case .requestFailed: Text("Unable to retrieve sign-in requests. Pull down to check again.")
             case .decisionFailed(let message):

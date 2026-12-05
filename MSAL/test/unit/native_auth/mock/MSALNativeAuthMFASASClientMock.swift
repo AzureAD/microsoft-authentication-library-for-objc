@@ -57,7 +57,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         var completeTokenChange: Result<Void, Error>?
         var discoveries: [Result<MSALNativeAuthSASPendingAuthentication?, Error>] = []
         var authentications: [Result<MSALNativeAuthSASAuthenticationResult, Error>] = []
-        var pin: Result<Void, Error>?
+        var pin: Result<MSALNativeAuthMFADecision, Error>?
         var decision: Result<Void, Error>?
         var endpoints: Result<MSALNativeAuthSASEndpoints, Error>?
         var onActivate: (@Sendable () async throws -> Void)?
@@ -177,13 +177,13 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
-    ) async throws {
+    ) async throws -> MSALNativeAuthMFADecision {
         let snapshot = state.withValue { value in
             value.calls.append(.pin(challenge.guid, number, challenge.serverContext))
             return value
         }
         try await snapshot.onDecision?()
-        try mfaMockResult(snapshot.pin, operation: "submitNumberMatchingResponse")
+        return try mfaMockResult(snapshot.pin, operation: "submitNumberMatchingResponse")
     }
 
     func authenticationResult(
