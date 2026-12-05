@@ -13,6 +13,6 @@ let package = Package(
           targets: ["MSAL"]),
   ],
   targets: [
-      .binaryTarget(name: "MSAL", url: "https://github.com/AzureAD/microsoft-authentication-library-for-objc/releases/download/2.19.2/MSAL.zip", checksum: "d60a7dd234042a96fe29da3a604bb98e79585a19f072fc3ee266fcafac437010")
+      .binaryTarget(name: "MSAL", url: "https://github.com/AzureAD/microsoft-authentication-library-for-objc/raw/spm-1735543-1494a728-882c-596b-7b5c-9fa51f14f0ef-1-temp/MSAL.zip", checksum: "f556d4bbbd7256b0a0c8e574ff21fe36d862e487af3178bfebad57db8be19c47")
   ]
 )
