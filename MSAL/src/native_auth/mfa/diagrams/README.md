@@ -79,7 +79,13 @@ Decision history is never written to Keychain. A new manager starts with an empt
 
 The five-entry limit applies to duplicate metadata, not active session contexts. Existing object-identity and in-flight guards remain separate, so eviction never permits concurrent submission of a live session. Use one shared manager; this cache is not a cross-manager or cross-process lock. Host UI presentation deduplication remains the host's responsibility.
 
+## Legacy pending-discovery interpretation
+
+Legacy queries can share a result only when their actual routing headers, activated token and DOS preventer match; the manager also requires identical resolved endpoints. CheckForAuthentication results `100` and `101` mean continue searching, with a nonsecret diagnostic for invalid DOS (`100`). Other result codes still fail. Only a successfully parsed auth-details response with explicit empty identity fields is classified as expired for polling suppression; transport, malformed response and account-binding failures are not suppressed. Push handling still reports that expiry.
+
 ## Remote-first Graph deletion and cancellation
+
+The legacy client owns its endpoint map in memory, keyed by the account endpoint's exact URL string. It preserves cached selection, the no-scope bypass, and existing discovery/default selection. Invalidation removes only that key and prevents an older in-flight discovery from filling it again. No cache lock spans a request, and no endpoint map is persisted or refreshed by version.
 
 Deletion accepts only Graph HTTP 204 or 404 after response validation. The shared HTTP operation arbitrates its serialized completion callback and task cancellation under one lock, delivering at most one completion. If the validated success callback wins, Graph preserves that result through later cancellation. The manager records remote deletion, invalidates sessions and attempts local cleanup without a further cancellation check. SAS retains its post-response cancellation check.
 
