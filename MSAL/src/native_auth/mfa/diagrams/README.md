@@ -26,6 +26,12 @@ Recognized no-work discovery results continue to the next query. A positive disc
 
 The internal pending-notification parity gate is enabled for this experimental implementation. Disabling it preserves the manager's prior collection-or-error orchestration.
 
+## Endpoint resolution
+
+The manager asks its SAS client to resolve a destination for each new polling query or token-change start. Discovery, selection and derived routing caches belong to that client, not the manager. Local removal notifies the client to invalidate associated routing state. Active authentication sessions and token-change attempts retain their captured destinations independently.
+
+Legacy SAS retains an exact-URL-keyed memory map and discovers on a cache miss when a replication scope is present. Without a map or scope it uses the validated account destination. Discovery failures still propagate; no durable cache, version refresh, new fallback or retry is added by this ownership refactor. EEID validates and returns its gateway directly without network discovery or a map cache.
+
 ## Enhanced authentication pushes
 
 Complete Authenticator-shaped enhanced pushes can provide challenge details without an initial SAS `PhoneAppAuthentication` request. The SAS client validates the route, matches a local registration, checks supported policy and constructs any protocol-specific decision context. Incomplete data or an unmatched account falls back to the existing SAS lookup; unsupported policy does not silently become a weaker challenge. Polling still retrieves details from SAS.

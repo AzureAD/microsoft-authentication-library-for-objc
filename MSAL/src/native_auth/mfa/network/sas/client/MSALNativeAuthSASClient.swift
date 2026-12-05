@@ -30,8 +30,9 @@ import Foundation
 /// Defines the SAS operations used by MFA orchestration for enrollment, token updates, and authentication.
 ///
 /// Implementations own input and endpoint validation, token encoding, request proofs, wire formats, and policy decoding.
-/// Results expose normalized values rather than wire envelopes or service result codes. Persistence, duplicate suppression,
-/// callback coordination, and public error mapping remain the caller's responsibility.
+/// Implementations also own endpoint discovery and any routing cache, including concurrent access and invalidation.
+/// Results expose normalized values rather than wire envelopes or service result codes. Registration persistence,
+/// duplicate suppression, callback coordination, and public error mapping remain the caller's responsibility.
 ///
 /// Operations throw internal MFA failure reasons or propagate underlying operation errors. Only a definitive enrollment
 /// rejection may use `enrollmentRejected`; cancellation or transport failure does not establish a safe-to-retry outcome.
@@ -65,6 +66,16 @@ internal protocol MSALNativeAuthSASClient: Sendable {
         _ notification: MSALNativeAuthSASValidationNotification,
         for account: MSALNativeAuthMFAAccountRecord
     ) throws
+
+    /// Resolves the validated destination for a new operation, using this protocol's discovery/cache policy.
+    /// The caller retains the returned route for the operation; later resolution must not redirect active work.
+    /// - Throws: Invalid or untrusted routing information, cancellation, or discovery failures.
+    func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL
+
+    /// Invalidates derived routing state associated with a removed registration's endpoint.
+    /// This does not remove credentials or change issued-session routes. Stateless clients do nothing.
+    /// Must synchronize with concurrent resolution and prevent invalidated in-flight results from refilling the cache.
+    func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord)
 
     /// Selects and validates a destination from a discovered SAS endpoint map.
     /// - Parameters:

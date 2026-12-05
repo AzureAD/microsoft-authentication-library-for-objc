@@ -31,7 +31,8 @@ import Foundation
 // swiftlint:disable file_length
 /// Registers MFA accounts and responds to pending sign-in requests using the configured SAS client.
 ///
-/// Owns registration state, pending validation, authentication sessions, duplicate suppression, and endpoint caching.
+/// Owns registration state, pending validation, authentication sessions, and duplicate suppression.
+/// Protocol-specific endpoint resolution and routing caches belong to the SAS client.
 /// Actor isolation protects mutable state; operation and identity guards also protect against interleaving across awaits.
 /// Network clients own wire protocols and requests, storage owns persistence, and the host owns UI and notification permissions.
 /// Raw notification parsing stays on the caller's actor; only normalized Sendable values enter this actor's workflow state.
@@ -183,10 +184,6 @@ public actor MSALNativeAuthMFAManager {
     /// Authenticator-style five-entry memory cache. Completion does not refresh order or reinsert evicted entries.
     /// This is not durable replay protection; SAS owns terminal challenge validation.
     private var recentAuthSessions: [(id: String, state: AuthSessionState)] = []
-
-    /// Discovered SAS endpoint maps keyed by the account endpoint's absolute URL string.
-    /// Used for replication routing and validation-push host checks; invalidated on local account removal.
-    private var endpointMapsByURL: [String: MSALNativeAuthSASEndpoints] = [:]
 
     /// Use one shared manager for the hosting app's enrollment, APNs callbacks and session operations.
     /// Enrollment derives device metadata internally; no device name is supplied by the host.
@@ -567,7 +564,7 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.missingSecretKey
         }
 
-        let requestEndpoint = try await resolveEndpoint(account)
+        let requestEndpoint = try await sasClient.resolveEndpoint(for: account)
         var pendingState = try loadState()
         guard pendingState.currentToken == token else {
             throw Failure.operationInProgress
@@ -868,7 +865,7 @@ public actor MSALNativeAuthMFAManager {
             try Task.checkCancellation()
             try ensureRegistrationAvailable(account.phoneAppDetailId)
             let registrationGeneration = registrationGenerations[account.phoneAppDetailId]
-            let requestEndpoint = try await resolveEndpoint(account)
+            let requestEndpoint = try await sasClient.resolveEndpoint(for: account)
             try ensureRegistrationAvailable(account.phoneAppDetailId)
             if pendingNotificationParityEnabled, checkedQueries.contains(where: {
                 $0.endpoint == requestEndpoint && sasClient.canSharePendingAuthenticationQuery(account, with: $0.account)
@@ -1070,7 +1067,7 @@ public actor MSALNativeAuthMFAManager {
     /// - Throws: Storage errors; sessions and routing cache remain invalidated if persistence fails.
     private func removeDeletedRegistrationLocally(_ account: MSALNativeAuthMFAAccountRecord) throws {
         sessionContexts = sessionContexts.filter { $0.value.account.phoneAppDetailId != account.phoneAppDetailId }
-        endpointMapsByURL.removeValue(forKey: account.endpoint.absoluteString)
+        sasClient.invalidateEndpoints(for: account)
 
         var updatedState = try (cachedState ?? storage.load())
         updatedState.accounts.removeAll { $0.phoneAppDetailId == account.phoneAppDetailId }
@@ -1364,25 +1361,5 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.unknownAccount
         }
         try validateExpiration(context.challenge)
-    }
-
-    /// Selects a SAS endpoint from the cached map or discovers and caches a map for the account's replication scope.
-    /// Without a cached map or replication scope, returns the account's existing endpoint without discovery.
-    /// - Returns: The endpoint selected and validated by the SAS client, or the account endpoint on the no-scope path.
-    /// - Throws: Endpoint-selection or discovery errors; a newly discovered map is cached only after selection succeeds.
-    private func resolveEndpoint(_ account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
-        let endpointCacheKey = account.endpoint.absoluteString
-        if let cachedEndpoints = endpointMapsByURL[endpointCacheKey] {
-            return try sasClient.endpoint(for: account.replicationScope, in: cachedEndpoints)
-        }
-
-        guard !account.replicationScope.isEmpty else {
-            return account.endpoint
-        }
-
-        let discoveredEndpoints = try await sasClient.getEndpoints(endpoint: account.endpoint)
-        let endpoint = try sasClient.endpoint(for: account.replicationScope, in: discoveredEndpoints)
-        endpointMapsByURL[endpointCacheKey] = discoveredEndpoints
-        return endpoint
     }
 }

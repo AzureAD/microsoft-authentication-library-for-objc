@@ -51,6 +51,10 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         var token: Result<String, Error>?
         var notification: Result<MSALNativeAuthSASNotification?, Error>?
         var endpoint: Result<URL, Error>?
+        var resolvedEndpoint: Result<URL, Error>?
+        var resolvedAccounts: [MSALNativeAuthMFAAccountRecord] = []
+        var invalidatedEndpoints: [URL] = []
+        var decisionEndpoints: [URL] = []
         var activation: Result<MSALNativeAuthSASActivationResult, Error>?
         var confirmation: Result<String, Error>?
         var validation: Result<MSALNativeAuthSASValidationResult, Error>?
@@ -106,6 +110,18 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             return value.endpoint
         }
         return try mfaMockResult(result, operation: "endpoint")
+    }
+
+    func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
+        try Task.checkCancellation()
+        return try state.withValue { value in
+            value.resolvedAccounts.append(account)
+            return try value.resolvedEndpoint?.get() ?? account.endpoint
+        }
+    }
+
+    func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord) {
+        state.withValue { $0.invalidatedEndpoints.append(account.endpoint) }
     }
 
     func activate(input: MSALNativeAuthMFAActivation, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
@@ -206,6 +222,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     ) async throws -> MSALNativeAuthMFADecision {
         let snapshot = state.withValue { value in
             value.calls.append(.pin(challenge.guid, number, challenge.serverContext))
+            value.decisionEndpoints.append(endpoint)
             return value
         }
         try await snapshot.onDecision?()
@@ -218,6 +235,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     ) async throws {
         let snapshot = state.withValue { value in
             value.calls.append(.decision(challenge.guid, approved, challenge.serverContext))
+            value.decisionEndpoints.append(endpoint)
             return value
         }
         try await snapshot.onDecision?()

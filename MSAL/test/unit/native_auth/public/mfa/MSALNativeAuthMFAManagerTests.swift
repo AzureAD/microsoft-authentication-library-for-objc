@@ -2453,6 +2453,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(provider.state.snapshot.requests.first === graph.state.snapshot.parameters)
         XCTAssertTrue(graph.state.snapshot.tokens.first === tokenResult)
         XCTAssertTrue(sas.state.snapshot.calls.isEmpty)
+        XCTAssertEqual(sas.state.snapshot.invalidatedEndpoints, [account.endpoint])
     }
 
     func testDeleteAuthMethod_whenRegistrationMissing_shouldNotCreateRequestOrAcquireToken() async throws {
@@ -2582,6 +2583,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
     func testDeleteAuthMethod_whenServerFails_shouldReturnGeneralErrorWithoutRemovingAccount() async throws {
         // Arrange
+        let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
         let graph = try XCTUnwrap(self.graph)
         let provider = try XCTUnwrap(self.provider)
@@ -2608,6 +2610,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertFalse(failure.isUserSignedInWithMismatchedAccount)
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
         XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+        XCTAssertTrue(sas.state.snapshot.invalidatedEndpoints.isEmpty)
     }
 
     func testDeleteAuthMethod_whenLocalCleanupFails_shouldInvalidateSessionAndRetryCleanupWithoutGraph() async throws {
@@ -2649,6 +2652,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual((deletionError as? MSALNativeAuthMFAError)?.reason, .storageFailure(status: -1))
         XCTAssertEqual((decisionError as? MSALNativeAuthMFAError)?.reason, .invalidSession)
         XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
+        XCTAssertEqual(sas.state.snapshot.invalidatedEndpoints, [account.endpoint, account.endpoint])
         XCTAssertEqual(provider.state.snapshot.requests.count, 1)
         XCTAssertEqual(graph.state.snapshot.accounts.count, 1)
         XCTAssertEqual(graph.state.snapshot.tokens.count, 1)
@@ -2873,7 +2877,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
         var account = try XCTUnwrap(self.account)
-        let endpoint = try XCTUnwrap(self.endpoint)
         let routed = try XCTUnwrap(URL(string: "https://routed.example.test/validation"))
         let unrelated = try XCTUnwrap(URL(string: "https://unrelated.example.test/validation"))
         account.replicationScope = "scope"
@@ -2899,15 +2902,12 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let sut = try makeManager()
         sas.state.withValue {
             $0.token = .success("replacement-token")
-            $0.endpoints = .success(MSALNativeAuthSASEndpoints(
-                defaultURL: endpoint.absoluteString, endpoints: ["scope": routed.absoluteString]
-            ))
-            $0.endpoint = .success(routed)
+            $0.resolvedEndpoint = .success(routed)
             $0.startTokenChange = .success(())
             $0.completeTokenChange = .success(())
             $0.onStartTokenChange = { _ in
                 // Callback checks must not resolve a new destination after Start captured its routing.
-                sas.state.withValue { $0.endpoint = .success(unrelated) }
+                sas.state.withValue { $0.resolvedEndpoint = .success(unrelated) }
                 for notification in notifications {
                     sas.state.withValue { $0.notification = .success(.validation(notification)) }
                     let error = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
@@ -2928,10 +2928,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(rejected.snapshot.allSatisfy { ($0 as? MSALNativeAuthMFAError)?.reason == .unexpectedNotification })
         XCTAssertEqual(storage.state.snapshot.stored.accounts.first?.activatedToken, "replacement-token")
         XCTAssertTrue(storage.state.snapshot.stored.tokenChangeAttempts?.isEmpty == true)
-        XCTAssertEqual(sas.state.snapshot.calls.filter {
-            if case .endpoint = $0 { return true }
-            return false
-        }.count, 1)
+        XCTAssertEqual(sas.state.snapshot.resolvedAccounts.count, 1)
         XCTAssertEqual(sas.state.snapshot.calls.filter {
             if case .completeTokenChange = $0 { return true }
             return false
@@ -3041,34 +3038,65 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
     }
 
-    func testPullPendingNotifications_whenReplicationScopeKnown_shouldDiscoverAndCacheEndpointMap() async throws {
-        // Arrange
+    func testPullPendingNotifications_whenResolvingEndpoints_shouldDelegateEveryQueryWithoutManagerCaching() async throws {
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
-        let account = try XCTUnwrap(self.account)
-        let endpoint = try XCTUnwrap(self.endpoint)
+        var account = try XCTUnwrap(self.account)
         let routed = try XCTUnwrap(URL(string: "https://routed.example.test/validation"))
-        storage.state.withValue { $0.stored.accounts[0].replicationScope = "test-scope" }
+        let updated = try XCTUnwrap(URL(string: "https://updated.example.test/validation"))
+        for scope in ["", "test-scope"] {
+            account.replicationScope = scope
+            storage.state.withValue { $0.stored.accounts = [account] }
+            sas.state.withValue {
+                $0.calls = []
+                $0.resolvedAccounts = []
+                $0.resolvedEndpoint = .success(routed)
+                $0.discoveries = [.success(nil), .success(nil)]
+            }
+            let sut = try makeManager()
+            let first = try await sut.pullPendingNotifications()
+            sas.state.withValue { $0.resolvedEndpoint = .success(updated) }
+            let second = try await sut.pullPendingNotifications()
+            XCTAssertTrue(first.isEmpty)
+            XCTAssertTrue(second.isEmpty)
+            XCTAssertEqual(sas.state.snapshot.resolvedAccounts.map(\.replicationScope), [scope, scope])
+            XCTAssertEqual(sas.state.snapshot.calls, [
+                .discover(account.phoneAppDetailId, nil, routed), .discover(account.phoneAppDetailId, nil, updated)
+            ])
+        }
+    }
+
+    func testPullPendingNotifications_whenResolutionFails_shouldNotFallBackOrSendDiscovery() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        for failure in [Failure.transportFailure, .untrustedEndpoint, .invalidResponse] {
+            sas.state.withValue { $0.resolvedEndpoint = .failure(failure) }
+            let sut = try makeManager()
+            let error = await captureMFAOperationError { try await sut.pullPendingNotifications() }
+            XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, failure)
+            XCTAssertTrue(sas.state.snapshot.calls.isEmpty)
+        }
+    }
+
+    func testRespond_whenClientRoutingChanges_shouldUseIssuedSessionEndpoint() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let challenge = try makeChallenge()
+        let updated = try XCTUnwrap(URL(string: "https://updated.example.test/validation"))
         sas.state.withValue {
-            $0.endpoints = .success(MSALNativeAuthSASEndpoints(
-                defaultURL: endpoint.absoluteString, endpoints: ["test-scope": routed.absoluteString]
-            ))
-            $0.endpoint = .success(routed)
-            $0.discoveries = [.success(nil), .success(nil)]
+            $0.notification = .success(.authentication(guid: challenge.guid, endpoint: endpoint))
+            $0.authentications = [.success(challenge)]
+            $0.decision = .success(())
         }
         let sut = try makeManager()
-
-        // Act
-        let first = try await sut.pullPendingNotifications()
-        let second = try await sut.pullPendingNotifications()
-
-        // Assert
-        XCTAssertTrue(first.isEmpty)
-        XCTAssertTrue(second.isEmpty)
-        XCTAssertEqual(sas.state.snapshot.calls, [
-            .endpoints(endpoint), .endpoint("test-scope"), .discover(account.phoneAppDetailId, nil, routed),
-            .endpoint("test-scope"), .discover(account.phoneAppDetailId, nil, routed)
-        ])
+        let sessions = try await sut.handlePushNotification(payload: [:])
+        let session = try XCTUnwrap(sessions.first)
+        sas.state.withValue {
+            $0.resolvedEndpoint = .success(updated)
+            $0.discoveries = [.success(nil)]
+        }
+        _ = try await sut.pullPendingNotifications()
+        _ = try await sut.respond(authSession: session, action: .deny)
+        XCTAssertEqual(sas.state.snapshot.decisionEndpoints, [endpoint])
     }
 
     func testRegisterAuthMethod_whenDeviceMetadataMissing_shouldFailBeforeSavingOrActivating() async throws {
