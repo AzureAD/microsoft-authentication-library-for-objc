@@ -36,6 +36,8 @@ Legacy SAS retains an exact-URL-keyed memory map and discovers on a cache miss w
 
 Complete Authenticator-shaped enhanced pushes can provide challenge details without an initial SAS `PhoneAppAuthentication` request. The SAS client validates the route, matches a local registration, checks supported policy and constructs any protocol-specific decision context. Incomplete data or an unmatched account falls back to the existing SAS lookup; unsupported policy does not silently become a weaker challenge. Polling still retrieves details from SAS.
 
+EEID additionally requires a nonblank `sasSessionId` to bind decisions; if it is absent, the client fetches the challenge instead. Complete EEID pushes retain the existing number-matching requirement, registration/bundle/token binding and decision-response identity checks. They do not change `authenticate=no` or infer any additional authentication evidence.
+
 The internal enhanced-push gate is enabled for this experimental implementation. Disabling it retains fetch-first behavior. Clients without enhanced-push support return no projection and use the same fallback.
 
 Push `expiration` is a Unix-seconds deadline, checked at issuance, duplicate reuse and response (`now >= expiration` is expired). SAS responses without an expiration retain an unknown deadline; the SDK invents no TTL, countdown or timer. Decisions are still server-validated, even before a known deadline.
@@ -43,6 +45,14 @@ Push `expiration` is a Unix-seconds deadline, checked at issuance, duplicate reu
 Duplicate delivery reuses the exact original object and never refreshes its endpoint, credentials or deadline. Contexts are tied to their registration's in-memory generation and discarded when that registration is replaced. A concurrent details response with conflicting identity or supported policy is rejected without replacing the already-issued context.
 
 No active session or expiry is stored on disk. After restart, a complete push can create a new session locally; other requests fetch details again. An object issued by another manager remains invalid.
+
+## EEID pending discovery
+
+Endpoint resolution belongs to the SAS adapter. EEID validates and returns the account's gateway, preserving its permitted routing query. It performs no endpoint-discovery request, holds no endpoint cache and treats invalidation as a no-op; no disk cache, version refresh or fallback is introduced.
+
+EEID shares pending queries only when their effective headers, activated token and DOS preventer match, after registration binding validation; the manager also compares resolved endpoints. Discovery results `100` and `101` mean no pending session, with a nonsecret warning for an invalid DOS preventer. Other failures remain errors.
+
+A positive discovery may omit its GUID. Only the subsequent account-and-counter-bound lookup may send an empty GUID; every actionable response must supply a valid GUID and match the selected registration, tenant and object ID before constructing the existing decision context. The manager matches discovery registration/group/username to a local account, without username migration. An explicit empty group/username detail response is classified as expired and may contain an empty GUID; malformed supplied identifiers, missing required elements, mismatched binding/trust and unrelated service errors are not suppressed.
 
 ## Authentication decision lifetime
 

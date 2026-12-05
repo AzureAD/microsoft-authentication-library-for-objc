@@ -41,6 +41,8 @@ The default SAS validation follows Authenticator's legacy V2 rules: replication 
 
 The legacy adapter recognizes explicit `QrRegistration` and `DeviceTokenChangeV2` scenarios case-insensitively. Only when the scenario is missing or empty does it consult the deprecated `deviceTokenChangeVersion` marker: a case-insensitive `V2` identifies token change; otherwise the scenario remains unspecified for enrollment-only inference. The marker never overrides an explicit unsupported scenario, including V1 or sign-in scenarios.
 
+The EEID adapter requires the exact `DeviceTokenChangeV2` scenario, a decimal counter, and a matching tenant for V2 correlation. Routing echoes are optional because their requiredness is unconfirmed; every supplied routing value must match the captured account. A supplied empty value does not match a nonempty stored value. EEID never infers V2 from the deprecated `deviceTokenChangeVersion` marker. A missing scenario remains unspecified for enrollment-only inference; an empty or unsupported scenario is rejected.
+
 Callback hosts must match the captured account or Start destination, case-insensitively. Endpoint trust validation remains the adapter's responsibility; legacy `/pad` and MAC service paths are not compared as raw URLs. Mismatched callbacks fail before taking ownership of the pending attempt, so a later matching callback can still complete it. Existing one-in-flight and duplicate guards remain in effect.
 
 These checks establish matching request context, not unique server-attempt identity. Neither a local attempt UUID nor identical routing distinguishes an old, previously unseen push from a new attempt with the same context; SAS must validate the counter/proof and replacement token.
