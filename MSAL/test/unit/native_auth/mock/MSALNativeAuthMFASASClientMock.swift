@@ -61,6 +61,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         var decision: Result<Void, Error>?
         var endpoints: Result<MSALNativeAuthSASEndpoints, Error>?
         var onActivate: (@Sendable () async throws -> Void)?
+        var onConfirmActivation: (@Sendable () async throws -> Void)?
         var onValidateDeviceToken: (@Sendable () async throws -> Void)?
         var onStartTokenChange: (@Sendable (MSALNativeAuthMFAAccountRecord) async throws -> Void)?
         var onCompleteTokenChange: (@Sendable () async throws -> Void)?
@@ -113,11 +114,12 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     }
 
     func confirmActivation(code: String, endpoint: URL) async throws -> String {
-        let result = state.withValue { value in
+        let snapshot = state.withValue { value in
             value.calls.append(.confirm(code, endpoint))
-            return value.confirmation
+            return value
         }
-        return try mfaMockResult(result, operation: "confirmActivation")
+        try await snapshot.onConfirmActivation?()
+        return try mfaMockResult(snapshot.confirmation, operation: "confirmActivation")
     }
 
     func validateDeviceToken(guid: String, token: String, endpoint: URL) async throws -> MSALNativeAuthSASValidationResult {
