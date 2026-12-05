@@ -3036,6 +3036,218 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
     }
 
+    func testEnhancedPush_whenComplete_shouldReuseSessionAndRespondWithoutFetchingDetails() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        var challenge = try makeChallenge(requiresNumberMatching: true)
+        challenge.expiresAt = Date(timeIntervalSince1970: 200)
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: guid, endpoint: endpoint, fields: ["expiration": "200"]))
+            $0.enhancedChallenge = .success(challenge)
+            $0.pin = .success(.approved)
+        }
+        let sut = try makeManager(now: { Date(timeIntervalSince1970: 100) })
+
+        let first = try await sut.handlePushNotification(payload: [:])
+        let session = try XCTUnwrap(first.first)
+        let duplicate = try await sut.handlePushNotification(payload: [:])
+        let decision = try await sut.respond(authSession: session, action: .approve(number: "42"))
+
+        XCTAssertTrue(duplicate.first === session)
+        XCTAssertEqual(decision, .approved)
+        XCTAssertEqual(sas.state.snapshot.calls, [
+            .notification, .enhancedAuthentication(guid, token, endpoint), .notification, .pin(guid, "42", serverContext)
+        ])
+    }
+
+    func testEnhancedPush_whenIncompleteOrDisabled_shouldFetchDetails() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let challenge = try makeChallenge()
+        for enabled in [true, false] {
+            sas.state.withValue {
+                $0.calls = []
+                $0.notification = .success(.authentication(guid: guid, endpoint: endpoint, fields: ["expiration": "200"]))
+                $0.enhancedChallenge = enabled ? .success(nil) : .failure(Failure.unsupportedPolicy)
+                $0.authentications = [.success(challenge)]
+            }
+            let sut = try makeManager(enhancedPushEnabled: enabled)
+
+            let sessions = try await sut.handlePushNotification(payload: [:])
+
+            XCTAssertEqual(sessions.count, 1)
+            let expected: [MSALNativeAuthMFASASClientMock.Call] = enabled
+                ? [.notification, .enhancedAuthentication(guid, token, endpoint), .authentication(guid, token, nil, nil, endpoint)]
+                : [.notification, .authentication(guid, token, nil, nil, endpoint)]
+            XCTAssertEqual(sas.state.snapshot.calls, expected)
+        }
+    }
+
+    func testEnhancedPush_whenExpiredAtOrBeforeNow_shouldNotFetchOrPersist() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        for expiration in [99.0, 100.0] {
+            var challenge = try makeChallenge()
+            challenge.expiresAt = Date(timeIntervalSince1970: expiration)
+            sas.state.withValue {
+                $0.calls = []
+                $0.notification = .success(.authentication(guid: guid, endpoint: endpoint, fields: ["expiration": "100"]))
+                $0.enhancedChallenge = .success(challenge)
+            }
+            let sut = try makeManager(now: { Date(timeIntervalSince1970: 100) })
+
+            let error = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
+
+            XCTAssertTrue((error as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
+            XCTAssertEqual(sas.state.snapshot.calls, [.notification, .enhancedAuthentication(guid, token, endpoint)])
+            XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+        }
+    }
+
+    func testEnhancedPush_whenCachedSessionExpires_shouldRejectReuseAndDecisionWithoutSending() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let clock = MSALNativeAuthMFAMockState(Date(timeIntervalSince1970: 99))
+        var challenge = try makeChallenge()
+        challenge.expiresAt = Date(timeIntervalSince1970: 100)
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: guid, endpoint: endpoint, fields: ["expiration": "100"]))
+            $0.enhancedChallenge = .success(challenge)
+        }
+        let sut = try makeManager(now: { clock.snapshot })
+        let sessions = try await sut.handlePushNotification(payload: [:])
+        let session = try XCTUnwrap(sessions.first)
+        clock.withValue { $0 = Date(timeIntervalSince1970: 100) }
+
+        let duplicate = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
+        let decision = await captureMFAOperationError { try await sut.respond(authSession: session, action: .deny) }
+
+        XCTAssertTrue((duplicate as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
+        XCTAssertTrue((decision as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
+        XCTAssertEqual(sas.state.snapshot.calls, [.notification, .enhancedAuthentication(guid, token, endpoint), .notification])
+    }
+
+    func testEnhancedPush_whenPolicyOrIdentityRejected_shouldNotDowngradeToFetch() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let cases: [(Result<MSALNativeAuthSASAuthenticationResult?, Error>, Failure)] = [
+            (.failure(Failure.unsupportedPolicy), .unsupportedPolicy),
+            (.success(try makeChallenge(policySupported: false)), .unsupportedPolicy),
+            (.success(try makeChallenge(tenantId: "wrong-tenant")), .unknownAccount)
+        ]
+        for (projection, expected) in cases {
+            sas.state.withValue {
+                $0.calls = []
+                $0.notification = .success(.authentication(guid: guid, endpoint: endpoint, fields: ["expiration": "200"]))
+                $0.enhancedChallenge = projection
+            }
+            let sut = try makeManager()
+
+            let error = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
+
+            XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, expected)
+            XCTAssertEqual(sas.state.snapshot.calls, [.notification, .enhancedAuthentication(guid, token, endpoint)])
+            XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+        }
+    }
+
+    func testEnhancedPush_whenFetchRacesPush_shouldRejectConflictingPolicyAndPreserveIssuedContext() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let guid = self.guid
+        let fetched = try makeChallenge(requiresNumberMatching: true)
+        let enhanced = try makeChallenge()
+        let nestedSession = MSALNativeAuthMFAMockState<MSALNativeAuthMFAAuthSession?>(nil)
+        let sut = try makeManager()
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: guid, endpoint: endpoint))
+            $0.authentications = [.success(fetched)]
+            $0.enhancedChallenge = .success(enhanced)
+            $0.onAuthentication = {
+                sas.state.withValue {
+                    $0.onAuthentication = nil
+                    $0.notification = .success(.authentication(guid: guid, endpoint: endpoint, fields: ["expiration": "200"]))
+                }
+                let sessions = try await sut.handlePushNotification(payload: [:])
+                nestedSession.withValue { $0 = sessions.first }
+            }
+        }
+
+        let error = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
+        let duplicate = try await sut.handlePushNotification(payload: [:])
+
+        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .invalidResponse)
+        XCTAssertTrue(duplicate.first === nestedSession.snapshot)
+        XCTAssertFalse(try XCTUnwrap(duplicate.first).requiresNumberMatching)
+    }
+
+    func testEnhancedPush_whenManagerRecreated_shouldReprojectRatherThanReuseOldObject() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let challenge = try makeChallenge()
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: guid, endpoint: endpoint, fields: ["expiration": "200"]))
+            $0.enhancedChallenge = .success(challenge)
+        }
+        let firstManager = try makeManager()
+        let first = try await firstManager.handlePushNotification(payload: [:])
+        let oldSession = try XCTUnwrap(first.first)
+        let secondManager = try makeManager()
+        let second = try await secondManager.handlePushNotification(payload: [:])
+
+        let error = await captureMFAOperationError { try await secondManager.respond(authSession: oldSession, action: .deny) }
+
+        XCTAssertFalse(second.first === oldSession)
+        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .invalidSession)
+        XCTAssertEqual(sas.state.snapshot.calls.filter {
+            if case .enhancedAuthentication = $0 { return true }
+            return false
+        }.count, 2)
+    }
+
+    func testEnhancedPush_whenRegistrationReplaced_shouldDiscardPreviouslyIssuedSession() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let guid = self.guid
+        let challenge = try makeChallenge()
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: guid, endpoint: endpoint, fields: ["expiration": "200"]))
+            $0.enhancedChallenge = .success(challenge)
+        }
+        let sut = try makeManager()
+        let sessions = try await sut.handlePushNotification(payload: [:])
+        let oldSession = try XCTUnwrap(sessions.first)
+        sas.state.withValue {
+            $0.input = .success(MSALNativeAuthMFAActivation(code: "unit-test-activation", endpoint: endpoint))
+            $0.activation = .success(MSALNativeAuthSASActivationResult(
+                username: account.username, secret: "replacement-secret", confirmationCode: "unit-test-confirmation",
+                tenantId: account.tenantId, objectId: account.objectId
+            ))
+            $0.validation = .success(MSALNativeAuthSASValidationResult(
+                username: account.username, accountName: account.name, groupKey: account.groupKey, dosPreventer: account.dosPreventer
+            ))
+            $0.confirmation = .success(account.phoneAppDetailId)
+            $0.notification = .success(.validation(MSALNativeAuthSASValidationNotification(
+                guid: guid, endpoint: endpoint, scenario: .enrollment, counter: 7, tenantId: account.tenantId
+            )))
+            $0.onActivate = { _ = try await sut.handlePushNotification(payload: [:]) }
+        }
+        _ = try await sut.registerAuthMethod(registrationParameters: MSALNativeAuthMFARegistrationParameters(qrCode: "test-qr"))
+
+        let error = await captureMFAOperationError { try await sut.respond(authSession: oldSession, action: .deny) }
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: guid, endpoint: endpoint, fields: ["expiration": "200"]))
+        }
+        let replacement = try await sut.handlePushNotification(payload: [:])
+
+        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .invalidSession)
+        XCTAssertFalse(replacement.first === oldSession)
+        XCTAssertFalse(sas.state.snapshot.calls.contains { if case .decision = $0 { return true }; return false })
+    }
+
     private func issueSession(
         _ manager: MSALNativeAuthMFAManager,
         guid: String
@@ -3055,7 +3267,9 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         waitForEnrollmentValidationGracePeriod: @escaping @Sendable () async throws -> Void = {
             try await Task.sleep(for: .seconds(1))
         },
-        onValidationWaitStarted: (@Sendable () -> Void)? = nil
+        onValidationWaitStarted: (@Sendable () -> Void)? = nil,
+        enhancedPushEnabled: Bool = true,
+        now: @escaping @Sendable () -> Date = { Date() }
     ) throws -> MSALNativeAuthMFAManager {
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
@@ -3071,7 +3285,9 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             },
             waitForEnrollmentValidationGracePeriod: waitForEnrollmentValidationGracePeriod,
             onValidationWaitStarted: onValidationWaitStarted,
-            graphRequestFactory: { try graph.request(account: $0) }
+            graphRequestFactory: { try graph.request(account: $0) },
+            enhancedPushEnabled: enhancedPushEnabled,
+            now: now
         )
     }
 
