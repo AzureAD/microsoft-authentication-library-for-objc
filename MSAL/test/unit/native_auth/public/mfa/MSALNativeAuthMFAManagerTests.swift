@@ -296,6 +296,160 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    func testEEIDNumberMatching_whenResultIsSixOrSeven_shouldReturnDecisionWithoutFallback() async throws {
+        for (code, expected) in [("6", MSALNativeAuthMFADecision.approved), ("7", .denied)] {
+            let decision = try await submitEEIDNumberMatchingFixture(code: code)
+            XCTAssertEqual(decision, expected)
+        }
+    }
+
+    func testEEIDNumberMatching_whenResultIsCompletedOtherOrMalformed_shouldThrow() async throws {
+        let cases: [(String?, Failure)] = [
+            ("5", .completedSession),
+            ("8", .serviceFailure(operation: "PhoneAppPinValidation", code: "8")),
+            ("invalid", .invalidResponse),
+            (nil, .invalidResponse)
+        ]
+        for (code, expected) in cases {
+            do {
+                _ = try await submitEEIDNumberMatchingFixture(code: code)
+                XCTFail("Expected the EEID result to throw")
+            } catch {
+                XCTAssertEqual(error as? Failure, expected)
+            }
+        }
+    }
+
+    func testEEIDNumberMatching_whenDecisionIdentityMissingOrWrong_shouldThrowInsteadOfDenying() async throws {
+        let replacements: [String?] = [nil, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"]
+        for code in ["6", "7"] {
+            for field in ["azureObjectId", "tenantId", "username"] {
+                for replacement in replacements {
+                    do {
+                        _ = try await submitEEIDNumberMatchingFixture(
+                            code: code, identityField: field, identityReplacement: replacement
+                        )
+                        XCTFail("Expected missing or mismatched identity to throw")
+                    } catch {
+                        XCTAssertEqual(error as? Failure, .invalidResponse)
+                    }
+                }
+            }
+        }
+    }
+
+    func testEEIDNumberMatching_whenEnvelopeOrTransportFails_shouldNotReturnDenial() async throws {
+        do {
+            _ = try await submitEEIDNumberMatchingFixture(code: "7", envelopeSuccess: false)
+            XCTFail("Expected envelope failure")
+        } catch {
+            XCTAssertEqual(error as? Failure, .serviceFailure(operation: "PFPEnvelope", code: "1"))
+        }
+        do {
+            _ = try await submitEEIDNumberMatchingFixture(code: "7", transportError: URLError(.notConnectedToInternet))
+            XCTFail("Expected transport failure")
+        } catch {
+            XCTAssertEqual(error as? Failure, .transportFailure)
+        }
+    }
+
+    private func submitEEIDNumberMatchingFixture(
+        code: String?,
+        identityField: String? = nil,
+        identityReplacement: String? = nil,
+        envelopeSuccess: Bool = true,
+        transportError: Error? = nil
+    ) async throws -> MSALNativeAuthMFADecision {
+        typealias XML = MSALNativeAuthMFAXml
+        MSIDTestURLSession.clearResponses()
+        defer {
+            XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
+            MSIDTestURLSession.clearResponses()
+        }
+        let correlationId = try XCTUnwrap(UUID(uuidString: guid))
+        let endpoint = try XCTUnwrap(URL(
+            string: "https://mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc"
+        ))
+        let deviceToken = "apns2-0102"
+        var account = try eeidNotificationAccount()
+        account.endpoint = endpoint
+        account.activatedToken = deviceToken
+        account.bundleId = try XCTUnwrap(Bundle.main.bundleIdentifier)
+        let context: [String: Any] = [
+            "guid": guid, "registrationId": account.phoneAppDetailId, "tenantId": account.tenantId,
+            "objectId": account.objectId, "sasSessionId": "unit-test-session", "counter": 42,
+            "endpoint": endpoint.absoluteString,
+            "tokenDigest": "49bf49e9b033068bfa5aad3e5d7c9d1325900d17b2f32faa067ec7708b31f04e"
+        ]
+        let challenge = MSALNativeAuthSASAuthenticationResult(
+            guid: guid, registrationId: account.phoneAppDetailId, tenantId: account.tenantId, objectId: account.objectId,
+            replicationScope: account.replicationScope, routingHint: account.routingHint, countryCode: account.countryCode,
+            dosPreventer: account.dosPreventer, requiresNumberMatching: true, policySupported: true,
+            serverContext: try JSONSerialization.data(withJSONObject: context)
+        )
+        var identity = [
+            "azureObjectId": account.objectId, "tenantId": account.tenantId, "username": account.username
+        ]
+        if let identityField {
+            identity[identityField] = identityReplacement
+        }
+        var responseFields = identity.sorted { $0.key < $1.key }.map { XML(name: $0.key, text: $0.value) }
+        if let code {
+            responseFields.append(XML(name: "validationResult", text: code))
+        }
+        let response = XML(name: "pfpMessage", attributes: ["version": "1.6"], children: [
+            XML(name: "response", attributes: ["request-id": correlationId.uuidString.lowercased()], children: [
+                XML(name: "status", attributes: ["disposition": envelopeSuccess ? "success" : "fail"], children: [
+                    XML(name: "error-id", text: envelopeSuccess ? "0" : "1")
+                ]),
+                XML(name: "phoneAppPinValidationResponse", children: responseFields)
+            ])
+        ])
+        let httpResponse = try XCTUnwrap(HTTPURLResponse(
+            url: endpoint, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/xml"]
+        ))
+        let fixture = try XCTUnwrap(MSIDTestURLResponse.request(endpoint, reponse: httpResponse))
+        fixture.setResponseData(Data(response.encoded.utf8))
+        if let transportError {
+            fixture.setError(transportError)
+        }
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let request = XML(name: "pfpMessage", attributes: ["version": "1.6"], children: [
+            XML(name: "header"),
+            XML(name: "request", attributes: [
+                "request-id": correlationId.uuidString.lowercased(), "language": "en_us",
+                "async": "no", "response-url": "", "synthetic": "no"
+            ], children: [
+                XML(name: "phoneAppPinValidationRequest", children: [
+                    XML(name: "phoneAppContext", children: [
+                        XML(name: "guid", text: guid), XML(name: "oathCode"),
+                        XML(name: "needDosPreventer", text: "no"), XML(name: "deviceToken", text: deviceToken),
+                        XML(name: "version", text: version ?? "0"),
+                        XML(name: "osVersion", text: ProcessInfo.processInfo.operatingSystemVersionString)
+                    ]),
+                    XML(name: "oathCounter", text: "42"), XML(name: "completedInteractively", text: "yes"),
+                    XML(name: "isAppLockUsed", text: "no"), XML(name: "authenticate", text: "no"),
+                    XML(name: "selectedEntropyNumber", text: "12")
+                ])
+            ])
+        ])
+        fixture.setRequestBody(Data(request.encoded.utf8))
+        var expectedHeaders = [
+            "Content-Type": "text/xml; charset=utf-8", "client-request-id": correlationId.uuidString,
+            "AppName": try XCTUnwrap(account.bundleId), "x-ms-mac-action": "PhoneAppPinValidation",
+            "x-ms-client-tenant-id": account.tenantId, "x-ms-client-replication-scope": account.replicationScope,
+            "x-ms-routing-hint": account.routingHint, "x-ms-client-tenant-country-code": account.countryCode
+        ]
+        expectedHeaders["AppVersion"] = version
+        fixture.setRequestHeaders(expectedHeaders)
+        MSIDTestURLSession.add(fixture)
+        return try await MSALNativeAuthMFARequestContext.$correlationId.withValue(correlationId) {
+            try await MSALNativeAuthSASEEIDClient().submitNumberMatchingResponse(
+                challenge: challenge, token: deviceToken, account: account, number: "12", endpoint: endpoint
+            )
+        }
+    }
+
     private func eeidNotificationAccount() throws -> MSALNativeAuthMFAAccountRecord {
         var account = try XCTUnwrap(self.account)
         account.replicationScope = "test-scope"
@@ -2106,7 +2260,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
         let issuedSessions = try await sut.handlePushNotification(payload: [:])
         let session = try XCTUnwrap(issuedSessions.first)
-        sas.state.withValue { $0.pin = .success(()) }
+        sas.state.withValue { $0.pin = .success(.approved) }
         let invalid: [String?] = [nil, "", "1a", "12345678901", "\u{FF11}\u{FF12}"]
 
         // Act
@@ -2126,6 +2280,88 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             .notification, .authentication(guid, token, nil, nil, endpoint),
             .pin(guid, "42", serverContext)
         ])
+    }
+
+    func testRespond_whenNumberRejected_shouldReturnDeniedAndCompleteWithoutAdditionalRequest() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let guid = self.guid
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let sut = try makeManager()
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: guid, endpoint: endpoint))
+            $0.authentications = [.success(challenge)]
+            $0.pin = .success(.denied)
+        }
+        let sessions = try await sut.handlePushNotification(payload: [:])
+        let session = try XCTUnwrap(sessions.first)
+        let savesBeforeDecision = storage.state.snapshot.saveAttempts.count
+
+        let decision = try await sut.respond(authSession: session, action: .approve(number: "42"))
+        let retry = await captureMFAOperationError {
+            try await sut.respond(authSession: session, action: .approve(number: "43"))
+        }
+        let duplicate = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
+
+        XCTAssertEqual(decision, .denied)
+        XCTAssertEqual((retry as? MSALNativeAuthMFAError)?.reason, .completedSession)
+        XCTAssertEqual((duplicate as? MSALNativeAuthMFAError)?.reason, .completedSession)
+        XCTAssertEqual(storage.state.snapshot.saveAttempts.count, savesBeforeDecision)
+        XCTAssertEqual(sas.state.snapshot.calls.filter {
+            if case .pin = $0 { return true }
+            return false
+        }, [.pin(guid, "42", serverContext)])
+        XCTAssertFalse(sas.state.snapshot.calls.contains {
+            if case .decision = $0 { return true }
+            return false
+        })
+    }
+
+    func testRespond_whenNumberValidationFails_shouldThrowWithoutDenialFallback() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let guid = self.guid
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let failures: [(Error, Failure?)] = [
+            (Failure.completedSession, .completedSession),
+            (Failure.transportFailure, .transportFailure),
+            (Failure.serviceFailure(operation: "PhoneAppPinValidation", code: "8"),
+             .serviceFailure(operation: "PhoneAppPinValidation", code: "8")),
+            (Failure.invalidResponse, .invalidResponse),
+            (CancellationError(), nil)
+        ]
+
+        for (failure, expected) in failures {
+            let sut = try makeManager()
+            sas.state.withValue {
+                $0.calls = []
+                $0.notification = .success(.authentication(guid: guid, endpoint: endpoint))
+                $0.authentications = [.success(challenge)]
+                $0.pin = .failure(failure)
+            }
+            let sessions = try await sut.handlePushNotification(payload: [:])
+            let session = try XCTUnwrap(sessions.first)
+
+            let error = await captureMFAOperationError {
+                try await sut.respond(authSession: session, action: .approve(number: "42"))
+            }
+
+            if let expected {
+                XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, expected)
+                XCTAssertFalse((error as? MSALNativeAuthMFAError)?.isInvalidCode == true)
+            } else {
+                XCTAssertTrue(error is CancellationError)
+            }
+            XCTAssertEqual(sas.state.snapshot.calls.filter {
+                if case .pin = $0 { return true }
+                return false
+            }.count, 1)
+            XCTAssertFalse(sas.state.snapshot.calls.contains {
+                if case .decision = $0 { return true }
+                return false
+            })
+        }
     }
 
     func testRespond_whenDenyingNumberMatchingChallenge_shouldSendDenialWithoutPinValidation() async throws {
@@ -3152,6 +3388,122 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(graph.state.snapshot.tokens.isEmpty)
         XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
+    }
+
+    func testLegacyNumberMatching_whenRecognizedResult_shouldReturnDecisionWithOneRequest() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        for (code, expected) in [("6", MSALNativeAuthMFADecision.approved), ("7", .denied)] {
+            let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+            let response = legacyNumberMatchingFixture(resultElements: "<validationResult>\(code)</validationResult>")
+            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+                requests.withValue { $0.append(request) }
+                return response
+            })
+
+            let decision = try await client.submitNumberMatchingResponse(
+                challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
+            )
+
+            XCTAssertEqual(decision, expected)
+            XCTAssertEqual(requests.snapshot.count, 1)
+            let request = try XCTUnwrap(requests.snapshot.first)
+            XCTAssertEqual(request.url, endpoint)
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppPinValidation")
+            let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let operation = try xml.child("request").child("phoneAppPinValidationRequest")
+            XCTAssertEqual(try xml.child("request").children.count, 1)
+            XCTAssertEqual(try operation.value("authenticate"), "yes")
+            XCTAssertEqual(try operation.value("selectedEntropyNumber"), "42")
+            XCTAssertEqual(try operation.value("completedInteractively"), "yes")
+            XCTAssertEqual(try operation.child("pin").attributes["stored"], "no")
+            XCTAssertEqual(try operation.child("phoneAppContext").value("guid"), challenge.guid)
+            XCTAssertEqual(try operation.child("phoneAppContext").value("deviceToken"), token)
+        }
+    }
+
+    func testLegacyNumberMatching_whenInvalidResultOrEnvelope_shouldThrowWithoutFallback() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let fixtures: [(Data, Failure)] = [
+            (legacyNumberMatchingFixture(resultElements: "<validationResult>5</validationResult>"), .completedSession),
+            (legacyNumberMatchingFixture(resultElements: "<validationResult>8</validationResult>"),
+             .serviceFailure(operation: "PhoneAppPinValidation", code: "8")),
+            (legacyNumberMatchingFixture(resultElements: "<validationResult>06</validationResult>"),
+             .serviceFailure(operation: "PhoneAppPinValidation", code: "06")),
+            (legacyNumberMatchingFixture(resultElements: "<validationResult>wrong</validationResult>"), .invalidResponse),
+            (legacyNumberMatchingFixture(resultElements: "<validationResult></validationResult>"), .invalidResponse),
+            (legacyNumberMatchingFixture(resultElements: "<validationResult>12345678901</validationResult>"), .invalidResponse),
+            (legacyNumberMatchingFixture(resultElements: ""), .invalidResponse),
+            (legacyNumberMatchingFixture(
+                resultElements: "<validationResult>6</validationResult><validationResult>7</validationResult>"
+            ), .invalidResponse),
+            (legacyNumberMatchingFixture(resultElements: "<validationResult>7</validationResult>", disposition: "failure"),
+             .serviceFailure(operation: "PhoneAppPinValidation", code: "Rejected")),
+            (legacyNumberMatchingFixture(
+                resultElements: "<validationResult>7</validationResult>", responseName: "phoneAppAuthenticationResultResponse"
+            ), .invalidResponse),
+            (Data("<pfpMessage>".utf8), .invalidResponse)
+        ]
+        for (response, expected) in fixtures {
+            let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+                requests.withValue { $0.append(request) }
+                return response
+            })
+            do {
+                let decision = try await client.submitNumberMatchingResponse(
+                    challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
+                )
+                XCTFail("Expected an error, received \(decision)")
+            } catch {
+                XCTAssertEqual(error as? Failure, expected)
+            }
+            XCTAssertEqual(requests.snapshot.count, 1)
+            XCTAssertEqual(requests.snapshot.first?.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppPinValidation")
+        }
+    }
+
+    func testLegacyNumberMatching_whenTransportOrCancellationFails_shouldPropagateWithoutFallback() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let failures: [Error] = [Failure.transportFailure, CancellationError()]
+        for failure in failures {
+            let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+                requests.withValue { $0.append(request) }
+                throw failure
+            })
+            do {
+                let decision = try await client.submitNumberMatchingResponse(
+                    challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
+                )
+                XCTFail("Expected an error, received \(decision)")
+            } catch {
+                if failure is CancellationError {
+                    XCTAssertTrue(error is CancellationError)
+                } else {
+                    XCTAssertEqual(error as? Failure, .transportFailure)
+                }
+            }
+            XCTAssertEqual(requests.snapshot.count, 1)
+            XCTAssertEqual(requests.snapshot.first?.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppPinValidation")
+        }
+    }
+
+    private func legacyNumberMatchingFixture(
+        resultElements: String,
+        disposition: String = "success",
+        responseName: String = "phoneAppPinValidationResponse"
+    ) -> Data {
+        Data("""
+        <pfpMessage><response><status disposition="\(disposition)"/>
+        <\(responseName)>\(resultElements)</\(responseName)></response></pfpMessage>
+        """.utf8)
     }
 
     func testLegacyNotification_whenScenarioMissingOrEmpty_shouldRequireV2MarkerForTokenChange() throws {

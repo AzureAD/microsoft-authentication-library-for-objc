@@ -298,7 +298,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
     func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
-    ) async throws {
+    ) async throws -> MSALNativeAuthMFADecision {
         guard !number.isEmpty, number.utf8.count <= 10, number.utf8.allSatisfy({ (48...57).contains($0) }) else {
             throw Failure.invalidNumber
         }
@@ -308,8 +308,9 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         let result = try await phoneApp(operation: "PhoneAppPinValidation", endpoint: endpoint, fields: fields, headers: headers(account))
         let code = try numericCode(result, "validationResult")
         if code == "5" { throw Failure.completedSession }
-        guard code == "6" else { throw Failure.serviceFailure(operation: "PhoneAppPinValidation", code: code) }
+        guard code == "6" || code == "7" else { throw Failure.serviceFailure(operation: "PhoneAppPinValidation", code: code) }
         try validateDecisionIdentity(result, account: account)
+        return code == "6" ? .approved : .denied
     }
 
     func authenticationResult(

@@ -289,12 +289,14 @@ public actor MSALNativeAuthMFAManager {
     /// Legacy SAS ordinary approval is used only for a validated session that does not require number matching.
     /// Pass `.deny` without a number. Every returned session supports both actions, subject to service and session validation.
     /// Unsupported policy detected on revalidation fails before submission rather than permitting a deny-only fallback.
-    /// Returns `.approved` or `.denied` only after acknowledgment of that action, not sign-in completion or token issuance.
-    /// Wrong numbers, service rejection, transport failure and cancellation throw, never return `.denied` as a fallback.
+    /// Returns `.approved` for acknowledged approval. A confirmed wrong matching number returns `.denied`,
+    /// as does an acknowledged explicit denial. A wrong number completes the local session without an extra denial request.
+    /// Other service rejections, transport failure and cancellation throw; they never become `.denied` as a fallback.
+    /// Neither decision means hosted sign-in completed or a token was issued.
     /// Concurrent submissions are rejected. Acknowledged decisions are remembered in a five-entry in-memory cache,
     /// not persisted; eviction or a new manager loses that history. Errors and cancellation leave the session incomplete.
     /// The host may explicitly submit again; the SDK never retries automatically and SAS decides whether it is still valid.
-    /// Neither an error nor a cache miss proves that an earlier decision was not applied. Wrong-number continuation is not assumed.
+    /// Neither an error nor a cache miss proves that an earlier decision was not applied. Do not retry a confirmed wrong number.
     /// The expected number is never exposed. Do not log the entered number.
     public func respond(
         authSession: MSALNativeAuthMFAAuthSession,
@@ -894,7 +896,7 @@ public actor MSALNativeAuthMFAManager {
     /// - Parameters:
     ///   - session: The exact session instance previously returned by this manager.
     ///   - action: Approval with an optional matching number, or denial.
-    /// - Returns: The submitted decision after the SAS operation succeeds.
+    /// - Returns: The confirmed approval or denial, including denial for an incorrect matching number.
     /// - Throws: Invalid/completed session, unavailable registration, unsupported policy, invalid number, or operation errors.
     // swiftlint:disable:next function_body_length
     private func submitDecision(
@@ -947,8 +949,9 @@ public actor MSALNativeAuthMFAManager {
             sessionContexts[session.guid]?.isSubmittingDecision = false
         }
 
+        let decision: MSALNativeAuthMFADecision
         if shouldApprove && context.challenge.requiresNumberMatching {
-            try await sasClient.submitNumberMatchingResponse(
+            decision = try await sasClient.submitNumberMatchingResponse(
                 challenge: context.challenge,
                 token: context.token,
                 account: context.account,
@@ -963,13 +966,14 @@ public actor MSALNativeAuthMFAManager {
                 approved: shouldApprove,
                 endpoint: context.endpoint
             )
+            decision = shouldApprove ? .approved : .denied
         }
 
         if let index = recentAuthSessions.firstIndex(where: { $0.id == session.guid }) {
             recentAuthSessions[index].state = .complete
         }
         sessionContexts.removeValue(forKey: session.guid)
-        return shouldApprove ? .approved : .denied
+        return decision
     }
 
     // MARK: - State and validation

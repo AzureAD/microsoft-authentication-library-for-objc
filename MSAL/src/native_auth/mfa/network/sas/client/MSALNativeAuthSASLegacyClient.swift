@@ -38,6 +38,16 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     private var counter: String { String(UInt64(Date().timeIntervalSince1970 / 30)) }
     private var osVersion: String { ProcessInfo.processInfo.operatingSystemVersionString }
+    private let sendPhoneAppRequest: @Sendable (URLRequest) async throws -> Data
+
+    init(sendPhoneAppRequest: @escaping @Sendable (URLRequest) async throws -> Data = { request in
+        try await MSALNativeAuthMFAHttpRequest.send(
+            request, validate: MSALNativeAuthMFAEndpoint.Policy.phoneApp.validate,
+            acceptsEmptyResponse: { try MSALNativeAuthMFAEndpoint.Policy.phoneApp.acceptsEmptyResponse($0) }
+        )
+    }) {
+        self.sendPhoneAppRequest = sendPhoneAppRequest
+    }
 
     func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation {
         try parameters.validatedActivation()
@@ -198,7 +208,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
     func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
-    ) async throws {
+    ) async throws -> MSALNativeAuthMFADecision {
         let result = try await phoneApp(operation: "PhoneAppPinValidation", endpoint: endpoint, fields: [
             context(guid: challenge.guid, token: token, proof: "", needsDos: false),
             XML(name: "oathCounter", text: counter), XML(name: "completedInteractively", text: "yes"),
@@ -208,7 +218,11 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         let code = try result.value("validationResult")
         guard Int(code) != nil, code.count <= 10 else { throw Failure.invalidResponse }
         if code == "5" { throw Failure.completedSession }
-        guard code == "6" else { throw Failure.serviceFailure(operation: "PhoneAppPinValidation", code: code) }
+        switch code {
+        case "6": return .approved
+        case "7": return .denied
+        default: throw Failure.serviceFailure(operation: "PhoneAppPinValidation", code: code)
+        }
     }
 
     func authenticationResult(
@@ -319,9 +333,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         var request = try request(endpoint: endpoint, body: body, endpointPolicy: .phoneApp)
         request.setValue(operation, forHTTPHeaderField: "x-ms-mac-action")
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-        let result = try XML.parse(await MSALNativeAuthMFAHttpRequest.send(
-            request, validate: Policy.phoneApp.validate, acceptsEmptyResponse: { try Policy.phoneApp.acceptsEmptyResponse($0) }
-        ))
+        let result = try XML.parse(await sendPhoneAppRequest(request))
         let response = try result.child("response")
         guard try response.child("status").attributes["disposition"] == "success" else {
             throw Failure.serviceFailure(operation: operation, code: "Rejected")
