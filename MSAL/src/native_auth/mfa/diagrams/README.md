@@ -38,6 +38,8 @@ Complete Authenticator-shaped enhanced pushes can provide challenge details with
 
 EEID additionally requires a nonblank `sasSessionId` to bind decisions; if it is absent, the client fetches the challenge instead. Complete EEID pushes retain the existing number-matching requirement, registration/bundle/token binding and decision-response identity checks. They do not change `authenticate=no` or infer any additional authentication evidence.
 
+EEID projects the explicit `isAppLockRequired` requirement (`yes`/`no` in fetched XML, `true`/`false` in enhanced pushes). Approval uses the manager's session-bound host verifier evidence to serialize `isAppLockUsed=yes`; absent or mismatched evidence cannot satisfy a required check. Denial skips verification and sends `no`. The default-enabled internal App Lock gate fails closed when disabled. Other unsupported policy restrictions and `authenticate=no` remain unchanged.
+
 The internal enhanced-push gate is enabled for this experimental implementation. Disabling it retains fetch-first behavior. Clients without enhanced-push support return no projection and use the same fallback.
 
 Push `expiration` is a Unix-seconds deadline, checked at issuance, duplicate reuse and response (`now >= expiration` is expired). SAS responses without an expiration retain an unknown deadline; the SDK invents no TTL, countdown or timer. Decisions are still server-validated, even before a known deadline.

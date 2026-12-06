@@ -63,6 +63,20 @@ private final class MSALNativeAuthMFAEEIDResponseFixture: MSIDTestURLResponse {
     }
 }
 
+private actor MSALNativeAuthMFAEEIDAppLockVerifier: MSALNativeAuthMFAAppLockVerifying {
+    private(set) var calls = 0
+    let succeeds: Bool
+
+    init(succeeds: Bool = true) {
+        self.succeeds = succeeds
+    }
+
+    func verifyAppLock(for _: MSALNativeAuthMFAAuthSession) async throws {
+        calls += 1
+        if !succeeds { throw CancellationError() }
+    }
+}
+
 final class MSALNativeAuthMFAManagerTests: XCTestCase {
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
@@ -558,7 +572,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
     func testEEIDEnhancedPush_whenPolicyUnsupported_shouldNotCreateContext() throws {
         let account = try eeidEnhancedAccount()
-        for field in ["userCredentialPolicy", "isAppLockRequired"] {
+        for field in ["userCredentialPolicy", "returnLocationData"] {
             var payload = eeidEnhancedPayload(account)
             payload[field] = field == "userCredentialPolicy" ? "not-base64" : "true"
             XCTAssertThrowsError(try MSALNativeAuthSASEEIDClient().authenticationChallenge(
@@ -805,7 +819,9 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
-    private func fetchEEIDPendingDetailsFixture(mutation: String?) async throws -> MSALNativeAuthSASAuthenticationResult {
+    private func fetchEEIDPendingDetailsFixture(
+        mutation: String?, appLockRequirement: String = "no", appLockEnabled: Bool = true
+    ) async throws -> MSALNativeAuthSASAuthenticationResult {
         typealias XML = MSALNativeAuthMFAXml
         let account = try eeidEnhancedAccount()
         MSIDTestURLSession.clearResponses()
@@ -816,7 +832,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let identity = [
             "tenantId": account.tenantId, "azureObjectId": account.objectId, "phoneAppDetailId": account.phoneAppDetailId,
             "sasSessionId": "pending-session", "groupKey": account.groupKey, "username": account.username,
-            "isAppLockRequired": "no", "userCredentialPolicy": "EgIoAg=="
+            "isAppLockRequired": appLockRequirement, "userCredentialPolicy": "EgIoAg=="
         ]
         let info = identity.sorted { $0.key < $1.key }.filter {
             mutation != "expiredMissingIdentity" || $0.key != "username"
@@ -850,7 +866,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                 XML(name: "phoneAppInfo", children: info)
             ].filter { mutation != "expiredMissingGuid" || $0.name != "guid" }
         )
-        return try await MSALNativeAuthSASEEIDClient().fetchAuthenticationChallenge(
+        return try await MSALNativeAuthSASEEIDClient(appLockEnabled: appLockEnabled).fetchAuthenticationChallenge(
             guid: "", token: account.activatedToken, account: account, counter: 42, endpoint: account.endpoint
         )
     }
@@ -1005,6 +1021,107 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    func testEEIDAppLock_shouldProjectFetchedAndEnhancedRequirementAndFailClosedWhenDisabled() async throws {
+        let fetched = try await fetchEEIDPendingDetailsFixture(mutation: nil, appLockRequirement: "yes")
+        XCTAssertTrue(fetched.requiresAppLock)
+        for requirement in ["yes", "true", "invalid"] {
+            do {
+                _ = try await fetchEEIDPendingDetailsFixture(
+                    mutation: nil, appLockRequirement: requirement, appLockEnabled: requirement != "yes"
+                )
+                XCTFail("Expected disabled or malformed App Lock requirement to fail")
+            } catch {
+                XCTAssertEqual(error as? Failure, .unsupportedPolicy)
+            }
+        }
+        let account = try eeidEnhancedAccount()
+        var payload = eeidEnhancedPayload(account)
+        payload["isAppLockRequired"] = "true"
+        let enhanced = try XCTUnwrap(MSALNativeAuthSASEEIDClient().authenticationChallenge(
+            from: payload, guid: guid, token: account.activatedToken, accounts: [account], endpoint: account.endpoint
+        ))
+        XCTAssertTrue(enhanced.requiresAppLock)
+        XCTAssertThrowsError(try MSALNativeAuthSASEEIDClient(appLockEnabled: false).authenticationChallenge(
+            from: payload, guid: guid, token: account.activatedToken, accounts: [account], endpoint: account.endpoint
+        ))
+    }
+
+    func testEEIDAppLock_whenVerified_shouldPreserveNumberMatchingWireAndResponseIdentity() async throws {
+        let account = try eeidEnhancedAccount()
+        let evidence = MSALNativeAuthMFAAppLockEvidence.verified(guid: guid, registrationId: account.phoneAppDetailId)
+        for code in ["6", "7"] {
+            let decision = try await submitEEIDNumberMatchingFixture(
+                code: code, requiresAppLock: true, appLockEvidence: evidence, expectedAppLockUsed: true
+            )
+            XCTAssertEqual(decision, code == "6" ? .approved : .denied)
+        }
+        do {
+            _ = try await submitEEIDNumberMatchingFixture(
+                code: "7", identityField: "tenantId", identityReplacement: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                requiresAppLock: true, appLockEvidence: evidence, expectedAppLockUsed: true
+            )
+            XCTFail("Verified App Lock must not bypass response identity")
+        } catch {
+            XCTAssertEqual(error as? Failure, .invalidResponse)
+        }
+    }
+
+    func testEEIDAppLock_whenEvidenceMissingOrMismatched_shouldNotSubmitApproval() async throws {
+        let account = try eeidEnhancedAccount()
+        let evidence: [MSALNativeAuthMFAAppLockEvidence] = [
+            .notUsed,
+            .verified(guid: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", registrationId: account.phoneAppDetailId),
+            .verified(guid: guid, registrationId: "other-registration")
+        ]
+        for value in evidence {
+            do {
+                _ = try await submitEEIDNumberMatchingFixture(
+                    code: "6", requiresAppLock: true, appLockEvidence: value, expectsRequest: false
+                )
+                XCTFail("Unbound or absent verification must not submit")
+            } catch {
+                XCTAssertNotNil(error as? Failure)
+            }
+        }
+    }
+
+    func testEEIDAppLock_whenRequired_shouldInvokeHostVerifierAndSkipItForDenial() async throws {
+        let verifier = MSALNativeAuthMFAEEIDAppLockVerifier()
+        let configuration = MSALNativeAuthMFAAppLockConfiguration(verifier: verifier)
+        let approved = try await submitEEIDNumberMatchingFixture(
+            code: "6", enhancedPush: true, requiresAppLock: true,
+            expectedAppLockUsed: true, appLock: configuration
+        )
+        XCTAssertEqual(approved, .approved)
+        let denied = try await submitEEIDNumberMatchingFixture(
+            code: "1", enhancedPush: true, deny: true, requiresAppLock: true, appLock: configuration
+        )
+        XCTAssertEqual(denied, .denied)
+        let calls = await verifier.calls
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testEEIDAppLock_whenLocalRequirementOrFailedVerifier_shouldNotFabricateEvidence() async throws {
+        let verifier = MSALNativeAuthMFAEEIDAppLockVerifier()
+        let approved = try await submitEEIDNumberMatchingFixture(
+            code: "6", enhancedPush: true, expectedAppLockUsed: true,
+            appLock: MSALNativeAuthMFAAppLockConfiguration(requiresAppLock: true, verifier: verifier)
+        )
+        XCTAssertEqual(approved, .approved)
+        let failingVerifier = MSALNativeAuthMFAEEIDAppLockVerifier(succeeds: false)
+        do {
+            _ = try await submitEEIDNumberMatchingFixture(
+                code: "6", enhancedPush: true, requiresAppLock: true, expectsRequest: false,
+                appLock: MSALNativeAuthMFAAppLockConfiguration(verifier: failingVerifier)
+            )
+            XCTFail("Failed verification must not submit approval")
+        } catch {
+            XCTAssertNotNil(error as? MSALNativeAuthMFAError)
+        }
+        let calls = await failingVerifier.calls
+        XCTAssertEqual(calls, 1)
+    }
+
     private func submitEEIDNumberMatchingFixture(
         code: String?,
         identityField: String? = nil,
@@ -1012,7 +1129,12 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         envelopeSuccess: Bool = true,
         transportError: Error? = nil,
         enhancedPush: Bool = false,
-        deny: Bool = false
+        deny: Bool = false,
+        requiresAppLock: Bool = false,
+        appLockEvidence: MSALNativeAuthMFAAppLockEvidence = .notUsed,
+        expectedAppLockUsed: Bool = false,
+        expectsRequest: Bool = true,
+        appLock: MSALNativeAuthMFAAppLockConfiguration = .init()
     ) async throws -> MSALNativeAuthMFADecision {
         typealias XML = MSALNativeAuthMFAXml
         MSIDTestURLSession.clearResponses()
@@ -1039,7 +1161,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             guid: guid, registrationId: account.phoneAppDetailId, tenantId: account.tenantId, objectId: account.objectId,
             replicationScope: account.replicationScope, routingHint: account.routingHint, countryCode: account.countryCode,
             dosPreventer: account.dosPreventer, requiresNumberMatching: true, policySupported: true,
-            serverContext: try JSONSerialization.data(withJSONObject: context)
+            serverContext: try JSONSerialization.data(withJSONObject: context), requiresAppLock: requiresAppLock
         )
         var identity = [
             "azureObjectId": account.objectId, "tenantId": account.tenantId, "username": account.username
@@ -1095,7 +1217,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                         XML(name: "osVersion", text: ProcessInfo.processInfo.operatingSystemVersionString)
                     ]),
                     XML(name: "oathCounter", text: "42"), XML(name: "completedInteractively", text: "yes"),
-                    XML(name: "isAppLockUsed", text: "no")
+                    XML(name: "isAppLockUsed", text: expectedAppLockUsed ? "yes" : "no")
                 ] + decisionFields)
             ])
         ])
@@ -1116,20 +1238,23 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
         expectedHeaders["AppVersion"] = version
         fixture.setRequestHeaders(expectedHeaders)
-        MSIDTestURLSession.add(fixture)
+        if expectsRequest { MSIDTestURLSession.add(fixture) }
         if enhancedPush {
             let storage = MSALNativeAuthMFAStorageMock(MSALNativeAuthMFAStoredState(
                 accounts: [account], currentToken: deviceToken
             ))
             let manager = MSALNativeAuthMFAManager(sasClient: MSALNativeAuthSASEEIDClient(), storage: storage)
-            let sessions = try await manager.handlePushNotification(payload: eeidEnhancedPayload(account))
+            var payload = eeidEnhancedPayload(account)
+            payload["isAppLockRequired"] = requiresAppLock ? "true" : "false"
+            let sessions = try await manager.handlePushNotification(payload: payload)
             XCTAssertEqual(sessions.count, 1)
             let session = try XCTUnwrap(sessions.first)
-            return try await manager.respond(authSession: session, action: deny ? .deny : .approve(number: "12"))
+            return try await manager.respond(authSession: session, action: deny ? .deny : .approve(number: "12"), appLock: appLock)
         }
         return try await MSALNativeAuthMFARequestContext.$correlationId.withValue(correlationId) {
             try await MSALNativeAuthSASEEIDClient().submitNumberMatchingResponse(
-                challenge: challenge, token: deviceToken, account: account, number: "12", endpoint: endpoint
+                challenge: challenge, token: deviceToken, account: account, number: "12", endpoint: endpoint,
+                appLockEvidence: appLockEvidence
             )
         }
     }

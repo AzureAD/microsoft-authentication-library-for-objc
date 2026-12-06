@@ -38,6 +38,11 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
     private let namespace = "http://www.phonefactor.com/PfPaWs"
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     private var osVersion: String { ProcessInfo.processInfo.operatingSystemVersionString }
+    private let appLockEnabled: Bool
+
+    init(appLockEnabled: Bool = true) {
+        self.appLockEnabled = appLockEnabled
+    }
 
     func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation {
         if let qrCode = parameters.qrCode {
@@ -119,7 +124,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         guard let guid = UUID(uuidString: guid)?.uuidString.lowercased() else { throw Failure.invalidSession }
         _ = try Route.phoneApp.url(endpoint.absoluteString)
         guard let push = try MSALNativeAuthMFANotification.enhancedChallenge(
-            from: fields, guid: guid, accounts: accounts, allowsDeviceBasedPush: true
+            from: fields, guid: guid, accounts: accounts, allowsDeviceBasedPush: true, allowsAppLock: appLockEnabled
         ) else { return nil }
         // EEID decisions require this binding even though the enhanced push contract makes it optional.
         guard let sessionId = fields["sasSessionId"],
@@ -144,7 +149,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
             tenantId: account.tenantId.lowercased(), objectId: account.objectId.lowercased(),
             replicationScope: push.replicationScope, routingHint: push.routingHint, countryCode: push.countryCode,
             dosPreventer: push.dosPreventer, requiresNumberMatching: true, policySupported: true,
-            serverContext: try JSONEncoder().encode(context), expiresAt: push.expiresAt
+            serverContext: try JSONEncoder().encode(context), expiresAt: push.expiresAt, requiresAppLock: push.requiresAppLock
         )
     }
 
@@ -365,7 +370,9 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         for name in ["returnLocationData", "isSilent"] {
             if let value = try info.optionalValue(name), value != "no" { throw Failure.unsupportedPolicy }
         }
-        guard try info.value("isAppLockRequired") == "no" else { throw Failure.unsupportedPolicy }
+        let appLockRequirement = try info.value("isAppLockRequired")
+        guard ["yes", "no"].contains(appLockRequirement),
+              appLockEnabled || appLockRequirement == "no" else { throw Failure.unsupportedPolicy }
         let policy = try MSALNativeAuthMFACredentialPolicy(
             encoded: requiredText(info, "userCredentialPolicy"), allowsDeviceBasedPush: true
         )
@@ -381,18 +388,23 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
             guid: id, registrationId: registrationId, tenantId: tenantId, objectId: objectId,
             replicationScope: info.optionalValue("replicationScope"), routingHint: info.optionalValue("routingHint"),
             countryCode: info.optionalValue("countryCode"), dosPreventer: dosPreventer,
-            requiresNumberMatching: true, policySupported: true, serverContext: JSONEncoder().encode(serverContext)
+            requiresNumberMatching: true, policySupported: true, serverContext: JSONEncoder().encode(serverContext),
+            requiresAppLock: appLockRequirement == "yes"
         )
     }
 
     func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
-        account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
+        account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL,
+        appLockEvidence: MSALNativeAuthMFAAppLockEvidence
     ) async throws -> MSALNativeAuthMFADecision {
         guard !number.isEmpty, number.utf8.count <= 10, number.utf8.allSatisfy({ (48...57).contains($0) }) else {
             throw Failure.invalidNumber
         }
-        let fields = try decisionFields(challenge: challenge, token: token, account: account, endpoint: endpoint) + [
+        let fields = try decisionFields(
+            challenge: challenge, token: token, account: account, endpoint: endpoint,
+            appLockEvidence: appLockEvidence, approving: true
+        ) + [
             XML(name: "authenticate", text: "no"), XML(name: "selectedEntropyNumber", text: number)
         ]
         let result = try await phoneApp(operation: "PhoneAppPinValidation", endpoint: endpoint, fields: fields, headers: headers(account))
@@ -405,10 +417,14 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
 
     func authenticationResult(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
-        account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL
+        account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL,
+        appLockEvidence: MSALNativeAuthMFAAppLockEvidence
     ) async throws {
         guard !approved else { throw Failure.unsupportedPolicy }
-        let fields = try decisionFields(challenge: challenge, token: token, account: account, endpoint: endpoint) + [
+        let fields = try decisionFields(
+            challenge: challenge, token: token, account: account, endpoint: endpoint,
+            appLockEvidence: appLockEvidence, approving: false
+        ) + [
             XML(name: "authenticationResult", text: "2")
         ]
         let result = try await phoneApp(
@@ -444,10 +460,13 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
     }
 
     private func decisionFields(
-        challenge: MSALNativeAuthSASAuthenticationResult, token: String, account: MSALNativeAuthMFAAccountRecord, endpoint: URL
+        challenge: MSALNativeAuthSASAuthenticationResult, token: String, account: MSALNativeAuthMFAAccountRecord, endpoint: URL,
+        appLockEvidence: MSALNativeAuthMFAAppLockEvidence, approving: Bool
     ) throws -> [XML] {
         try validateBinding(account)
         try validateToken(token)
+        let appLockUsed = try appLockEvidence.validatedUsage(for: challenge, approving: approving)
+        guard appLockEnabled || (!challenge.requiresAppLock && !appLockUsed) else { throw Failure.unsupportedPolicy }
         guard challenge.policySupported, challenge.requiresNumberMatching,
               let data = challenge.serverContext, data.count <= 32_768 else { throw Failure.invalidSession }
         let stored: ChallengeContext
@@ -468,7 +487,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         return [
             context(guid: stored.guid, token: token, proof: "", needsDos: false),
             XML(name: "oathCounter", text: String(stored.counter)),
-            XML(name: "completedInteractively", text: "yes"), XML(name: "isAppLockUsed", text: "no")
+            XML(name: "completedInteractively", text: "yes"), XML(name: "isAppLockUsed", text: appLockUsed ? "yes" : "no")
         ]
     }
 
