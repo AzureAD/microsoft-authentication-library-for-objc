@@ -10,27 +10,26 @@ sequenceDiagram
     participant SDK as MFA Manager
     participant Provider as Host token provider
     participant Request as Injected Graph deletion request
-    participant Client as SAS client contract
     participant Storage as Injected snapshot storage
 
     App->>SDK: deleteAuthMethod(registrationId, tokenProvider)
     SDK->>Storage: Load snapshot if not cached
     SDK->>SDK: Reject another deletion or a missing registration
     alt Remote deletion already confirmed on this manager
-        Note over SDK,Request: Retry local cleanup only; no token acquisition or send
+        Note over SDK,Request: Retry local cleanup without token acquisition or send
     else Remote deletion not yet confirmed
         SDK->>Request: Create request with tokenParameters
-        SDK->>SDK: Capture registration generation; reserve deletion
+        SDK->>SDK: Capture registration generation and reserve deletion
         SDK->>Provider: getAccessToken(parameters: request.tokenParameters)
         Provider-->>SDK: Token result
         SDK->>SDK: Check cancellation, validation/token-update guards and target decision submission
-        SDK->>SDK: Recheck registration generation; mark deletion submitting
+        SDK->>SDK: Recheck registration generation and mark deletion submitting
         SDK->>Request: send(tokenResult:)
         Request-->>SDK: Return successfully (remote deletion confirmed by request contract)
-        SDK->>SDK: Remember remote deletion; change registration generation
+        SDK->>SDK: Remember remote deletion and change registration generation
     end
     SDK->>SDK: Remove sessions for the registration
-    SDK->>Client: invalidateEndpoints(for: account)
+    SDK->>SDK: invalidateEndpoints(for: account), local cache invalidation only
     SDK->>SDK: Remove account and its token-change attempt
     SDK->>Storage: Save updated snapshot
     alt Save succeeds
@@ -38,11 +37,13 @@ sequenceDiagram
         SDK-->>App: Return successfully
     else Save fails
         Storage-->>SDK: Storage error
-        SDK-->>App: Throw; retain remote-deletion marker and invalidated sessions
+        SDK-->>App: Throw while retaining remote-deletion marker and invalidated sessions
     end
 ```
 
 The main sequence assumes successful prerequisites and an injected request honoring the Graph contract. The public contract calls for commercial-cloud deletion, delegated Graph token requirements including essential `ngcmfa`, identity/authority/expiry/Bearer/scope validation, and acceptance of HTTP 204 or 404. Those checks and HTTP execution are responsibilities of the later networking implementation, not behavior supplied by this layer's placeholder. The manager treats a successful `send(tokenResult:)` return as confirmation.
+
+Deletion sends no SAS request: network deletion belongs to the Graph request only. `invalidateEndpoints(for:)` is a local adapter cache operation, shown as an SDK self-call; this layer's legacy placeholder has no routing state and performs no work.
 
 Provider errors propagate unchanged through the manager's operation boundary, without wrapping at the public API or logging, and no request is sent. The provider owns any UI/main-actor requirements. Other SDK failures are mapped to `MSALNativeAuthMFAError`; cancellation propagates separately. A factory failure prevents token acquisition, and a thrown send leaves local credentials intact.
 
@@ -54,14 +55,13 @@ While token acquisition is suspended, retrieval and decisions remain available. 
 sequenceDiagram
     participant App
     participant SDK as Same MFA Manager
-    participant Client as SAS client contract
     participant Storage as Injected snapshot storage
 
     Note over App,SDK: Request returned successfully but the local save failed
     App->>SDK: deleteAuthMethod(same registrationId, tokenProvider)
-    SDK->>SDK: Load account; find in-memory remote-deletion marker
+    SDK->>SDK: Load account and find in-memory remote-deletion marker
     SDK->>SDK: Remove target sessions
-    SDK->>Client: invalidateEndpoints(for: account)
+    SDK->>SDK: invalidateEndpoints(for: account), local cache invalidation only
     SDK->>SDK: Remove local account and its token-change attempt
     SDK->>Storage: Retry snapshot save only
     Storage-->>SDK: Saved
