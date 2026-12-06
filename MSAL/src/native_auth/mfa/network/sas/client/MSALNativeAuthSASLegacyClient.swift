@@ -283,7 +283,8 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             tenantId: info.value("tenantId"), objectId: info.value("azureObjectId"),
             replicationScope: info.value("replicationScope"), routingHint: info.optionalValue("routingHint") ?? "",
             countryCode: info.optionalValue("countryCode") ?? "", dosPreventer: result.value("dosPreventer"),
-            requiresNumberMatching: requiresNumber, policySupported: policySupported, serverContext: nil
+            requiresNumberMatching: requiresNumber, policySupported: policySupported, serverContext: nil,
+            accountName: info.optionalValue("phoneAppAccountName")
         )
         if try info.optionalValue("username") == "",
            try challenge.registrationId.isEmpty || info.optionalValue("groupKey") == "" {

@@ -3528,6 +3528,61 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
     }
 
+    func testLegacyChallengeMetadata_whenNamePresentAbsentOrBlank_shouldProjectWithoutChangingIdentity() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let cases: [(String, String?)] = [
+            ("<phoneAppAccountName>Updated &amp; display</phoneAppAccountName>", "Updated & display"),
+            ("", nil),
+            ("<phoneAppAccountName></phoneAppAccountName>", ""),
+            ("<phoneAppAccountName>   </phoneAppAccountName>", "   ")
+        ]
+        for (element, expected) in cases {
+            let response = legacyChallengeMetadataFixture(account: account, nameElement: element)
+            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in response })
+            let challenge = try await client.fetchAuthenticationChallenge(
+                guid: guid, token: token, account: account, counter: nil, endpoint: endpoint
+            )
+            XCTAssertEqual(challenge.accountName, expected)
+            XCTAssertEqual(challenge.registrationId, account.phoneAppDetailId)
+            XCTAssertEqual(challenge.tenantId, account.tenantId)
+            XCTAssertEqual(challenge.objectId, account.objectId)
+            XCTAssertEqual(challenge.dosPreventer, "server-dos")
+        }
+    }
+
+    func testLegacyChallengeMetadata_whenNameMalformed_shouldRejectResponse() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        for element in [
+            "<phoneAppAccountName>One</phoneAppAccountName><phoneAppAccountName>Two</phoneAppAccountName>",
+            "<phoneAppAccountName><nested>Value</nested></phoneAppAccountName>"
+        ] {
+            let response = legacyChallengeMetadataFixture(account: account, nameElement: element)
+            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in response })
+            do {
+                _ = try await client.fetchAuthenticationChallenge(
+                    guid: guid, token: token, account: account, counter: nil, endpoint: endpoint
+                )
+                XCTFail("Malformed display metadata must not bypass scalar validation")
+            } catch {
+                XCTAssertEqual(error as? Failure, .invalidResponse)
+            }
+        }
+    }
+
+    private func legacyChallengeMetadataFixture(account: MSALNativeAuthMFAAccountRecord, nameElement: String) -> Data {
+        Data("""
+        <pfpMessage><response><status disposition="success"/><phoneAppAuthenticationResponse>
+        <guid>\(guid)</guid><dosPreventer>server-dos</dosPreventer><phoneAppInfo mode="standard">
+        <phoneAppDetailId>\(account.phoneAppDetailId)</phoneAppDetailId><username>different@example.test</username>
+        <groupKey>\(account.groupKey)</groupKey>\(nameElement)
+        <firstEntropyChallenge></firstEntropyChallenge><returnLocationData>no</returnLocationData><isSilent>no</isSilent>
+        <tenantId>\(account.tenantId)</tenantId><azureObjectId>\(account.objectId)</azureObjectId><replicationScope></replicationScope>
+        </phoneAppInfo></phoneAppAuthenticationResponse></response></pfpMessage>
+        """.utf8)
+    }
+
     func testLegacyEndpointResolution_whenScoped_shouldCacheByExactURLAndInvalidateOnlyThatKey() async throws {
         var account = try XCTUnwrap(self.account)
         account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
