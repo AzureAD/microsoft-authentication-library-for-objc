@@ -1,11 +1,36 @@
 # MFA manager sequence diagrams
 
-These diagrams describe `MSALNativeAuthMFAManager` orchestration, including host-facing SDK calls and SAS operations:
+These diagrams cover every public `MSALNativeAuthMFAManager` method and access to its shared instance:
 
-- [V2 push-token updates](token-update.md): callback-driven waiting, reported-failure recovery, cancellation, and overlapping updates.
-- [QR/manual enrollment](enrollment.md): validation before activation returns, the one-second grace period, and late pushes.
+| Public API | Sequence diagram |
+|---|---|
+| `shared` | [Shared manager access](#shared-manager-access) |
+| `updatePushRegistration(deviceToken:apnsEnvironment:)` | [V2 push-token updates](token-update.md) |
+| `registerAuthMethod(registrationParameters:)` | [QR/manual enrollment](enrollment.md) |
+| `pullPendingNotifications()` | [Pending sign-in requests](pending-notifications.md) |
+| `respond(authSession:action:appLock:)` | [Approval and denial](decision.md) |
+| `registeredAuthMethods()` | [Local registration reads](registered-methods.md) |
+| `deleteAuthMethod(registrationId:tokenProvider:)` | [Remote-first deletion](deletion.md) |
+| `handlePushNotification(payload:isolation:)` | [Push routing and authentication sessions](push-notification.md) |
 
 GitHub renders the Mermaid blocks. Xcode displays the Markdown source under the MFA `diagrams` group; these files have no target membership and are not framework resources.
+
+## Shared manager access
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant SDK as MFA Manager
+
+    App->>SDK: MSALNativeAuthMFAManager.shared
+    opt First access in this process
+        SDK->>SDK: Initialize legacy SAS and legacy storage dependencies
+    end
+    SDK-->>App: Same shared actor instance
+    Note over App,SDK: Use this instance for all manager operations and APNs callbacks
+```
+
+There is no public initializer or public adapter-selection API. The shared instance uses legacy SAS/storage; EEID-specific behavior below describes the internal adapter path, not a different default. This singleton coordinates one process, not other apps or extensions.
 
 ## Scope and conventions
 
@@ -13,7 +38,7 @@ GitHub renders the Mermaid blocks. Xcode displays the Markdown source under the 
 - Use `MSALNativeAuthMFAManager.shared` in production; public direct construction is no longer available. The singleton coordinates only one process. Tests retain internal dependency injection.
 - Response delivery and cancellation are arbitrated in the transport. A response winner is validated and its confirmed effects reconciled despite later cancellation; every subsequent network request still checks cancellation before dispatch. Invalid responses never establish success.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
-- SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). This manager layer contains fail-closed dependency placeholders; concrete clients, networking, and storage are supplied in later implementation layers.
+- SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). Diagrams with a SAS client participant show adapter calls, which do not all require a network request.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
 - HTTP timeouts still apply. A validation-wait policy does not extend an individual network request's timeout.
 - Storage failures and unrelated error paths are omitted from the main sequences. Enrollment/deletion and global-token writes remain explicit; confirmed V2 account-token saves are best-effort. Decisions do not write history.
@@ -67,31 +92,7 @@ A positive discovery may omit its GUID. Only the subsequent account-and-counter-
 
 The shared manager follows Authenticator's five-entry, memory-only recent-session cache. Retrieving a session records it as in progress; duplicate delivery refreshes an in-progress entry's order. A confirmed approval or denial, including a wrong matching number, marks an existing entry complete without refreshing its order. New entries evict the oldest regardless of state, and completing an already-evicted entry does not reinsert it.
 
-```mermaid
-sequenceDiagram
-    participant App
-    participant SDK as MFA Manager
-    participant SAS
-
-    App->>SDK: respond(session, action)
-    SDK->>SDK: Reject cached completion or concurrent submission
-    SDK->>SDK: Reserve live session (memory only)
-    opt Approval requires local or SAS App Lock
-        SDK->>App: verifyAppLock(for: originalSession)
-        App-->>SDK: Fresh biometric/passcode verification or error
-        SDK->>SDK: Recheck cancellation, identity, registration and expiry
-    end
-    SDK->>SAS: Submit decision
-    alt Confirmed approval, explicit denial, or wrong number
-        SAS-->>SDK: Decision outcome
-        SDK->>SDK: Mark existing cache entry complete; release session
-        SDK-->>App: approved or denied
-    else Error or cancellation
-        SAS-->>SDK: Error
-        SDK->>SDK: Release in-flight guard; retain incomplete session
-        SDK-->>App: Throw; no automatic retry
-    end
-```
+See [approval and denial](decision.md) for the full public-API sequence, including App Lock, number matching and failed submission.
 
 The number-matching client returns approved for SAS result `6` and denied for the confirmed wrong-number result `7`. Result `5` (no active challenge), other rejections, malformed responses and transport errors still throw. A wrong number never causes a second explicit denial request. EEID keeps `authenticate=no`; legacy keeps `authenticate=yes`.
 
