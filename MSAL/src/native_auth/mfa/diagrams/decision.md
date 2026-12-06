@@ -1,0 +1,67 @@
+# Approve or deny an authentication session
+
+Call `respond(authSession:action:)` with the exact object returned by [polling](pending-notifications.md) or [push handling](push-notification.md). IDs cannot reconstruct a valid session. The host owns UI and submits the user's explicit action; the manager does not present a prompt.
+
+The client participant is the injected SAS contract. Concrete SAS remains a fail-closed placeholder in this layer; Keychain storage is implemented. These sequences describe manager orchestration, not live-service guarantees. There is no public App Lock parameter or verifier in this layer.
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant SDK as MFA Manager
+    participant Client as SAS client
+
+    App->>SDK: respond(authSession, action)
+    SDK->>SDK: Load state; reject completed, foreign or already-submitting session
+    SDK->>SDK: Check registration availability, generation and known expiry
+    opt Approval
+        SDK->>SDK: Check supported policy and required number format
+    end
+    SDK->>SDK: Check cancellation and reserve original session
+    alt Approval requires number matching
+        SDK->>Client: submitNumberMatchingResponse with captured context
+        Client-->>SDK: approved or confirmed wrong-number denied
+    else Ordinary approval
+        SDK->>Client: authenticationResult(approved: true) with captured context
+        Client-->>SDK: Acknowledged approval
+    else Explicit denial
+        SDK->>Client: authenticationResult(approved: false) with captured context
+        Client-->>SDK: Acknowledged denial
+    end
+    SDK->>SDK: Mark existing recent-cache entry complete and remove live session
+    SDK-->>App: approved or denied
+```
+
+These are success paths. Any failed prerequisite exits before the next arrow. The manager retains the challenge, account, token and endpoint captured for the original session; later routing changes do not redirect the decision. It reserves the session across the client call and rejects concurrent/reentrant responses.
+
+Required matching numbers must contain 1-10 ASCII digits. Malformed required numbers fail locally before reservation or submission, permitting correction. Ordinary approval needs no matching number; denial bypasses number validation and sends no number-matching request. Never log the entered number.
+
+A confirmed wrong number returns `.denied` and completes the session without a second denial request. Other service rejections and transport failures throw rather than becoming `.denied`. A decision is not proof that hosted sign-in finished or a token was issued.
+
+## Failed submission
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant SDK as MFA Manager
+    participant Client as SAS client
+
+    App->>SDK: respond with original session
+    SDK->>SDK: Validate and reserve session
+    SDK->>Client: Submit decision
+    Client-->>SDK: Throw error or cancellation
+    SDK->>SDK: Release reservation without marking completion
+    SDK-->>App: Throw error; no automatic retry
+    Note over App,Client: Remote outcome may be unknown
+```
+
+If the injected client returns a confirmed decision, the manager completes the session even if cancellation occurred while awaiting that response; it does not perform a post-response cancellation check. This does not establish a concrete transport arbitration guarantee. If the client throws, the manager releases the in-flight guard without completing the session. SDK failures use the public MFA error boundary; Swift `CancellationError` propagates separately.
+
+An error permits another explicit local submission if the session remains valid, but does not guarantee SAS accepts it or that the earlier decision was unapplied.
+
+Recent-session history has five entries and is memory-only. Completion marks an existing entry without refreshing its order or reinserting an evicted entry. It never writes Keychain history; object-identity and in-flight guards remain separate from cache eviction. See [decision lifetime](README.md#authentication-decision-lifetime) for these limits.
+
+## Source references
+
+- [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `respond`, `submitDecision`, `validateSessionContext`, `rememberAuthSession`.
+- [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift): `submitNumberMatchingResponse` and `authenticationResult`.
+- [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): `testRespond`, `testDecision`, `testDecisionCache`, and decision-dependent `testEnhancedPush` cases.
