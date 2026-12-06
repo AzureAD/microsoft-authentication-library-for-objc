@@ -36,10 +36,36 @@ internal struct MSALNativeAuthSASValidationNotification: Sendable {
     let guid: String
     /// Callback destination subject to client trust checks and manager routing checks.
     let endpoint: URL
-    /// Explicit validation scenario, or `nil` when it must be inferred from the pending operation.
+    /// Protocol-identified scenario. An absent scenario can identify enrollment, but never a V2 token change.
     let scenario: MSALNativeAuthSASValidationScenario?
     /// Server counter required by the manager for token-change completion.
     let counter: UInt64?
     /// Tenant identifier required to match the pending account for token-change validation.
     let tenantId: String?
+    /// Optional routing evidence retained by the parser; requiredness is specific to the SAS protocol.
+    var replicationScope: String?
+    var routingHint: String?
+    var countryCode: String?
+
+    /// Checks the captured account context without treating local attempt IDs as server correlation.
+    /// Legacy V2 compares the full routing tuple with absent values treated as empty.
+    /// EEID may omit routing fields, but any supplied value must match the pending account.
+    func validateTokenChange(
+        for account: MSALNativeAuthMFAAccountRecord,
+        requireRoutingMetadata: Bool = true
+    ) throws {
+        guard scenario == .tokenChange, counter != nil, tenantId == account.tenantId else {
+            throw MSALNativeAuthMFAError.Reason.unexpectedNotification
+        }
+        let routing = [
+            (replicationScope, account.replicationScope),
+            (routingHint, account.routingHint),
+            (countryCode, account.countryCode)
+        ]
+        guard routing.allSatisfy({ received, expected in
+            (!requireRoutingMetadata && received == nil) || (received ?? "") == expected
+        }) else {
+            throw MSALNativeAuthMFAError.Reason.unexpectedNotification
+        }
+    }
 }
