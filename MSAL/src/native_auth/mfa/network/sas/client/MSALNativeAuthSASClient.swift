@@ -30,8 +30,8 @@ import Foundation
 /// Defines the SAS operations used by MFA orchestration for enrollment, token updates, and authentication.
 ///
 /// Implementations own input and endpoint validation, token encoding, request proofs, wire formats, and policy decoding.
-/// Results expose normalized values rather than wire envelopes or service result codes. Persistence, replay protection,
-/// callback coordination, and public error mapping remain the caller's responsibility.
+/// Results expose normalized values rather than wire envelopes or service result codes. Registration persistence,
+/// duplicate suppression, callback coordination, and public error mapping remain the caller's responsibility.
 ///
 /// Operations throw internal MFA failure reasons or propagate underlying operation errors. Only a definitive enrollment
 /// rejection may use `enrollmentRejected`; cancellation or transport failure does not establish a safe-to-retry outcome.
@@ -191,14 +191,14 @@ internal protocol MSALNativeAuthSASClient: Sendable {
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
     ) async throws -> MSALNativeAuthMFADecision
 
-    /// Submits approval without number matching, or denial, for an authoritative challenge.
+    /// Submits approval without number matching, or denial, for a validated challenge.
     /// A successful acknowledgment is not an access token or proof that the relying application completed sign-in.
     /// - Parameters:
-    ///   - challenge: Retrieved challenge and its unchanged client-owned server context.
+    ///   - challenge: Fetched or enhanced-push challenge and its unchanged client-owned context.
     ///   - token: Encoded APNs token associated with the session.
     ///   - account: Registration bound to the challenge.
     ///   - approved: Whether to approve rather than deny; unsupported decisions must fail explicitly.
-    ///   - endpoint: Destination retained when the challenge was fetched.
+    ///   - endpoint: Destination retained when the challenge was issued.
     /// - Throws: Invalid or unsupported decision data, a rejected response, or an operation error.
     func authenticationResult(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,

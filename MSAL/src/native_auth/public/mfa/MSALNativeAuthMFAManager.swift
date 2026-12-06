@@ -29,13 +29,12 @@ import Foundation
 @_implementationOnly import MSAL_Private
 
 // swiftlint:disable file_length
-/// Experimental MFA manager with registration reads, token updates, enrollment, and session discovery.
+/// Experimental MFA manager with registration reads, token updates, enrollment, session discovery, and decisions.
 ///
 /// `registeredAuthMethods` projects and caches the injected storage snapshot, ignoring legacy enrollment checkpoints.
 /// Use `shared` instead of public construction. Its concrete storage and SAS dependencies remain fail-closed placeholders.
-/// Token updates, enrollment, pending-session discovery, and push processing use the injected dependencies.
-/// Decisions and deletion remain fail-closed.
-/// Their documentation describes intended contracts, not implemented behavior.
+/// Token updates, enrollment, pending-session discovery, push processing, and decisions use the injected dependencies.
+/// Deletion remains fail-closed; its documentation describes the intended contract, not implemented behavior.
 ///
 /// SDK-originated failures use `MSALNativeAuthMFAError` and its six action-oriented classifiers.
 /// Token-provider errors propagate unchanged for the host to handle; they are not wrapped, classified or logged by MFA.
@@ -316,18 +315,22 @@ public actor MSALNativeAuthMFAManager {
     /// Legacy SAS ordinary approval is used only for a validated session that does not require number matching.
     /// Pass `.deny` without a number. Every returned session supports both actions, subject to service and session validation.
     /// Unsupported policy detected on revalidation fails before submission rather than permitting a deny-only fallback.
-    /// Returns `.approved` or `.denied` only after acknowledgment of that action, not sign-in completion or token issuance.
-    /// Wrong numbers, service rejection, transport failure and cancellation throw, never return `.denied` as a fallback.
-    /// Persists replay protection before submission. Subsequent failure or cancellation does not permit automatic retry,
-    /// switching actions or changing approval mode. Server wrong-number continuation is not assumed.
+    /// Returns `.approved` for acknowledged approval. A confirmed wrong matching number returns `.denied`,
+    /// as does an acknowledged explicit denial. A wrong number completes the local session without an extra denial request.
+    /// Other service rejections, transport failure and cancellation throw; they never become `.denied` as a fallback.
+    /// Neither decision means hosted sign-in completed or a token was issued.
+    /// Concurrent submissions are rejected. Acknowledged decisions are remembered in a five-entry in-memory cache,
+    /// not persisted; eviction or a new manager loses that history. Errors and cancellation leave the session incomplete.
+    /// The host may explicitly submit again; the SDK never retries automatically and SAS decides whether it is still valid.
+    /// Neither an error nor a cache miss proves that an earlier decision was not applied. Do not retry a confirmed wrong number.
     /// The expected number is never exposed. Do not log the entered number.
     public func respond(
         authSession: MSALNativeAuthMFAAuthSession,
         action: MSALNativeAuthMFAAction
     ) async throws -> MSALNativeAuthMFADecision {
-        throw MSALNativeAuthMFAError(
-            type: .generalError, errorDescription: "MFA API is not implemented.", correlationId: UUID()
-        )
+        try await withErrorMapping { manager in
+            try await manager.submitDecision(authSession, action: action)
+        }
     }
 
     /// Reads registered account display metadata from SDK-owned Keychain storage.
@@ -882,6 +885,95 @@ public actor MSALNativeAuthMFAManager {
 
         return pendingSessions
     }
+
+    /// Submits approval or denial for a session issued by this manager, validating number matching when required.
+    ///
+    /// Reserves the live session before submission and remembers acknowledged decisions only in the bounded memory cache.
+    /// Failure releases the in-flight guard without marking completion; explicit subsequent submissions remain server-validated.
+    /// - Parameters:
+    ///   - session: The exact session instance previously returned by this manager.
+    ///   - action: Approval with an optional matching number, or denial.
+    /// - Returns: The confirmed approval or denial, including denial for an incorrect matching number.
+    /// - Throws: Invalid/completed session, unavailable registration, unsupported policy, invalid number, or operation errors.
+    // swiftlint:disable:next function_body_length
+    private func submitDecision(
+        _ session: MSALNativeAuthMFAAuthSession,
+        action: MSALNativeAuthMFAAction
+    ) async throws -> MSALNativeAuthMFADecision {
+        _ = try loadState()
+        guard !isCompletedAuthSession(session.guid) else {
+            throw Failure.completedSession
+        }
+
+        guard var context = sessionContexts[session.guid], context.session === session else {
+            throw Failure.invalidSession
+        }
+
+        guard !context.isSubmittingDecision else {
+            throw Failure.completedSession
+        }
+        try validateSessionContext(context)
+
+        let shouldApprove: Bool
+        let number: String
+        switch action {
+        case .approve(let matchingNumber):
+            shouldApprove = true
+            number = matchingNumber ?? ""
+        case .deny:
+            shouldApprove = false
+            number = ""
+        }
+
+        if shouldApprove {
+            guard context.challenge.policySupported else {
+                throw Failure.unsupportedPolicy
+            }
+
+            if context.challenge.requiresNumberMatching {
+                guard !number.isEmpty,
+                      number.utf8.count <= 10,
+                      number.utf8.allSatisfy({ (48...57).contains($0) }) else {
+                    throw Failure.invalidNumber
+                }
+            }
+        }
+
+        try Task.checkCancellation()
+        context.isSubmittingDecision = true
+        sessionContexts[session.guid] = context
+        defer {
+            sessionContexts[session.guid]?.isSubmittingDecision = false
+        }
+
+        let decision: MSALNativeAuthMFADecision
+        if shouldApprove && context.challenge.requiresNumberMatching {
+            decision = try await sasClient.submitNumberMatchingResponse(
+                challenge: context.challenge,
+                token: context.token,
+                account: context.account,
+                number: number,
+                endpoint: context.endpoint
+            )
+        } else {
+            try await sasClient.authenticationResult(
+                challenge: context.challenge,
+                token: context.token,
+                account: context.account,
+                approved: shouldApprove,
+                endpoint: context.endpoint
+            )
+            decision = shouldApprove ? .approved : .denied
+        }
+
+        if let index = recentAuthSessions.firstIndex(where: { $0.id == session.guid }) {
+            recentAuthSessions[index].state = .complete
+        }
+        sessionContexts.removeValue(forKey: session.guid)
+        return decision
+    }
+
+    // MARK: - State and validation
 
     private func isCompletedAuthSession(_ guid: String) -> Bool {
         recentAuthSessions.contains { $0.id == guid && $0.state == .complete }
