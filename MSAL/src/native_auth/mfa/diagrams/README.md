@@ -8,7 +8,8 @@ These diagrams cover the `MSALNativeAuthMFAManager` foundation, token-update, en
 | `registeredAuthMethods()` | [Local registration reads](registered-methods.md) |
 | `updatePushRegistration(deviceToken:apnsEnvironment:)` | [V2 push-token updates](token-update.md) |
 | `registerAuthMethod(registrationParameters:)` | [QR/manual enrollment](enrollment.md) |
-| `handlePushNotification(payload:)` (validation routing only) | [Token-validation callbacks](token-update.md) and [enrollment-validation callbacks](enrollment.md) |
+| `pullPendingNotifications()` | [Pending-session discovery](pending-notifications.md) |
+| `handlePushNotification(payload:isolation:)` | [Push routing and authentication sessions](push-notification.md) |
 
 GitHub renders the Mermaid blocks. Xcode displays the Markdown source under the MFA `diagrams` group; these files have no target membership and are not framework resources.
 
