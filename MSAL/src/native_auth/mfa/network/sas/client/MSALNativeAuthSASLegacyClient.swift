@@ -93,7 +93,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
     func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
-    ) async throws {
+    ) async throws -> MSALNativeAuthMFADecision {
         try Task.checkCancellation()
         throw Failure.sasClientUnavailable
     }

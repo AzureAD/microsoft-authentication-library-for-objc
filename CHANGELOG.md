@@ -1,5 +1,5 @@
 #TBD
-* Add experimental MFA internal error, Graph/SAS and storage contracts/models with fail-closed placeholders; preserve the public manager API as actor-based not-implemented stubs without orchestration, networking or persistence.
+* Add the experimental MFA manager foundation and local registration reads with cached storage snapshots, sanitized errors and cancellation propagation; use `MSALNativeAuthMFAManager.shared` instead of public construction. Other public operations and concrete network/storage dependencies remain fail-closed placeholders.
 * Align Native Auth receipt validation with IdentityCore's single ID-token representation; reject malformed supplied tokens before normalization and preserve validation before cache replacement.
 * Validate Native Auth responses against the original request targets before replacing cached accounts; expose terminal validation failures without retry or browser fallback.
 * Preserve cleared property-only claims and capability-merged additional info through the updated IdentityCore dependency. Receipt mismatches fail closed without automatic reacquisition; recovery guidance remains an SDK-owner release gate.
