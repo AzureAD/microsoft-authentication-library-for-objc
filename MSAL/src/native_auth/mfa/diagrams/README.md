@@ -1,17 +1,42 @@
 # MFA manager sequence diagrams
 
-These diagrams describe the extracted `MSALNativeAuthMFAManager` enrollment and token-update orchestration, including host-facing SDK calls and SAS operations:
+These diagrams cover the `MSALNativeAuthMFAManager` foundation, token-update, and enrollment orchestration implemented in this layer:
 
-- [V2 push-token updates](token-update.md): callback-driven waiting, reported-failure recovery, cancellation, and overlapping updates.
-- [QR/manual enrollment](enrollment.md): validation before activation returns, the one-second grace period, and late pushes.
+| Public API | Sequence diagram |
+|---|---|
+| `shared` | [Shared manager access](#shared-manager-access) |
+| `registeredAuthMethods()` | [Local registration reads](registered-methods.md) |
+| `updatePushRegistration(deviceToken:apnsEnvironment:)` | [V2 push-token updates](token-update.md) |
+| `registerAuthMethod(registrationParameters:)` | [QR/manual enrollment](enrollment.md) |
+| `handlePushNotification(payload:)` (validation routing only) | [Token-validation callbacks](token-update.md) and [enrollment-validation callbacks](enrollment.md) |
 
 GitHub renders the Mermaid blocks. Xcode displays the Markdown source under the MFA `diagrams` group; these files have no target membership and are not framework resources.
 
+## Shared manager access
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant SDK as MFA Manager
+
+    App->>SDK: MSALNativeAuthMFAManager.shared
+    opt First access in this process
+        SDK->>SDK: Initialize legacy SAS and Keychain storage placeholders
+    end
+    SDK-->>App: Same shared actor instance
+    Note over App,SDK: Use this instance for all manager operations and APNs callbacks
+```
+
+There is no public initializer or public adapter-selection API. This singleton coordinates one process, not other apps or extensions. Tests retain internal dependency injection.
+
 ## Scope and conventions
 
-- This extraction implements local registration reads, token updates, enrollment, and their validation callbacks. Discovery, decisions, deletion, and authentication notification processing remain fail-closed contracts.
+- `registeredAuthMethods` reads and caches the injected storage snapshot, checks cancellation and maps SDK failures through the operation error boundary. It does not contact a server or write storage.
+- The shared instance's SAS and Keychain dependencies remain fail-closed placeholders. Accessing `shared` does not load storage; a registration read through its default storage throws rather than fabricating an empty result.
+- `updatePushRegistration` saves the latest token and updates registrations sequentially through V2 validation. `handlePushNotification` handles token/enrollment-validation callbacks and unrelated notifications; authentication notification processing remains fail-closed.
+- `registerAuthMethod` keeps activation and validation in memory, accepts new enrollment validation only while activation is in flight, and gives already-accepted validation a one-second grace period after activation returns. It confirms with the service before persisting the registration; late pushes cannot reopen enrollment.
+- `pullPendingNotifications`, `respond` and `deleteAuthMethod` remain explicit not-implemented stubs. Their implementation and diagrams belong to later layers.
 - Validation callbacks retain their own operation correlation ID and log a link to the initiating operation. Callback cancellation becomes validation interruption for a still-active waiter, not an invented network failure. Unknown callback failures use a bounded internal category; provider errors remain untouched and unlogged.
-- Use `MSALNativeAuthMFAManager.shared` instead of public direct construction. The singleton coordinates only one process. Tests retain internal dependency injection.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
 - SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). This manager layer contains fail-closed dependency placeholders; concrete clients, networking, and storage are supplied in later implementation layers.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
