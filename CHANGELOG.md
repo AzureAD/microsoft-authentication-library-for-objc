@@ -1,4 +1,5 @@
 #TBD
+- Align experimental MFA token storage with Authenticator: keep latest observations and attempts in memory, persist global activated/previous history at workflow boundaries, and save confirmed V2 account tokens best-effort. Legacy polling uses the global pair; old observed tokens and attempt markers are not promoted during migration.
 * Implement experimental MFA Keychain state storage with historical pending-enrollment snapshot decoding, independent of network clients.
 - Preserve sanitized experimental MFA validation failure causes and link callback diagnostics to initiating operation correlation IDs without changing public error classifiers.
 - Use `MSALNativeAuthMFAManager.shared` instead of public construction; preserve validated SAS response effects when response delivery wins cancellation.
