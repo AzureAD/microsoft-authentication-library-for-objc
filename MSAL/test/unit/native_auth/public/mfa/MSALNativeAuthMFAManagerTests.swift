@@ -3528,6 +3528,57 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
     }
 
+    func testLegacyPendingTokenProjection_whenGlobalTokenPresent_shouldUseGlobalPairOnWireWithoutChangingAccount() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let response = legacyPendingFixture(code: "101", account: account)
+        let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+            requests.withValue { $0.append(request) }
+            return response
+        })
+        let query = client.pendingAuthenticationAccount(account, activatedToken: "global-activated-token")
+        let pending = try await client.checkForAuthentication(
+            account: query, previousToken: "global-previous-token", endpoint: endpoint
+        )
+        XCTAssertNil(pending)
+        XCTAssertEqual(account.activatedToken, token)
+        var expected = account
+        expected.activatedToken = "global-activated-token"
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(try encoder.encode(query), try encoder.encode(expected))
+        let request = try XCTUnwrap(requests.snapshot.first)
+        XCTAssertEqual(requests.snapshot.count, 1)
+        let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+        let fields = try xml.child("request").child("phoneAppCheckForAuthenticationRequest")
+        XCTAssertEqual(try fields.value("deviceToken"), "global-activated-token")
+        XCTAssertEqual(try fields.value("previousDeviceToken"), "global-previous-token")
+        XCTAssertEqual(try fields.value("dosPreventer"), account.dosPreventer)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-client-tenant-id"), account.tenantId)
+    }
+
+    func testLegacyPendingTokenProjection_whenMissingOrEmpty_shouldKeepAccountTokenAndEquivalentWireQueries() throws {
+        let account = try XCTUnwrap(self.account)
+        let client = MSALNativeAuthSASLegacyClient()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let globalTokens: [String?] = [nil, ""]
+        for globalToken in globalTokens {
+            let projected = client.pendingAuthenticationAccount(account, activatedToken: globalToken)
+            XCTAssertEqual(try encoder.encode(projected), try encoder.encode(account))
+        }
+        var other = account
+        other.activatedToken = "other-account-token"
+        XCTAssertFalse(client.canSharePendingAuthenticationQuery(account, with: other))
+        let first = client.pendingAuthenticationAccount(account, activatedToken: "global-token")
+        let second = client.pendingAuthenticationAccount(other, activatedToken: "global-token")
+        XCTAssertTrue(client.canSharePendingAuthenticationQuery(first, with: second))
+        other.dosPreventer = "distinct-dos"
+        let distinct = client.pendingAuthenticationAccount(other, activatedToken: "global-token")
+        XCTAssertFalse(client.canSharePendingAuthenticationQuery(first, with: distinct))
+    }
+
     func testLegacyChallengeMetadata_whenNamePresentAbsentOrBlank_shouldProjectWithoutChangingIdentity() async throws {
         let account = try XCTUnwrap(self.account)
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))

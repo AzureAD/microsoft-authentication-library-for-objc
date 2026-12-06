@@ -238,6 +238,15 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         )
     }
 
+    func pendingAuthenticationAccount(
+        _ account: MSALNativeAuthMFAAccountRecord, activatedToken: String?
+    ) -> MSALNativeAuthMFAAccountRecord {
+        guard let activatedToken, !activatedToken.isEmpty else { return account }
+        var queryAccount = account
+        queryAccount.activatedToken = activatedToken
+        return queryAccount
+    }
+
     func canSharePendingAuthenticationQuery(
         _ account: MSALNativeAuthMFAAccountRecord, with other: MSALNativeAuthMFAAccountRecord
     ) -> Bool {

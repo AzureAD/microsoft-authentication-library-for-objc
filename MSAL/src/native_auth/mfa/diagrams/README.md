@@ -83,6 +83,8 @@ The five-entry limit applies to duplicate metadata, not active session contexts.
 
 Legacy authentication details project the optional `phoneAppAccountName` scalar as display metadata only. Missing or blank values do not request identity migration; username remains unchanged. Enhanced pushes do not infer an account name from unverified fields.
 
+For pending lookup only, legacy SAS substitutes a nonempty global activated token into a copy of the account used for query comparison and transmission. Missing or empty global values retain the account token. The existing previous-token field carries the global previous token; identity and authentication-detail processing retain the original account.
+
 Legacy queries can share a result only when their actual routing headers, activated token and DOS preventer match; the manager also requires identical resolved endpoints. CheckForAuthentication results `100` and `101` mean continue searching, with a nonsecret diagnostic for invalid DOS (`100`). Other result codes still fail. Only a successfully parsed auth-details response with explicit empty identity fields is classified as expired for polling suppression; transport, malformed response and account-binding failures are not suppressed. Push handling still reports that expiry.
 
 ## Remote-first Graph deletion and cancellation
