@@ -195,12 +195,14 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     ///   - account: Registration bound to the challenge.
     ///   - number: User-entered matching number.
     ///   - endpoint: Destination retained when the challenge was issued.
+    ///   - appLockEvidence: Fresh manager-owned evidence; validate binding and required usage before dispatch.
     /// - Returns: Approval for a correct number, or denial for the protocol's confirmed wrong-number response.
     /// No additional authentication-result request is sent for a wrong number.
     /// - Throws: Malformed input/response, an inactive challenge, other service rejections, or an operation error.
     func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
-        account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
+        account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL,
+        appLockEvidence: MSALNativeAuthMFAAppLockEvidence
     ) async throws -> MSALNativeAuthMFADecision
 
     /// Submits approval without number matching, or denial, for a validated challenge.
@@ -211,10 +213,12 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     ///   - account: Registration bound to the challenge.
     ///   - approved: Whether to approve rather than deny; unsupported decisions must fail explicitly.
     ///   - endpoint: Destination retained when the challenge was issued.
+    ///   - appLockEvidence: Fresh manager-owned evidence; denial must use `.notUsed`.
     /// - Throws: Invalid or unsupported decision data, a rejected response, or an operation error.
     func authenticationResult(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
-        account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL
+        account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL,
+        appLockEvidence: MSALNativeAuthMFAAppLockEvidence
     ) async throws
 
     /// Retrieves a replication-scope routing map when supported by this SAS protocol.

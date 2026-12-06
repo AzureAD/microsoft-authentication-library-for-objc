@@ -108,6 +108,12 @@ internal extension MSALNativeAuthMFAError {
         /// The challenge requires policy that this implementation cannot satisfy.
         case unsupportedPolicy
 
+        /// Required local verification is unavailable; no server decision was submitted.
+        case appLockVerificationRequired
+
+        /// The host verifier failed; no server decision was submitted and no raw host error is retained.
+        case appLockVerificationFailed
+
         /// Number-matching input failed pre-submission validation, leaving the session available for correction.
         /// Maps to `isInvalidCode`; does not represent an uncertain server rejection.
         case invalidNumber
@@ -246,6 +252,12 @@ internal extension MSALNativeAuthMFAError {
         case .unsupportedPolicy:
             type = .generalError
             message = "The session requires unsupported policy. No actionable session was returned."
+        case .appLockVerificationRequired:
+            type = .generalError
+            message = "Approval requires an available App Lock verifier. No response was submitted."
+        case .appLockVerificationFailed:
+            type = .generalError
+            message = "App Lock verification did not succeed. No response was submitted."
         case .invalidDeletionToken:
             type = .generalError
             message = "Token acquisition did not provide a valid delegated Graph token for deletion."

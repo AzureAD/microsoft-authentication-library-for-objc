@@ -1,4 +1,5 @@
 #TBD
+* Add experimental session-bound, host-owned App Lock verification for local and SAS-required approval, truthful legacy SAS evidence, and an opt-in sample biometric/passcode toggle. Defer sample push-token synchronization until active and APNs-registered without cancelling in-flight validation.
 * Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.
 * Preserve experimental MFA SAS callback-winner responses through later cancellation for protocol validation and reconciliation; cancellation-first still leaves the remote outcome unknown and prevents subsequent requests.
 * Preserve accepted experimental MFA Graph deletion success through later cancellation so local cleanup runs; cancellation before response acceptance still leaves the remote outcome unknown.
