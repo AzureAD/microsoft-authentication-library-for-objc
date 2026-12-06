@@ -9,6 +9,7 @@ GitHub renders the Mermaid blocks. Xcode displays the Markdown source under the 
 
 ## Scope and conventions
 
+- Validation callbacks retain their own operation correlation ID and log a link to the initiating operation. Callback cancellation becomes validation interruption for a still-active waiter, not an invented network failure. Unknown callback failures use a bounded internal category; provider errors remain untouched and unlogged.
 - Use `MSALNativeAuthMFAManager.shared` in production; public direct construction is no longer available. The singleton coordinates only one process. Tests retain internal dependency injection.
 - Response delivery and cancellation are arbitrated in the transport. A response winner is validated and its confirmed effects reconciled despite later cancellation; every subsequent network request still checks cancellation before dispatch. Invalid responses never establish success.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.

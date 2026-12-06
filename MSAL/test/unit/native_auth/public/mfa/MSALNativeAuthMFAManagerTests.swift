@@ -1968,6 +1968,44 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         )
     }
 
+    func testTokenValidation_whenCallbackFails_shouldRetainSanitizedCauseForInitiator() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let account = try XCTUnwrap(self.account)
+        let failures: [(Error, Failure)] = [
+            (CancellationError(), .validationInterrupted),
+            (NSError(domain: "private-domain", code: 4, userInfo: [NSLocalizedDescriptionKey: "private-value"]), .internalFailure),
+            (Failure.storageFailure(status: -50), .storageFailure(status: -50))
+        ]
+        for (callbackFailure, expected) in failures {
+            let sut = try makeManager()
+            let callbackError = MSALNativeAuthMFAMockState<Error?>(nil)
+            sas.state.withValue {
+                $0.token = .success("replacement-token")
+                $0.startTokenChange = .success(())
+                $0.completeTokenChange = .failure(callbackFailure)
+                $0.notification = .success(.validation(MSALNativeAuthSASValidationNotification(
+                    guid: guid, endpoint: account.endpoint, scenario: .tokenChange, counter: 7, tenantId: account.tenantId
+                )))
+                $0.onStartTokenChange = { _ in
+                    let failure = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
+                    callbackError.withValue { $0 = failure }
+                }
+            }
+            let failure = await captureMFAOperationError {
+                try await sut.updatePushRegistration(deviceToken: Data([1]), apnsEnvironment: .sandbox)
+            }
+            let mapped = try XCTUnwrap(failure as? MSALNativeAuthMFAError)
+            XCTAssertEqual(mapped.reason, expected)
+            XCTAssertTrue(mapped.isGeneralError)
+            XCTAssertFalse(mapped.errorDescription?.contains("private-value") == true)
+            if callbackFailure is CancellationError {
+                XCTAssertTrue(callbackError.snapshot is CancellationError)
+            } else if let callback = callbackError.snapshot as? MSALNativeAuthMFAError {
+                XCTAssertNotEqual(callback.correlationId, mapped.correlationId)
+            }
+        }
+    }
+
     func testChallenge_whenResponseWinsCancellation_shouldReconcileMetadataAndIssueSession() async throws {
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)

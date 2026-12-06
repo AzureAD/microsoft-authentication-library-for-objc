@@ -70,6 +70,10 @@ public actor MSALNativeAuthMFAManager {
         case completed(Result<ValidationResult, Failure>)
     }
 
+    private enum OperationContext {
+        @TaskLocal static var correlationId: UUID?
+    }
+
     /// Coordinates one enrollment or token-change attempt with its asynchronous validation push.
     /// Lives in memory; only token-change attempt markers are stored separately.
     private struct DeviceTokenValidationState {
@@ -96,6 +100,8 @@ public actor MSALNativeAuthMFAManager {
 
         /// Enrollment accepts new validation pushes only while its activation request is in flight.
         var acceptsEnrollmentNotifications = false
+
+        var initiatingCorrelationId: UUID? = OperationContext.correlationId
     }
 
     /// Binds an app-facing session to the account and SAS challenge used to submit its decision.
@@ -408,14 +414,16 @@ public actor MSALNativeAuthMFAManager {
     ) async throws -> Value {
         let correlationId = UUID()
 
-        do {
-            return try await operation(self)
-        } catch let error as MSALNativeAuthMFATokenProviderError {
-            throw error.underlying
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
+        return try await OperationContext.$correlationId.withValue(correlationId) {
+            do {
+                return try await operation(self)
+            } catch let error as MSALNativeAuthMFATokenProviderError {
+                throw error.underlying
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
+            }
         }
     }
 
@@ -801,6 +809,11 @@ public actor MSALNativeAuthMFAManager {
         }
 
         deviceTokenValidationState?.isProcessingNotification = true
+        MSALNativeAuthLogger.log(
+            level: .info, correlationId: OperationContext.correlationId,
+            format: "MFA validation callback linked to operation %@",
+            pendingValidation.initiatingCorrelationId?.uuidString ?? "unavailable"
+        )
         defer {
             if deviceTokenValidationState?.id == pendingValidation.id {
                 deviceTokenValidationState?.isProcessingNotification = false
@@ -845,8 +858,12 @@ public actor MSALNativeAuthMFAManager {
         } catch let error as Failure {
             completeValidation(pendingValidation.id, result: .failure(error))
             throw error
+        } catch is CancellationError {
+            completeValidation(pendingValidation.id, result: .failure(.validationInterrupted))
+            throw CancellationError()
         } catch {
-            completeValidation(pendingValidation.id, result: .failure(.transportFailure))
+            let reason = (error as? MSALNativeAuthMFAError)?.reason ?? .internalFailure
+            completeValidation(pendingValidation.id, result: .failure(reason))
             throw error
         }
 
