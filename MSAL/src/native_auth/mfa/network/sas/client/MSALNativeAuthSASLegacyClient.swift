@@ -430,6 +430,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         var request = try request(endpoint: endpoint, body: body, endpointPolicy: .phoneApp)
         request.setValue(operation, forHTTPHeaderField: "x-ms-mac-action")
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
+        try Task.checkCancellation()
         let result = try XML.parse(await sendPhoneAppRequest(request))
         let response = try result.child("response")
         guard try response.child("status").attributes["disposition"] == "success" else {

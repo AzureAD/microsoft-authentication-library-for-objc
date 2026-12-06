@@ -3528,6 +3528,79 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
     }
 
+    func testLegacyAcceptedResponse_whenCancelledAfterDelivery_shouldPreserveValidatedDecision() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let token = self.token
+        for (code, expected) in [("6", MSALNativeAuthMFADecision.approved), ("7", .denied)] {
+            let response = legacyNumberMatchingFixture(resultElements: "<validationResult>\(code)</validationResult>")
+            let requests = MSALNativeAuthMFAMockState<Int>(0)
+            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in
+                requests.withValue { $0 += 1 }
+                withUnsafeCurrentTask { $0?.cancel() }
+                return response
+            })
+            let operation = Task {
+                try await client.submitNumberMatchingResponse(
+                    challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
+                )
+            }
+            let decision = try await operation.value
+            XCTAssertEqual(decision, expected)
+            XCTAssertEqual(requests.snapshot, 1)
+        }
+    }
+
+    func testLegacyAcceptedResponse_whenCancelledAfterMalformedDelivery_shouldStillValidateBytes() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let token = self.token
+        let response = legacyNumberMatchingFixture(resultElements: "<validationResult>invalid</validationResult>")
+        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return response
+        })
+        let operation = Task {
+            try await client.submitNumberMatchingResponse(
+                challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
+            )
+        }
+        do {
+            _ = try await operation.value
+            XCTFail("Accepted transport bytes still require valid SAS results")
+        } catch {
+            XCTAssertEqual(error as? Failure, .invalidResponse)
+        }
+    }
+
+    func testLegacyAcceptedResponse_whenAlreadyCancelled_shouldNotSendNewRequest() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let token = self.token
+        let response = legacyNumberMatchingFixture(resultElements: "<validationResult>6</validationResult>")
+        let requests = MSALNativeAuthMFAMockState<Int>(0)
+        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in
+            requests.withValue { $0 += 1 }
+            return response
+        })
+        let operation = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await client.submitNumberMatchingResponse(
+                challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
+            )
+        }
+        do {
+            _ = try await operation.value
+            XCTFail("Cancellation before send must prevent the request")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertEqual(requests.snapshot, 0)
+    }
+
     func testLegacyPendingTokenProjection_whenGlobalTokenPresent_shouldUseGlobalPairOnWireWithoutChangingAccount() async throws {
         let account = try XCTUnwrap(self.account)
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
