@@ -34,6 +34,7 @@ internal enum MSALNativeAuthMFANotification {
         let expiresAt: Date
         let counter: UInt64
         let requiresNumberMatching: Bool
+        let requiresAppLock: Bool
         let replicationScope: String
         let routingHint: String
         let countryCode: String
@@ -91,7 +92,8 @@ internal enum MSALNativeAuthMFANotification {
         from fields: [String: String],
         guid: String,
         accounts: [MSALNativeAuthMFAAccountRecord],
-        allowsDeviceBasedPush: Bool = false
+        allowsDeviceBasedPush: Bool = false,
+        allowsAppLock: Bool = false
     ) throws -> EnhancedChallenge? {
         guard fields.values.allSatisfy({ $0.utf8.count <= 4096 }) else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
@@ -105,7 +107,8 @@ internal enum MSALNativeAuthMFANotification {
                 guard ["true", "false"].contains(value.lowercased()) else {
                     throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
                 }
-                if ["pinChangeRequired", "returnLocationData", "isAppLockRequired", "isSilent"].contains(key),
+                if (["pinChangeRequired", "returnLocationData", "isSilent"].contains(key)
+                    || (key == "isAppLockRequired" && !allowsAppLock)),
                    value.lowercased() == "true" {
                     throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
                 }
@@ -146,6 +149,7 @@ internal enum MSALNativeAuthMFANotification {
         return EnhancedChallenge(
             account: account, expiresAt: Date(timeIntervalSince1970: TimeInterval(expiration)), counter: counter,
             requiresNumberMatching: policy.requiresNumberMatching || !entropy.isEmpty,
+            requiresAppLock: fields["isAppLockRequired"]?.lowercased() == "true",
             replicationScope: nonblank(fields["replicationScope"]) ?? account.replicationScope,
             routingHint: nonblank(fields["routingHint"]) ?? account.routingHint,
             countryCode: nonblank(fields["countryCode"]) ?? account.countryCode,

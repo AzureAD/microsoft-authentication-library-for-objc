@@ -1,8 +1,15 @@
 #TBD
 * Implement the alternative experimental EEID SAS client for enrollment, number matching, denial and V2 push-token rotation. Reuse the existing Keychain service with separate legacy and EEID account entries selected by storage type. Legacy SAS remains selected by default; EEID deployment validation is separate.
-* Preserve accepted experimental MFA Graph deletion success through later cancellation so local cleanup runs; cancellation before response acceptance still leaves the remote outcome unknown. SAS cancellation behavior is unchanged.
+* Add experimental session-bound, host-owned App Lock verification for local and SAS-required approval, truthful legacy SAS evidence, and an opt-in sample biometric/passcode toggle. Defer sample push-token synchronization until active and APNs-registered without cancelling in-flight validation.
+* Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.
+* Preserve experimental MFA SAS callback-winner responses through later cancellation for protocol validation and reconciliation; cancellation-first still leaves the remote outcome unknown and prevents subsequent requests.
+* Preserve accepted experimental MFA Graph deletion success through later cancellation so local cleanup runs; cancellation before response acceptance still leaves the remote outcome unknown.
 * Implement shared experimental MFA networking through MSIDHttpRequest: Graph deletion, endpoint validation, and SAS wire helpers; concrete SAS clients remain separate. Responses are limited to 1 MiB after download, not while buffering.
+- Align experimental MFA token storage with Authenticator: keep latest observations and attempts in memory, persist global activated/previous history at workflow boundaries, and save confirmed V2 account tokens best-effort. Legacy polling uses the global pair; old observed tokens and attempt markers are not promoted during migration.
 * Implement experimental MFA Keychain state storage with historical pending-enrollment snapshot decoding, independent of network clients.
+- Preserve sanitized experimental MFA validation failure causes and link callback diagnostics to initiating operation correlation IDs without changing public error classifiers.
+- Use `MSALNativeAuthMFAManager.shared` instead of public construction; preserve validated SAS response effects when response delivery wins cancellation.
+- Refresh experimental MFA account metadata and nonempty DOS values best-effort, retaining valid sessions and ignoring empty display/routing updates.
 - Move experimental MFA endpoint resolution and routing-cache ownership from the manager to protocol-specific SAS clients, preserving captured operation destinations.
 - Align experimental MFA polling with Authenticator: group equivalent discovery requests, finish after the first positive discovery, and omit only recognized non-actionable details while retaining other failures.
 - Experimental MFA supports complete enhanced-push session projection without an initial SAS details request, with SAS fallback for incomplete data, server-provided expiration checks, and invalidation of sessions after registration replacement.

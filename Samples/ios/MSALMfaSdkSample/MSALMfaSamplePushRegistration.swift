@@ -51,11 +51,14 @@ final class MSALMfaSamplePushRegistration: ObservableObject
     }
 
     @Published private(set) var backgroundFailure: Failure?
+    @Published private(set) var isSynchronizationDeferred = false
     private(set) var currentDeviceToken: Data?
     private var isRefreshing = false
     private var updateOperation: UUID?
+    private var startedOperation: UUID?
     private var pushUpdate: Task<Result<Void, Error>, Never>?
     private var pendingRegistration: Registration?
+    private var readinessWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var waiters: [UUID: CheckedContinuation<Data, Error>] = [:]
     private var timeoutTask: Task<Void, Never>?
     private let environment: @MainActor () throws -> MSALNativeAuthMFAAPNsEnvironment
@@ -63,6 +66,7 @@ final class MSALMfaSamplePushRegistration: ObservableObject
     private let registerForRemoteNotifications: @MainActor () -> Void
     private let waitForTimeout: @MainActor () async throws -> Void
     private let isAuthorized: @MainActor () async -> Bool
+    private let isReadyToSynchronize: @MainActor () -> Bool
     private let updatePushRegistration: @MainActor (Data, MSALNativeAuthMFAAPNsEnvironment) async throws -> Void
 
     init(
@@ -91,6 +95,9 @@ final class MSALMfaSamplePushRegistration: ObservableObject
             default: return false
             }
         },
+        isReadyToSynchronize: @escaping @MainActor () -> Bool = {
+            UIApplication.shared.applicationState == .active && UIApplication.shared.isRegisteredForRemoteNotifications
+        },
         updatePushRegistration: @escaping @MainActor (Data, MSALNativeAuthMFAAPNsEnvironment) async throws -> Void = {
             _, _ in throw Failure.invalidConfiguration
         }
@@ -101,11 +108,13 @@ final class MSALMfaSamplePushRegistration: ObservableObject
         self.registerForRemoteNotifications = registerForRemoteNotifications
         self.waitForTimeout = waitForTimeout
         self.isAuthorized = isAuthorized
+        self.isReadyToSynchronize = isReadyToSynchronize
         self.updatePushRegistration = updatePushRegistration
     }
 
     func refreshIfAuthorized() async
     {
+        readinessDidChange()
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
@@ -145,7 +154,7 @@ final class MSALMfaSamplePushRegistration: ObservableObject
         }
         try Task.checkCancellation()
         guard authorized else { throw Failure.notificationsDenied }
-        if let currentDeviceToken
+        if let currentDeviceToken, isReadyToSynchronize()
         {
             didRegister(deviceToken: currentDeviceToken)
         }
@@ -174,6 +183,7 @@ final class MSALMfaSamplePushRegistration: ObservableObject
             failRegistration(.missingDeviceToken)
             return nil
         }
+        currentDeviceToken = deviceToken
         let environment: MSALNativeAuthMFAAPNsEnvironment
         do
         {
@@ -184,8 +194,8 @@ final class MSALMfaSamplePushRegistration: ObservableObject
             failRegistration((error as? Failure) ?? .invalidConfiguration)
             return nil
         }
-        currentDeviceToken = deviceToken
         complete(.success(deviceToken))
+        readinessDidChange()
         if let pendingRegistration, let pushUpdate,
            pendingRegistration.deviceToken == deviceToken, pendingRegistration.environment == environment
         {
@@ -195,16 +205,28 @@ final class MSALMfaSamplePushRegistration: ObservableObject
         let previousUpdate = pushUpdate
         updateOperation = operation
         pendingRegistration = Registration(deviceToken: deviceToken, environment: environment)
+        readinessDidChange()
         let task = Task { @MainActor () -> Result<Void, Error> in
             // Even a failed or superseded update must settle before another SDK mutation starts.
             if let previousUpdate { _ = await previousUpdate.value }
             defer
             {
+                if self.startedOperation == operation { self.startedOperation = nil }
                 if self.updateOperation == operation
                 {
                     self.pendingRegistration = nil
+                    self.isSynchronizationDeferred = false
                 }
             }
+            // A new callback supersedes queued work, never a request already dispatched.
+            while self.updateOperation == operation && !self.isReadyToSynchronize()
+            {
+                self.isSynchronizationDeferred = true
+                await withCheckedContinuation { self.readinessWaiters[operation] = $0 }
+            }
+            guard self.updateOperation == operation else { return .failure(Failure.synchronizationFailed) }
+            self.isSynchronizationDeferred = false
+            self.startedOperation = operation
             do
             {
                 try await self.updatePushRegistration(deviceToken, environment)
@@ -228,6 +250,17 @@ final class MSALMfaSamplePushRegistration: ObservableObject
         return Task { _ = await task.value }
     }
 
+    /// Called on lifecycle and APNs events. Never cancels an already-started SDK update.
+    func readinessDidChange()
+    {
+        let ready = isReadyToSynchronize()
+        for id in Array(readinessWaiters.keys) where ready || id != updateOperation
+        {
+            readinessWaiters.removeValue(forKey: id)?.resume()
+        }
+        isSynchronizationDeferred = pendingRegistration != nil && !ready && updateOperation != startedOperation
+    }
+
     func didFailToRegister()
     {
         failRegistration(.registrationFailed)
@@ -238,7 +271,7 @@ final class MSALMfaSamplePushRegistration: ObservableObject
         updateOperation = nil
         pendingRegistration = nil
         // Keep the task as a serialization barrier for the next successful APNs callback.
-        currentDeviceToken = nil
+        readinessDidChange()
         backgroundFailure = failure
         complete(.failure(failure))
     }

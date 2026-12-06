@@ -56,6 +56,11 @@ internal extension MSALNativeAuthMFAError {
         /// Transport failed without establishing whether a submitted operation completed remotely.
         case transportFailure
 
+        case transportTimedOut
+        case connectivityFailure
+        case validationInterrupted
+        case internalFailure
+
         /// HTTP response status was rejected by the operation's response policy; carries no response body.
         case httpFailure(statusCode: Int)
 
@@ -104,6 +109,12 @@ internal extension MSALNativeAuthMFAError {
 
         /// The challenge requires policy that this implementation cannot satisfy.
         case unsupportedPolicy
+
+        /// Required local verification is unavailable; no server decision was submitted.
+        case appLockVerificationRequired
+
+        /// The host verifier failed; no server decision was submitted and no raw host error is retained.
+        case appLockVerificationFailed
 
         /// Number-matching input failed pre-submission validation, leaving the session available for correction.
         /// Maps to `isInvalidCode`; does not represent an uncertain server rejection.
@@ -183,10 +194,25 @@ internal extension MSALNativeAuthMFAError {
         case .transportFailure:
             type = .generalError
             message = "Communication with the MFA service failed. A submitted operation may already have completed."
+        case .transportTimedOut:
+            type = .generalError
+            message = "The MFA service request timed out. A submitted operation may already have completed."
+        case .connectivityFailure:
+            type = .generalError
+            message = "The MFA service connection failed. A submitted operation may already have completed."
+        case .validationInterrupted:
+            type = .generalError
+            message = "MFA validation was interrupted. The submitted outcome is not established."
+        case .internalFailure:
+            type = .generalError
+            message = "An internal MFA operation failed. The submitted outcome is not established."
         case .httpFailure(let status):
             type = .generalError
             message = "The MFA service returned HTTP \(status). A submitted operation may already have completed."
-        case .serviceFailure, .enrollmentRejected:
+        case .serviceFailure:
+            type = .generalError
+            message = "The MFA service reported a failure. A submitted operation may already have completed."
+        case .enrollmentRejected:
             type = .generalError
             message = "The MFA service rejected the operation. Do not automatically replay a submitted request."
         case .sasClientUnavailable:
@@ -231,6 +257,12 @@ internal extension MSALNativeAuthMFAError {
         case .unsupportedPolicy:
             type = .generalError
             message = "The session requires unsupported policy. No actionable session was returned."
+        case .appLockVerificationRequired:
+            type = .generalError
+            message = "Approval requires an available App Lock verifier. No response was submitted."
+        case .appLockVerificationFailed:
+            type = .generalError
+            message = "App Lock verification did not succeed. No response was submitted."
         case .invalidDeletionToken:
             type = .generalError
             message = "Token acquisition did not provide a valid delegated Graph token for deletion."
