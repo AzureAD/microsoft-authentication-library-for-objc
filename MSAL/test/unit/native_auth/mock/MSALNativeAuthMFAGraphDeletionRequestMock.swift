@@ -58,12 +58,19 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
     let statusCode: Int
     let cancellationOrder: CancellationOrder
     let duplicateCompletion: Bool
+    let transportError: NSError?
+    let bypassErrorHandler: Bool
     let sendCount = MSALNativeAuthMFAMockState(0)
 
-    init(statusCode: Int, cancellationOrder: CancellationOrder, duplicateCompletion: Bool = false) {
+    init(
+        statusCode: Int, cancellationOrder: CancellationOrder, duplicateCompletion: Bool = false,
+        transportError: NSError? = nil, bypassErrorHandler: Bool = false
+    ) {
         self.statusCode = statusCode
         self.cancellationOrder = cancellationOrder
         self.duplicateCompletion = duplicateCompletion
+        self.transportError = transportError
+        self.bypassErrorHandler = bypassErrorHandler
     }
 
     func complete(_ request: MSIDHttpRequest, completion: MSIDHttpRequestDidCompleteBlock?) {
@@ -74,16 +81,21 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
             completion?(nil, MSALNativeAuthMFAError.Reason.invalidResponse)
             return
         }
-        handler.handleError(
-            nil, httpResponse: response, data: Data("response".utf8),
-            httpRequest: request, responseSerializer: serializer,
-            externalSSOContext: nil, context: request.context
-        ) { [self] response, error in
+        let deliver: MSIDHttpRequestDidCompleteBlock = { [self] response, error in
             // Synchronous delivery orders cancellation before the awaiting task can resume, without timing sleeps.
             if cancellationOrder == .beforeCompletion { withUnsafeCurrentTask { $0?.cancel() } }
             completion?(response, error)
             if cancellationOrder == .afterCompletion { withUnsafeCurrentTask { $0?.cancel() } }
             if duplicateCompletion { completion?(nil, MSALNativeAuthMFAError.Reason.transportFailure) }
+        }
+        if bypassErrorHandler {
+            deliver(nil, transportError)
+        } else {
+            handler.handleError(
+                transportError, httpResponse: response, data: Data("response".utf8),
+                httpRequest: request, responseSerializer: serializer,
+                externalSSOContext: nil, context: request.context, completionBlock: deliver
+            )
         }
     }
 

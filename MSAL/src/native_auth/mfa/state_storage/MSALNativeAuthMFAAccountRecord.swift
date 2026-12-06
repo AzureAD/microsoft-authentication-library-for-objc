@@ -31,11 +31,11 @@ import Foundation
 ///
 /// Created after enrollment confirmation and stored in `MSALNativeAuthMFAStoredState.accounts`.
 /// The manager refreshes SAS routing metadata after fetching a challenge and updates the APNs token
-/// only after completing token-change validation. Public registration results expose only the ID and display fields.
+/// after validation or migration of a missing legacy token. Public results expose only the ID and display fields.
 ///
 /// Contains credentials and personal data. Never log the record or its encoded representation.
 /// `Codable` provides serialization, not encryption; protection at rest is the storage implementation's responsibility.
-internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable {
+internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable, Equatable {
     /// SAS server registration ID, distinct from the user's directory object ID.
     var phoneAppDetailId: String
 
@@ -71,6 +71,7 @@ internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable {
 
     /// APNs device token validated for this registration, not an OAuth access token.
     /// May differ from the current device token while a per-registration token change is pending.
+    /// Empty represents a missing legacy value; same-global-token updates migrate it without a network request.
     var activatedToken: String
 
     /// Opaque SAS anti-abuse value returned by validation or challenge retrieval and sent when polling for authentication.
@@ -90,5 +91,24 @@ internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable {
         case countryCode
         case activatedToken
         case dosPreventer
+    }
+}
+
+internal extension MSALNativeAuthMFAAccountRecord {
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        phoneAppDetailId = try values.decode(String.self, forKey: .phoneAppDetailId)
+        name = try values.decode(String.self, forKey: .name)
+        username = try values.decode(String.self, forKey: .username)
+        secret = try values.decode(String.self, forKey: .secret)
+        groupKey = try values.decode(String.self, forKey: .groupKey)
+        tenantId = try values.decode(String.self, forKey: .tenantId)
+        objectId = try values.decode(String.self, forKey: .objectId)
+        endpoint = try values.decode(URL.self, forKey: .endpoint)
+        replicationScope = try values.decode(String.self, forKey: .replicationScope)
+        routingHint = try values.decode(String.self, forKey: .routingHint)
+        countryCode = try values.decode(String.self, forKey: .countryCode)
+        activatedToken = try values.decodeIfPresent(String.self, forKey: .activatedToken) ?? ""
+        dosPreventer = try values.decode(String.self, forKey: .dosPreventer)
     }
 }

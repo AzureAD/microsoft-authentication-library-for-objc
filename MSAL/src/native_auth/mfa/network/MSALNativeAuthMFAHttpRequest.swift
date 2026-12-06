@@ -45,11 +45,11 @@ internal enum MSALNativeAuthMFAHttpRequest {
     }
 
     /// Executes a configured request without moving a caller-owned mutable request out of its actor.
-    /// Graph opts into preserving a validated response that wins completion arbitration before cancellation.
-    /// Other callers retain the post-response cancellation check.
+    /// Preserves the callback that wins completion arbitration before cancellation. SAS callers must still
+    /// validate protocol results before reconciling effects; starting another request checks cancellation again.
     static func send(
         _ request: MSIDHttpRequest,
-        preserveAcceptedResponseOnCancellation: Bool = false,
+        preserveAcceptedResponseOnCancellation: Bool = true,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> Data {
         let operation = MSALNativeAuthMFAHttpOperation(request: request)
@@ -74,10 +74,25 @@ internal enum MSALNativeAuthMFAHttpRequest {
                 operation.cancel()
             }
         } catch {
-            if Task.isCancelled { throw CancellationError() }
+            if error is CancellationError { throw error }
             if let failure = error as? MSALNativeAuthMFAError.Reason { throw failure }
             // CommonCore/URLSession errors can contain activation URLs or authorization metadata.
-            throw MSALNativeAuthMFAError.Reason.transportFailure
+            throw transportFailure(for: error)
+        }
+    }
+
+    fileprivate static func transportFailure(for error: Error) -> MSALNativeAuthMFAError.Reason {
+        let error = error as NSError
+        guard error.domain == NSURLErrorDomain else { return .transportFailure }
+        switch error.code {
+        case URLError.timedOut.rawValue:
+            return .transportTimedOut
+        case URLError.cannotFindHost.rawValue, URLError.cannotConnectToHost.rawValue,
+             URLError.dnsLookupFailed.rawValue, URLError.networkConnectionLost.rawValue,
+             URLError.notConnectedToInternet.rawValue:
+            return .connectivityFailure
+        default:
+            return .transportFailure
         }
     }
 
@@ -154,7 +169,7 @@ private final class MSALNativeAuthMFAHttpOperation: @unchecked Sendable {
         hasCompleted = true
         let cancelled = isCancelled
         lock.unlock()
-        // A validated Graph response that wins this lock must reach local cleanup despite later cancellation.
+        // The winning callback must reach protocol validation and reconciliation despite later cancellation.
         completion(cancelled ? nil : response, cancelled ? CancellationError() : error)
     }
 
@@ -217,7 +232,11 @@ private final class MSALNativeAuthMFAHttpErrorHandler: NSObject, MSIDHttpRequest
         context: MSIDRequestContext?,
         completionBlock: MSIDHttpRequestDidCompleteBlock?
     ) {
-        guard error == nil, let httpResponse, let responseSerializer else {
+        if let error {
+            completionBlock?(nil, MSALNativeAuthMFAHttpRequest.transportFailure(for: error))
+            return
+        }
+        guard let httpResponse, let responseSerializer else {
             completionBlock?(nil, MSALNativeAuthMFAError.Reason.transportFailure)
             return
         }
