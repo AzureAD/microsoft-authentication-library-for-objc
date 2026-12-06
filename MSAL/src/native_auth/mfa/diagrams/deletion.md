@@ -8,39 +8,40 @@ sequenceDiagram
     participant SDK as MFA Manager
     participant Provider as Host token provider
     participant Graph as Microsoft Graph
-    participant Client as SAS client
     participant Storage as SDK Keychain storage
 
     App->>SDK: deleteAuthMethod(registrationId, tokenProvider)
-    SDK->>SDK: Load account; reject missing registration or another deletion
+    SDK->>SDK: Load account and reject missing registration or another deletion
     alt Remote deletion already confirmed on this manager
-        Note over SDK,Graph: Retry local cleanup only; no token acquisition or DELETE
+        Note over SDK,Graph: Retry local cleanup without token acquisition or DELETE
     else Remote deletion not yet confirmed
         SDK->>SDK: Create Graph request and delegated token requirements
-        SDK->>SDK: Reserve deletion; session operations remain available during token acquisition
+        SDK->>SDK: Reserve deletion while allowing session operations during token acquisition
         SDK->>Provider: getAccessToken(parameters:)
         Provider-->>SDK: Token result
         SDK->>SDK: Recheck cancellation, registration generation and conflicting operations
-        SDK->>SDK: Mark Graph submission; block target decisions and conflicting updates
+        SDK->>SDK: Mark Graph submission and block target decisions and conflicting updates
         SDK->>SDK: Graph request validates token metadata and destination
         SDK->>Graph: DELETE the selected authentication method
         Graph-->>SDK: Validated HTTP 204 or 404
         SDK->>SDK: Remember remote deletion and change registration generation
     end
     SDK->>SDK: Remove sessions for the registration
-    SDK->>Client: invalidateEndpoints(for: account)
-    SDK->>SDK: Remove account; clear global token pair if no accounts remain
+    SDK->>SDK: invalidateEndpoints(for: account), local cache invalidation only
+    SDK->>SDK: Remove account and clear global token pair if no accounts remain
     SDK->>Storage: Save updated snapshot
     alt Save succeeds
         Storage-->>SDK: Saved
         SDK-->>App: Return successfully
     else Save fails
         Storage-->>SDK: Storage error
-        SDK-->>App: Throw; retain remote-deletion marker and invalidated sessions
+        SDK-->>App: Throw while retaining remote-deletion marker and invalidated sessions
     end
 ```
 
 The main sequence assumes successful prerequisites and a validated Graph response. Provider errors propagate unchanged, without wrapping or logging, and send no DELETE. The provider owns any UI/main-actor requirements. SDK validation failures, other Graph responses and transport errors throw without removing local credentials.
+
+Deletion sends no SAS request. `invalidateEndpoints(for:)` only invalidates the legacy adapter's local endpoint cache and is a no-op in EEID.
 
 While token acquisition is suspended, retrieval and decisions can proceed. Before Graph dispatch the manager rejects an in-flight target decision, enrollment or token update and rechecks registration generation. Once submission begins, decisions for that registration are blocked. A login hint is not identity proof: the request validates tenant/object ID, authority, expiry, Bearer scheme and delegated Graph scope.
 

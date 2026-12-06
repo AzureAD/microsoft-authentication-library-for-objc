@@ -7,18 +7,17 @@ sequenceDiagram
     participant APNs
     participant App
     participant SDK as MFA Manager
-    participant Client as SAS client
+    participant SAS
 
     APNs-->>App: Deliver notification userInfo
     App->>SDK: handlePushNotification(payload: userInfo)
-    SDK->>Client: Parse supported fields without stringifying arbitrary values
-    Client-->>SDK: Unrelated, authentication, validation, or parsing error
-    SDK->>SDK: Enter error boundary; consume parse result and load state
+    SDK->>SDK: Parse supported fields locally without stringifying arbitrary values
+    SDK->>SDK: Enter error boundary, consume parse result and load state
     alt Unrelated notification
         SDK-->>App: []
     else Authentication notification
         SDK->>SDK: Fetch or reuse a validated session
-        Note over SDK,Client: Expanded in the authentication sequence below
+        Note over SDK,SAS: Expanded in the authentication sequence below
         SDK-->>App: [original session object]
     else Validation notification
         SDK->>SDK: Require matching pending scenario and callback context
@@ -27,12 +26,12 @@ sequenceDiagram
         else Callback accepted
             SDK->>SDK: Reserve validation callback
             alt Token-change validation
-                SDK->>Client: completeDeviceTokenChange with captured account and token
-                Client-->>SDK: Confirmed completion
-                SDK->>SDK: Retain confirmed account token; save best-effort
+                SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request
+                SAS-->>SDK: Confirmed completion
+                SDK->>SDK: Retain confirmed account token and save best-effort
             else Enrollment validation accepted while activation is in flight
-                SDK->>Client: validateDeviceToken
-                Client-->>SDK: Validation metadata
+                SDK->>SAS: PhoneAppValidateDeviceToken
+                SAS-->>SDK: Validation metadata
                 SDK->>SDK: Retain result only for the live enrollment flow
             end
             SDK->>SDK: Settle validation and resume any waiting initiating call
@@ -51,25 +50,25 @@ See [enrollment](enrollment.md) for the activation-response boundary and grace p
 sequenceDiagram
     participant App
     participant SDK as MFA Manager
-    participant Client as SAS client
+    participant SAS
 
     App->>SDK: Forward an authentication notification
-    SDK->>SDK: Reject cached completion; check registration and known expiry
+    SDK->>SDK: Reject cached completion and check registration and known expiry
     alt Original live session already cached
         SDK->>SDK: Validate captured context and refresh in-progress cache order
         SDK-->>App: Same session object, without refreshing its snapshot
     else No cached session
         SDK->>SDK: Require current observed or persisted activated token
-        SDK->>Client: Project enhanced fields when enabled and present
+        SDK->>SDK: Project enhanced fields locally when enabled and present
         alt Complete supported projection
-            Client-->>SDK: Bound challenge without a details request
+            SDK->>SDK: Use bound challenge without a SAS request
         else Incomplete, unmatched or projection disabled
-            SDK->>Client: fetchAuthenticationChallenge
-            Client-->>SDK: Validated challenge details
+            SDK->>SAS: PhoneAppAuthentication
+            SAS-->>SDK: Validated challenge details
         end
         SDK->>SDK: Recheck GUID, registration generation, identity, policy and expiry
         SDK->>SDK: Reconcile a concurrent session or create a bound session
-        SDK->>SDK: Refresh changed metadata best-effort; retain session in memory
+        SDK->>SDK: Refresh changed metadata best-effort and retain session in memory
         SDK-->>App: [original session object]
     end
 ```

@@ -2,28 +2,30 @@
 
 `pullPendingNotifications()` performs one on-demand pass. With the default-enabled pending-notification parity gate, it returns at most one actionable session and stops after the first positive discovery, even if that discovery's details are suppressed.
 
-The client participant is the SAS adapter: endpoint resolution may use its cache or perform discovery for legacy SAS; EEID validates and returns its gateway without a discovery request.
+The SDK includes the SAS adapter. Legacy endpoint resolution sends `PhoneAppGetEndpoints` only on a cache miss with a nonempty replication scope; EEID validates and returns its gateway without a discovery request. Query-account projection is local, not a SAS API.
 
 ```mermaid
 sequenceDiagram
     participant App
     participant SDK as MFA Manager
-    participant Client as SAS client
+    participant SAS
 
     App->>SDK: pullPendingNotifications()
     SDK->>SDK: Load local accounts
     loop Accounts until a positive discovery or an error
         SDK->>SDK: Check cancellation and registration availability
-        SDK->>Client: resolveEndpoint(for: account)
-        Client-->>SDK: Validated destination
-        SDK->>Client: Project protocol-specific pending-query account
-        Client-->>SDK: Query token and account inputs
+        SDK->>SDK: Resolve endpoint locally where possible
+        opt Legacy cache miss with nonempty replication scope
+            SDK->>SAS: PhoneAppGetEndpoints
+            SAS-->>SDK: Endpoint map
+        end
+        SDK->>SDK: Select validated destination and project pending-query account locally
         SDK->>SDK: Compare resolved destination and client query equivalence
         alt Equivalent query already checked at this destination
             Note over SDK: Skip this query
         else New query
-            SDK->>Client: checkForAuthentication(account, previousToken, endpoint)
-            Client-->>SDK: No pending request or discovery result
+            SDK->>SAS: PhoneAppCheckForAuthentication
+            SAS-->>SDK: No pending request or discovery result
             SDK->>SDK: Recheck registration generation and availability
             alt No pending request
                 Note over SDK: Continue to the next account
@@ -32,8 +34,8 @@ sequenceDiagram
                     SDK->>SDK: Match one stored registration by ID, username and group
                     SDK->>SDK: Reuse a valid bound session or fetch its details
                     opt No reusable session
-                        SDK->>Client: fetchAuthenticationChallenge(account, guid, counter, endpoint)
-                        Client-->>SDK: Challenge details or error
+                        SDK->>SAS: PhoneAppAuthentication
+                        SAS-->>SDK: Challenge details or error
                         SDK->>SDK: Validate identity, policy, expiry and registration generation
                         SDK->>SDK: Refresh metadata best-effort and retain session in memory
                     end
