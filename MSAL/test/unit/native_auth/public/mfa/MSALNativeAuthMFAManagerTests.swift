@@ -1968,6 +1968,38 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         )
     }
 
+    func testChallenge_whenResponseWinsCancellation_shouldReconcileMetadataAndIssueSession() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let account = try XCTUnwrap(self.account)
+        let challenge = try makeChallenge()
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: guid, endpoint: account.endpoint))
+            $0.authentications = [.success(challenge)]
+            $0.onAuthentication = { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+        let sut = try makeManager()
+        let operation = Task { try await sut.handlePushNotification(payload: [:]) }
+        let sessions = try await operation.value
+        XCTAssertEqual(sessions.first?.registrationId, account.phoneAppDetailId)
+        XCTAssertEqual(storage.state.snapshot.stored.accounts.first?.replicationScope, "test-scope")
+    }
+
+    func testDecision_whenResponseWinsCancellation_shouldCompleteWithoutResubmission() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let sut = try makeManager()
+        let session = try await issueSession(sut, guid: guid)
+        sas.state.withValue {
+            $0.decision = .success(())
+            $0.onDecision = { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+        let operation = Task { try await sut.respond(authSession: session, action: .deny) }
+        let decision = try await operation.value
+        XCTAssertEqual(decision, .denied)
+        let error = await captureMFAOperationError { try await sut.respond(authSession: session, action: .deny) }
+        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .completedSession)
+    }
+
     func testPullPendingNotifications_whenSavingMetadataFails_shouldKeepSessionAndInMemoryMetadata() async throws {
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)

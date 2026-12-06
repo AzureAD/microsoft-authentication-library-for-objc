@@ -1,4 +1,5 @@
 #TBD
+- Use `MSALNativeAuthMFAManager.shared` instead of public construction; preserve validated SAS response effects when response delivery wins cancellation.
 - Refresh experimental MFA account metadata and nonempty DOS values best-effort, retaining valid sessions and ignoring empty display/routing updates.
 - Move experimental MFA endpoint resolution and routing-cache ownership from the manager to protocol-specific SAS clients, preserving captured operation destinations.
 - Align experimental MFA polling with Authenticator: group equivalent discovery requests, finish after the first positive discovery, and omit only recognized non-actionable details while retaining other failures.

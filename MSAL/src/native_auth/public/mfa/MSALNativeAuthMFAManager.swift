@@ -186,8 +186,11 @@ public actor MSALNativeAuthMFAManager {
     private var recentAuthSessions: [(id: String, state: AuthSessionState)] = []
 
     /// Use one shared manager for the hosting app's enrollment, APNs callbacks and session operations.
+    /// This coordinates this process only, not other apps or extensions accessing the same storage.
+    public static let shared = MSALNativeAuthMFAManager()
+
     /// Enrollment derives device metadata internally; no device name is supplied by the host.
-    public init() {
+    private init() {
         sasClient = MSALNativeAuthSASLegacyClient()
         storage = MSALNativeAuthMFAKeychain()
         deviceNameProvider = { MSIDDeviceId.deviceHardwareType() }
@@ -905,7 +908,6 @@ public actor MSALNativeAuthMFAManager {
                     counter: pendingAuthentication.counter
                 )
             } catch {
-                try Task.checkCancellation()
                 guard pendingNotificationParityEnabled,
                       (error as? Failure) == .unsupportedPolicy || sasClient.shouldSuppressPendingAuthenticationError(error) else {
                     throw error
@@ -913,7 +915,6 @@ public actor MSALNativeAuthMFAManager {
                 MSALNativeAuthLogger.log(level: .info, context: nil, format: "MFA polling found no supported active session")
                 return []
             }
-            try Task.checkCancellation()
             if pendingNotificationParityEnabled {
                 return [session]
             }
@@ -1285,7 +1286,8 @@ public actor MSALNativeAuthMFAManager {
         }
         try validateExpiration(challenge)
 
-        var updatedState = try loadState()
+        // Reconcile accepted, validated details even if the caller cancelled after delivery.
+        var updatedState = try (cachedState ?? storage.load())
         guard !isCompletedAuthSession(sessionId) else {
             throw Failure.completedSession
         }
