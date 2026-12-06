@@ -9,6 +9,9 @@ GitHub renders the Mermaid blocks. Xcode displays the Markdown source under the 
 
 ## Scope and conventions
 
+- Validation callbacks retain their own operation correlation ID and log a link to the initiating operation. Callback cancellation becomes validation interruption for a still-active waiter, not an invented network failure. Unknown callback failures use a bounded internal category; provider errors remain untouched and unlogged.
+- Use `MSALNativeAuthMFAManager.shared` in production; public direct construction is no longer available. The singleton coordinates only one process. Tests retain internal dependency injection.
+- Response delivery and cancellation are arbitrated in the transport. A response winner is validated and its confirmed effects reconciled despite later cancellation; every subsequent network request still checks cancellation before dispatch. Invalid responses never establish success.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
 - SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). This manager layer contains fail-closed dependency placeholders; concrete clients, networking, and storage are supplied in later implementation layers.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
@@ -27,6 +30,8 @@ Recognized no-work discovery results continue to the next query. A positive disc
 The internal pending-notification parity gate is enabled for this experimental implementation. Disabling it preserves the manager's prior collection-or-error orchestration.
 
 ## Endpoint resolution
+
+Challenge metadata refresh follows Authenticator: nonempty changed display/routing values update the account, while empty values preserve it. Nonempty DOS values are retained on every refresh. The snapshot store combines account/DOS persistence best-effort; a failed write logs a sanitized warning and preserves the validated in-memory session. This does not make enrollment or deletion persistence best-effort.
 
 The manager asks its SAS client to resolve a destination for each new polling query or token-change start. Discovery, selection and derived routing caches belong to that client, not the manager. Local removal notifies the client to invalidate associated routing state. Active authentication sessions and token-change attempts retain their captured destinations independently.
 

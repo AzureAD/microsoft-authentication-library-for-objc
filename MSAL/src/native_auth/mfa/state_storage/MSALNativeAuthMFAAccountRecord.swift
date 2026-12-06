@@ -35,7 +35,7 @@ import Foundation
 ///
 /// Contains credentials and personal data. Never log the record or its encoded representation.
 /// `Codable` provides serialization, not encryption; protection at rest is the storage implementation's responsibility.
-internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable {
+internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable, Equatable {
     /// SAS server registration ID, distinct from the user's directory object ID.
     var phoneAppDetailId: String
 

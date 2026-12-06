@@ -56,4 +56,6 @@ internal struct MSALNativeAuthSASAuthenticationResult: Sendable {
     let serverContext: Data?
     /// Server-provided enhanced-push deadline. Nil means unknown, not unlimited validity.
     var expiresAt: Date? = nil
+    /// Optional display-name refresh; absent or blank values preserve the stored name.
+    var accountName: String? = nil
 }

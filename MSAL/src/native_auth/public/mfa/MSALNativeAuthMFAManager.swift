@@ -70,6 +70,10 @@ public actor MSALNativeAuthMFAManager {
         case completed(Result<ValidationResult, Failure>)
     }
 
+    private enum OperationContext {
+        @TaskLocal static var correlationId: UUID?
+    }
+
     /// Coordinates one enrollment or token-change attempt with its asynchronous validation push.
     /// Lives in memory; only token-change attempt markers are stored separately.
     private struct DeviceTokenValidationState {
@@ -96,6 +100,8 @@ public actor MSALNativeAuthMFAManager {
 
         /// Enrollment accepts new validation pushes only while its activation request is in flight.
         var acceptsEnrollmentNotifications = false
+
+        var initiatingCorrelationId: UUID? = OperationContext.correlationId
     }
 
     /// Binds an app-facing session to the account and SAS challenge used to submit its decision.
@@ -186,8 +192,11 @@ public actor MSALNativeAuthMFAManager {
     private var recentAuthSessions: [(id: String, state: AuthSessionState)] = []
 
     /// Use one shared manager for the hosting app's enrollment, APNs callbacks and session operations.
+    /// This coordinates this process only, not other apps or extensions accessing the same storage.
+    public static let shared = MSALNativeAuthMFAManager()
+
     /// Enrollment derives device metadata internally; no device name is supplied by the host.
-    public init() {
+    private init() {
         sasClient = MSALNativeAuthSASLegacyClient()
         storage = MSALNativeAuthMFAKeychain()
         deviceNameProvider = { MSIDDeviceId.deviceHardwareType() }
@@ -405,14 +414,16 @@ public actor MSALNativeAuthMFAManager {
     ) async throws -> Value {
         let correlationId = UUID()
 
-        do {
-            return try await operation(self)
-        } catch let error as MSALNativeAuthMFATokenProviderError {
-            throw error.underlying
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
+        return try await OperationContext.$correlationId.withValue(correlationId) {
+            do {
+                return try await operation(self)
+            } catch let error as MSALNativeAuthMFATokenProviderError {
+                throw error.underlying
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
+            }
         }
     }
 
@@ -798,6 +809,11 @@ public actor MSALNativeAuthMFAManager {
         }
 
         deviceTokenValidationState?.isProcessingNotification = true
+        MSALNativeAuthLogger.log(
+            level: .info, correlationId: OperationContext.correlationId,
+            format: "MFA validation callback linked to operation %@",
+            pendingValidation.initiatingCorrelationId?.uuidString ?? "unavailable"
+        )
         defer {
             if deviceTokenValidationState?.id == pendingValidation.id {
                 deviceTokenValidationState?.isProcessingNotification = false
@@ -842,8 +858,12 @@ public actor MSALNativeAuthMFAManager {
         } catch let error as Failure {
             completeValidation(pendingValidation.id, result: .failure(error))
             throw error
+        } catch is CancellationError {
+            completeValidation(pendingValidation.id, result: .failure(.validationInterrupted))
+            throw CancellationError()
         } catch {
-            completeValidation(pendingValidation.id, result: .failure(.transportFailure))
+            let reason = (error as? MSALNativeAuthMFAError)?.reason ?? .internalFailure
+            completeValidation(pendingValidation.id, result: .failure(reason))
             throw error
         }
 
@@ -905,7 +925,6 @@ public actor MSALNativeAuthMFAManager {
                     counter: pendingAuthentication.counter
                 )
             } catch {
-                try Task.checkCancellation()
                 guard pendingNotificationParityEnabled,
                       (error as? Failure) == .unsupportedPolicy || sasClient.shouldSuppressPendingAuthenticationError(error) else {
                     throw error
@@ -913,7 +932,6 @@ public actor MSALNativeAuthMFAManager {
                 MSALNativeAuthLogger.log(level: .info, context: nil, format: "MFA polling found no supported active session")
                 return []
             }
-            try Task.checkCancellation()
             if pendingNotificationParityEnabled {
                 return [session]
             }
@@ -1060,6 +1078,16 @@ public actor MSALNativeAuthMFAManager {
         persistedState.pendingEnrollment = nil
         try storage.save(persistedState)
         cachedState = persistedState
+    }
+
+    /// Retains validated metadata in memory even when the reference's best-effort persistence fails.
+    private func saveMetadataBestEffort(_ newState: MSALNativeAuthMFAStoredState) {
+        do {
+            try saveState(newState)
+        } catch {
+            cachedState = newState
+            MSALNativeAuthLogger.log(level: .warning, context: nil, format: "MFA metadata persistence failed")
+        }
     }
 
     /// Invalidates sessions and routing cache, then removes a remotely deleted account and its token-change marker.
@@ -1275,7 +1303,8 @@ public actor MSALNativeAuthMFAManager {
         }
         try validateExpiration(challenge)
 
-        var updatedState = try loadState()
+        // Reconcile accepted, validated details even if the caller cancelled after delivery.
+        var updatedState = try (cachedState ?? storage.load())
         guard !isCompletedAuthSession(sessionId) else {
             throw Failure.completedSession
         }
@@ -1314,11 +1343,23 @@ public actor MSALNativeAuthMFAManager {
         }
         try ensureRegistrationAvailable(matchingAccount.phoneAppDetailId)
 
-        matchingAccount.replicationScope = challenge.replicationScope
-        matchingAccount.routingHint = challenge.routingHint
-        matchingAccount.countryCode = challenge.countryCode
+        let originalAccount = matchingAccount
+        if let name = challenge.accountName, !name.isEmpty {
+            matchingAccount.name = name
+        }
+        if !challenge.replicationScope.isEmpty {
+            matchingAccount.replicationScope = challenge.replicationScope
+        }
+        if !challenge.routingHint.isEmpty {
+            matchingAccount.routingHint = challenge.routingHint
+        }
+        if !challenge.countryCode.isEmpty {
+            matchingAccount.countryCode = challenge.countryCode
+        }
         matchingAccount.endpoint = endpoint
-        matchingAccount.dosPreventer = challenge.dosPreventer
+        if !challenge.dosPreventer.isEmpty {
+            matchingAccount.dosPreventer = challenge.dosPreventer
+        }
         guard challenge.policySupported else {
             throw Failure.unsupportedPolicy
         }
@@ -1335,7 +1376,11 @@ public actor MSALNativeAuthMFAManager {
         }
 
         updatedState.accounts[accountIndex] = matchingAccount
-        try saveState(updatedState)
+        // Authenticator saves nonempty DOS separately even when account metadata is unchanged.
+        // Our snapshot store combines those writes without making session availability depend on them.
+        if originalAccount != matchingAccount || !challenge.dosPreventer.isEmpty {
+            saveMetadataBestEffort(updatedState)
+        }
 
         sessionContexts[sessionId] = SessionContext(
             session: session,
