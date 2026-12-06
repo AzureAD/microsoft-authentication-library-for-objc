@@ -56,7 +56,7 @@ Only a recognized no-work discovery continues searching. Suppression applies nar
 
 Polling does not supply enhanced-push fields. It may reuse a previously issued session; otherwise details come from SAS. The stored account remains authoritative for challenge binding. The manager passes its stored `previousToken` to discovery and requires `currentToken` before retrieving a new challenge. Validated metadata remains in memory if its best-effort save fails.
 
-The host owns presentation. The intended contract requires the exact returned object for `respond`, but that API remains an explicit not-implemented stub here. No automatic polling, retry, UI presentation or decision occurs. Disabling the internal parity gate restores the earlier collect-or-error behavior instead of first-positive termination.
+The host owns presentation and invokes [`respond(authSession:action:)`](decision.md) separately with the exact returned session object. No automatic polling, retry, UI presentation or decision occurs. Disabling the internal parity gate restores the earlier collect-or-error behavior instead of first-positive termination.
 
 ## Source references
 
