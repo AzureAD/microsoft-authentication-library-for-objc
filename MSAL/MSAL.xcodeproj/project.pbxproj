@@ -3265,6 +3265,11 @@
 		FAE200000000000000000101 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		FAE200000000000000000102 /* token-update.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "token-update.md"; sourceTree = "<group>"; };
 		FAE200000000000000000103 /* enrollment.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = enrollment.md; sourceTree = "<group>"; };
+		FAE200000000000000000104 /* registered-methods.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "registered-methods.md"; sourceTree = "<group>"; };
+		FAE200000000000000000105 /* pending-notifications.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "pending-notifications.md"; sourceTree = "<group>"; };
+		FAE200000000000000000106 /* push-notification.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "push-notification.md"; sourceTree = "<group>"; };
+		FAE200000000000000000107 /* decision.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = decision.md; sourceTree = "<group>"; };
+		FAE200000000000000000108 /* deletion.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = deletion.md; sourceTree = "<group>"; };
 		FAA000000000000000000101 /* MSALNativeAuthMFAAccountRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAAccountRecord.swift; sourceTree = "<group>"; };
 		FAA000000000000000000102 /* MSALNativeAuthMFAStoredState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAStoredState.swift; sourceTree = "<group>"; };
 		FAA000000000000000000104 /* MSALNativeAuthMFAPendingEnrollment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAPendingEnrollment.swift; sourceTree = "<group>"; };
@@ -5979,6 +5984,11 @@
 				FAE200000000000000000101 /* README.md */,
 				FAE200000000000000000102 /* token-update.md */,
 				FAE200000000000000000103 /* enrollment.md */,
+				FAE200000000000000000104 /* registered-methods.md */,
+				FAE200000000000000000105 /* pending-notifications.md */,
+				FAE200000000000000000106 /* push-notification.md */,
+				FAE200000000000000000107 /* decision.md */,
+				FAE200000000000000000108 /* deletion.md */,
 			);
 			path = diagrams;
 			sourceTree = "<group>";
