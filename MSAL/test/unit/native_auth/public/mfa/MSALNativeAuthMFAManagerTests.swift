@@ -2766,6 +2766,62 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    func testMFAHttpSend_whenTransportFails_shouldExposeOnlyBoundedDiagnosticCategories() async throws {
+        let cases: [(String, Int, Failure)] = [
+            (NSURLErrorDomain, URLError.timedOut.rawValue, .transportTimedOut),
+            (NSURLErrorDomain, URLError.cannotFindHost.rawValue, .connectivityFailure),
+            (NSURLErrorDomain, URLError.cannotConnectToHost.rawValue, .connectivityFailure),
+            (NSURLErrorDomain, URLError.dnsLookupFailed.rawValue, .connectivityFailure),
+            (NSURLErrorDomain, URLError.networkConnectionLost.rawValue, .connectivityFailure),
+            (NSURLErrorDomain, URLError.notConnectedToInternet.rawValue, .connectivityFailure),
+            (NSURLErrorDomain, URLError.cancelled.rawValue, .transportFailure),
+            (NSURLErrorDomain, URLError.serverCertificateUntrusted.rawValue, .transportFailure),
+            ("unrecognized-domain", URLError.timedOut.rawValue, .transportFailure)
+        ]
+        for (domain, code, expected) in cases {
+            for bypassErrorHandler in [false, true] {
+                let transport = MSALNativeAuthMFAHttpCompletionMock(
+                    statusCode: 200, cancellationOrder: .none,
+                    transportError: NSError(domain: domain, code: code, userInfo: [
+                        NSLocalizedDescriptionKey: "sensitive-transport-description",
+                        NSURLErrorFailingURLStringErrorKey: "https://example.invalid/sensitive-path",
+                        NSUnderlyingErrorKey: NSError(domain: NSURLErrorDomain, code: URLError.timedOut.rawValue)
+                    ]),
+                    bypassErrorHandler: bypassErrorHandler
+                )
+                let error = await captureMFAOperationError { try await transport.sendSAS() }
+
+                XCTAssertEqual(error as? Failure, expected)
+                XCTAssertFalse(String(describing: error).contains("sensitive-"))
+                XCTAssertEqual(transport.sendCount.snapshot, 1)
+            }
+        }
+    }
+
+    func testMFAHttpSend_whenTimeoutRacesCancellation_shouldKeepArbitratedOutcome() async throws {
+        for bypassErrorHandler in [false, true] {
+            for order in [MSALNativeAuthMFAHttpCompletionMock.CancellationOrder.beforeCompletion, .afterCompletion] {
+                let transport = MSALNativeAuthMFAHttpCompletionMock(
+                    statusCode: 200, cancellationOrder: order,
+                    transportError: NSError(domain: NSURLErrorDomain, code: URLError.timedOut.rawValue),
+                    bypassErrorHandler: bypassErrorHandler
+                )
+                let operation = Task {
+                    await captureMFAOperationError { try await transport.sendSAS() }
+                }
+                let error = await operation.value
+
+                XCTAssertTrue(operation.isCancelled)
+                if order == .beforeCompletion {
+                    XCTAssertTrue(error is CancellationError)
+                } else {
+                    XCTAssertEqual(error as? Failure, .transportTimedOut)
+                }
+                XCTAssertEqual(transport.sendCount.snapshot, 1)
+            }
+        }
+    }
+
     func testDeleteAuthMethod_whenSuccessful_shouldForwardProviderResultAndRemoveOnlySelectedRegistration() async throws {
         // Arrange
         let sas = try XCTUnwrap(self.sas)

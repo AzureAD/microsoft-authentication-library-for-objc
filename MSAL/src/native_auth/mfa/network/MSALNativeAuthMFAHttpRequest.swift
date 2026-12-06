@@ -77,7 +77,22 @@ internal enum MSALNativeAuthMFAHttpRequest {
             if error is CancellationError { throw error }
             if let failure = error as? MSALNativeAuthMFAError.Reason { throw failure }
             // CommonCore/URLSession errors can contain activation URLs or authorization metadata.
-            throw MSALNativeAuthMFAError.Reason.transportFailure
+            throw transportFailure(for: error)
+        }
+    }
+
+    fileprivate static func transportFailure(for error: Error) -> MSALNativeAuthMFAError.Reason {
+        let error = error as NSError
+        guard error.domain == NSURLErrorDomain else { return .transportFailure }
+        switch error.code {
+        case URLError.timedOut.rawValue:
+            return .transportTimedOut
+        case URLError.cannotFindHost.rawValue, URLError.cannotConnectToHost.rawValue,
+             URLError.dnsLookupFailed.rawValue, URLError.networkConnectionLost.rawValue,
+             URLError.notConnectedToInternet.rawValue:
+            return .connectivityFailure
+        default:
+            return .transportFailure
         }
     }
 
@@ -217,7 +232,11 @@ private final class MSALNativeAuthMFAHttpErrorHandler: NSObject, MSIDHttpRequest
         context: MSIDRequestContext?,
         completionBlock: MSIDHttpRequestDidCompleteBlock?
     ) {
-        guard error == nil, let httpResponse, let responseSerializer else {
+        if let error {
+            completionBlock?(nil, MSALNativeAuthMFAHttpRequest.transportFailure(for: error))
+            return
+        }
+        guard let httpResponse, let responseSerializer else {
             completionBlock?(nil, MSALNativeAuthMFAError.Reason.transportFailure)
             return
         }

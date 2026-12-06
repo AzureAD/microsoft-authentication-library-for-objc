@@ -1,4 +1,5 @@
 #TBD
+* Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.
 * Preserve experimental MFA SAS callback-winner responses through later cancellation for protocol validation and reconciliation; cancellation-first still leaves the remote outcome unknown and prevents subsequent requests.
 * Preserve accepted experimental MFA Graph deletion success through later cancellation so local cleanup runs; cancellation before response acceptance still leaves the remote outcome unknown.
 * Implement shared experimental MFA networking through MSIDHttpRequest: Graph deletion, endpoint validation, and SAS wire helpers; concrete SAS clients remain separate. Responses are limited to 1 MiB after download, not while buffering.

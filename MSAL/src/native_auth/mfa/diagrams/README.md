@@ -81,6 +81,8 @@ The five-entry limit applies to duplicate metadata, not active session contexts.
 
 ## Remote-first Graph deletion and cancellation
 
+Transport diagnostics retain only bounded internal categories: recognized URL-loading timeouts, whitelisted DNS/offline/connection failures, or an unknown transport failure. All remain general public errors. Raw descriptions, URLs and underlying error metadata are discarded; URL-loading cancellation alone does not imply that the calling task was cancelled. No automatic retry follows these categories.
+
 Deletion accepts only Graph HTTP 204 or 404 after response validation. The shared HTTP operation arbitrates its serialized completion callback and task cancellation under one lock, delivering at most one completion. If the validated success callback wins, Graph preserves that result through later cancellation. The manager records remote deletion, invalidates sessions and attempts local cleanup without a further cancellation check.
 
 SAS also preserves a winning callback through later cancellation, including validated HTTP failures. Receiving bytes does not establish success: protocol, identity, endpoint and policy validation still apply before confirmed effects are reconciled. Cancellation winning first remains cancellation with an unknown remote outcome. Every subsequent HTTP send checks cancellation before dispatch; this does not authorize extra requests or automatic retries.
