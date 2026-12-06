@@ -1,17 +1,47 @@
 # MFA manager sequence diagrams
 
-These diagrams describe `MSALNativeAuthMFAManager` orchestration, including host-facing SDK calls and SAS operations:
+These diagrams cover the `MSALNativeAuthMFAManager` foundation, token-update, enrollment, session discovery, push, decision, and deletion orchestration implemented in this layer:
 
-- [V2 push-token updates](token-update.md): callback-driven waiting, reported-failure recovery, cancellation, and overlapping updates.
-- [QR/manual enrollment](enrollment.md): validation before activation returns, the one-second grace period, and late pushes.
+| Public API | Sequence diagram |
+|---|---|
+| `shared` | [Shared manager access](#shared-manager-access) |
+| `registeredAuthMethods()` | [Local registration reads](registered-methods.md) |
+| `updatePushRegistration(deviceToken:apnsEnvironment:)` | [V2 push-token updates](token-update.md) |
+| `registerAuthMethod(registrationParameters:)` | [QR/manual enrollment](enrollment.md) |
+| `pullPendingNotifications()` | [Pending-session discovery](pending-notifications.md) |
+| `handlePushNotification(payload:isolation:)` | [Push routing and authentication sessions](push-notification.md) |
+| `respond(authSession:action:)` | [Approval and denial](decision.md) |
+| `deleteAuthMethod(registrationId:tokenProvider:)` | [Remote-first deletion and local cleanup](deletion.md) |
 
 GitHub renders the Mermaid blocks. Xcode displays the Markdown source under the MFA `diagrams` group; these files have no target membership and are not framework resources.
 
+## Shared manager access
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant SDK as MFA Manager
+
+    App->>SDK: MSALNativeAuthMFAManager.shared
+    opt First access in this process
+        SDK->>SDK: Initialize legacy SAS and Keychain storage placeholders
+    end
+    SDK-->>App: Same shared actor instance
+    Note over App,SDK: Use this instance for all manager operations and APNs callbacks
+```
+
+There is no public initializer or public adapter-selection API. This singleton coordinates one process, not other apps or extensions. Tests retain internal dependency injection.
+
 ## Scope and conventions
 
+- `registeredAuthMethods` reads and caches the injected storage snapshot, checks cancellation and maps SDK failures through the operation error boundary. It does not contact a server or write storage.
+- The shared instance's SAS and Keychain dependencies remain fail-closed placeholders. Accessing `shared` does not load storage; a registration read through its default storage throws rather than fabricating an empty result.
+- `updatePushRegistration` saves the latest token and updates registrations sequentially through V2 validation. `handlePushNotification` handles token/enrollment-validation callbacks, authentication notifications, and unrelated notifications.
+- `registerAuthMethod` keeps activation and validation in memory, accepts new enrollment validation only while activation is in flight, and gives already-accepted validation a one-second grace period after activation returns. It confirms with the service before persisting the registration; late pushes cannot reopen enrollment.
+- `pullPendingNotifications` discovers sessions through the injected SAS contract. `respond` submits approval or denial for an original session object and keeps completion history only in memory.
+- `deleteAuthMethod` implements remote-first orchestration through an injected Graph request, then invalidates sessions and removes local account state. Confirmed remote deletion permits local-cleanup-only retries on the same manager. The default Graph request and storage remain fail-closed placeholders; concrete token validation, HTTP execution, and persistence arrive in later layers.
 - Validation callbacks retain their own operation correlation ID and log a link to the initiating operation. Callback cancellation becomes validation interruption for a still-active waiter, not an invented network failure. Unknown callback failures use a bounded internal category; provider errors remain untouched and unlogged.
-- Use `MSALNativeAuthMFAManager.shared` in production; public direct construction is no longer available. The singleton coordinates only one process. Tests retain internal dependency injection.
-- Response delivery and cancellation are arbitrated in the transport. A response winner is validated and its confirmed effects reconciled despite later cancellation; every subsequent network request still checks cancellation before dispatch. Invalid responses never establish success.
+- Response delivery and cancellation arbitration belong to the transport contract, not implemented networking in this layer. Once an injected request reports confirmed success, the manager reconciles its effects despite later cancellation; a thrown request does not establish success.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
 - SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). This manager layer contains fail-closed dependency placeholders; concrete clients, networking, and storage are supplied in later implementation layers.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
@@ -35,7 +65,7 @@ Challenge metadata refresh follows Authenticator: nonempty changed display/routi
 
 The manager asks its SAS client to resolve a destination for each new polling query or token-change start. Discovery, selection and derived routing caches belong to that client, not the manager. Local removal notifies the client to invalidate associated routing state. Active authentication sessions and token-change attempts retain their captured destinations independently.
 
-Legacy SAS retains an exact-URL-keyed memory map and discovers on a cache miss when a replication scope is present. Without a map or scope it uses the validated account destination. Discovery failures still propagate; no durable cache, version refresh, new fallback or retry is added by this ownership refactor. EEID validates and returns its gateway directly without network discovery or a map cache.
+Concrete SAS routing, networking, and storage remain fail-closed placeholders in this layer. The legacy placeholder has no routing state to invalidate; the manager still invokes the contract on local removal.
 
 ## Enhanced authentication pushes
 
@@ -53,28 +83,9 @@ No active session or expiry is stored on disk. After restart, a complete push ca
 
 The shared manager follows Authenticator's five-entry, memory-only recent-session cache. Retrieving a session records it as in progress; duplicate delivery refreshes an in-progress entry's order. A confirmed approval or denial, including a wrong matching number, marks an existing entry complete without refreshing its order. New entries evict the oldest regardless of state, and completing an already-evicted entry does not reinsert it.
 
-```mermaid
-sequenceDiagram
-    participant App
-    participant SDK as MFA Manager
-    participant SAS
+See [approval and denial](decision.md) for successful and failed submission sequences.
 
-    App->>SDK: respond(session, action)
-    SDK->>SDK: Reject cached completion or concurrent submission
-    SDK->>SDK: Reserve live session (memory only)
-    SDK->>SAS: Submit decision
-    alt Confirmed approval, explicit denial, or wrong number
-        SAS-->>SDK: Decision outcome
-        SDK->>SDK: Mark existing cache entry complete; release session
-        SDK-->>App: approved or denied
-    else Error or cancellation
-        SAS-->>SDK: Error
-        SDK->>SDK: Release in-flight guard; retain incomplete session
-        SDK-->>App: Throw; no automatic retry
-    end
-```
-
-The number-matching client returns approved for SAS result `6` and denied for the confirmed wrong-number result `7`. Result `5` (no active challenge), other rejections, malformed responses and transport errors still throw. A wrong number never causes a second explicit denial request. EEID keeps `authenticate=no`; legacy keeps `authenticate=yes`.
+The injected number-matching client returns `.approved` or `.denied` only for a confirmed result; other failures throw. A wrong number never causes a second explicit denial request. Concrete SAS result-code mapping remains in later client layers.
 
 This intentionally broadens the experimental `.denied` result: it now includes a rejected number-matching approval, not only an acknowledged explicit denial. Hosts must not treat it as proof that the user tapped Deny. The sample shows an incorrect-number denial message and does not reopen that prompt. Local format errors still permit correction before submission.
 
