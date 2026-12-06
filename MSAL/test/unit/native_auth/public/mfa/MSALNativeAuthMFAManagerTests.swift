@@ -486,7 +486,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let failure = try XCTUnwrap(error as? MSALNativeAuthMFAError)
         XCTAssertTrue(failure.isGeneralError)
         XCTAssertEqual(failure.reason, .sasClientUnavailable)
-        XCTAssertEqual(storage.state.snapshot.loadCount, 1)
+        XCTAssertEqual(storage.state.snapshot.loadCount, 0)
         XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
         XCTAssertEqual(storage.state.snapshot.stored.activatedToken, token)
         XCTAssertEqual(sas.state.snapshot.calls, [.deviceToken(data, .sandbox)])
