@@ -1,17 +1,44 @@
 # MFA manager sequence diagrams
 
-These diagrams describe the extracted `MSALNativeAuthMFAManager` enrollment, token-update, and decision orchestration, including host-facing SDK calls and SAS operations. The notes below also describe session discovery and authentication pushes:
+These diagrams cover the `MSALNativeAuthMFAManager` foundation, token-update, enrollment, session discovery, push, and decision orchestration implemented in this layer:
 
-- [V2 push-token updates](token-update.md): callback-driven waiting, reported-failure recovery, cancellation, and overlapping updates.
-- [QR/manual enrollment](enrollment.md): validation before activation returns, the one-second grace period, and late pushes.
+| Public API | Sequence diagram |
+|---|---|
+| `shared` | [Shared manager access](#shared-manager-access) |
+| `registeredAuthMethods()` | [Local registration reads](registered-methods.md) |
+| `updatePushRegistration(deviceToken:apnsEnvironment:)` | [V2 push-token updates](token-update.md) |
+| `registerAuthMethod(registrationParameters:)` | [QR/manual enrollment](enrollment.md) |
+| `pullPendingNotifications()` | [Pending-session discovery](pending-notifications.md) |
+| `handlePushNotification(payload:isolation:)` | [Push routing and authentication sessions](push-notification.md) |
+| `respond(authSession:action:)` | [Approval and denial](decision.md) |
 
 GitHub renders the Mermaid blocks. Xcode displays the Markdown source under the MFA `diagrams` group; these files have no target membership and are not framework resources.
 
+## Shared manager access
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant SDK as MFA Manager
+
+    App->>SDK: MSALNativeAuthMFAManager.shared
+    opt First access in this process
+        SDK->>SDK: Initialize legacy SAS and Keychain storage placeholders
+    end
+    SDK-->>App: Same shared actor instance
+    Note over App,SDK: Use this instance for all manager operations and APNs callbacks
+```
+
+There is no public initializer or public adapter-selection API. This singleton coordinates one process, not other apps or extensions. Tests retain internal dependency injection.
+
 ## Scope and conventions
 
-- This extraction implements local registration reads, token updates, enrollment, pending-session discovery, validation/authentication push handling, and approval/denial. Deletion remains a fail-closed contract; its API documentation describes a later layer, not implemented behavior here.
+- `registeredAuthMethods` reads and caches the injected storage snapshot, checks cancellation and maps SDK failures through the operation error boundary. It does not contact a server or write storage.
+- The shared instance's SAS and Keychain dependencies remain fail-closed placeholders. Accessing `shared` does not load storage; a registration read through its default storage throws rather than fabricating an empty result.
+- `updatePushRegistration` saves the latest token and updates registrations sequentially through V2 validation. `handlePushNotification` handles token/enrollment-validation callbacks, authentication notifications, and unrelated notifications.
+- `registerAuthMethod` keeps activation and validation in memory, accepts new enrollment validation only while activation is in flight, and gives already-accepted validation a one-second grace period after activation returns. It confirms with the service before persisting the registration; late pushes cannot reopen enrollment.
+- `pullPendingNotifications` discovers sessions through the injected SAS contract. `respond` submits approval or denial for an original session object and keeps completion history only in memory. `deleteAuthMethod` remains an explicit not-implemented stub; its API documentation describes a later layer, not implemented behavior here.
 - Validation callbacks retain their own operation correlation ID and log a link to the initiating operation. Callback cancellation becomes validation interruption for a still-active waiter, not an invented network failure. Unknown callback failures use a bounded internal category; provider errors remain untouched and unlogged.
-- Use `MSALNativeAuthMFAManager.shared` instead of public direct construction. The singleton coordinates only one process. Tests retain internal dependency injection.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
 - SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). This manager layer contains fail-closed dependency placeholders; concrete clients, networking, and storage are supplied in later implementation layers.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
@@ -51,26 +78,7 @@ No active session or expiry is stored on disk. After restart, a complete push ca
 
 The shared manager follows Authenticator's five-entry, memory-only recent-session cache. Retrieving a session records it as in progress; duplicate delivery refreshes an in-progress entry's order. A confirmed approval or denial, including a wrong matching number, marks an existing entry complete without refreshing its order. New entries evict the oldest regardless of state, and completing an already-evicted entry does not reinsert it.
 
-```mermaid
-sequenceDiagram
-    participant App
-    participant SDK as MFA Manager
-    participant SAS
-
-    App->>SDK: respond(session, action)
-    SDK->>SDK: Reject cached completion or concurrent submission
-    SDK->>SDK: Reserve live session (memory only)
-    SDK->>SAS: Submit decision
-    alt Confirmed approval, explicit denial, or wrong number
-        SAS-->>SDK: Decision outcome
-        SDK->>SDK: Mark existing cache entry complete; release session
-        SDK-->>App: approved or denied
-    else Error or cancellation
-        SAS-->>SDK: Error
-        SDK->>SDK: Release in-flight guard; retain incomplete session
-        SDK-->>App: Throw; no automatic retry
-    end
-```
+See [approval and denial](decision.md) for successful and failed submission sequences.
 
 The injected number-matching client returns `.approved` or `.denied` only for a confirmed result; other failures throw. A wrong number never causes a second explicit denial request. Concrete SAS result-code mapping remains in later client layers.
 
