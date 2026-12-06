@@ -1,5 +1,6 @@
 #TBD
-* Preserve accepted experimental MFA Graph deletion success through later cancellation so local cleanup runs; cancellation before response acceptance still leaves the remote outcome unknown. SAS cancellation behavior is unchanged.
+* Preserve experimental MFA SAS callback-winner responses through later cancellation for protocol validation and reconciliation; cancellation-first still leaves the remote outcome unknown and prevents subsequent requests.
+* Preserve accepted experimental MFA Graph deletion success through later cancellation so local cleanup runs; cancellation before response acceptance still leaves the remote outcome unknown.
 * Implement shared experimental MFA networking through MSIDHttpRequest: Graph deletion, endpoint validation, and SAS wire helpers; concrete SAS clients remain separate. Responses are limited to 1 MiB after download, not while buffering.
 * Implement experimental MFA Keychain state storage with historical pending-enrollment snapshot decoding, independent of network clients.
 - Move experimental MFA endpoint resolution and routing-cache ownership from the manager to protocol-specific SAS clients, preserving captured operation destinations.

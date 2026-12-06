@@ -45,11 +45,11 @@ internal enum MSALNativeAuthMFAHttpRequest {
     }
 
     /// Executes a configured request without moving a caller-owned mutable request out of its actor.
-    /// Graph opts into preserving a validated response that wins completion arbitration before cancellation.
-    /// Other callers retain the post-response cancellation check.
+    /// Preserves the callback that wins completion arbitration before cancellation. SAS callers must still
+    /// validate protocol results before reconciling effects; starting another request checks cancellation again.
     static func send(
         _ request: MSIDHttpRequest,
-        preserveAcceptedResponseOnCancellation: Bool = false,
+        preserveAcceptedResponseOnCancellation: Bool = true,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> Data {
         let operation = MSALNativeAuthMFAHttpOperation(request: request)
@@ -74,7 +74,7 @@ internal enum MSALNativeAuthMFAHttpRequest {
                 operation.cancel()
             }
         } catch {
-            if Task.isCancelled { throw CancellationError() }
+            if error is CancellationError { throw error }
             if let failure = error as? MSALNativeAuthMFAError.Reason { throw failure }
             // CommonCore/URLSession errors can contain activation URLs or authorization metadata.
             throw MSALNativeAuthMFAError.Reason.transportFailure
@@ -154,7 +154,7 @@ private final class MSALNativeAuthMFAHttpOperation: @unchecked Sendable {
         hasCompleted = true
         let cancelled = isCancelled
         lock.unlock()
-        // A validated Graph response that wins this lock must reach local cleanup despite later cancellation.
+        // The winning callback must reach protocol validation and reconciliation despite later cancellation.
         completion(cancelled ? nil : response, cancelled ? CancellationError() : error)
     }
 

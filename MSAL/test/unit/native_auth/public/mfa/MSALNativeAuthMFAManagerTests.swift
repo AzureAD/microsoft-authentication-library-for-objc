@@ -2722,20 +2722,46 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(transport.sendCount.snapshot, 1)
     }
 
-    func testSASHttpSend_whenCancelledAroundSerializedSuccess_shouldStillThrowCancellation() async throws {
-        let successful = MSALNativeAuthMFAHttpCompletionMock(statusCode: 200, cancellationOrder: .none)
-        let data = try await successful.sendSAS()
-        XCTAssertEqual(data, Data("response".utf8))
+    func testSASHttpSend_whenResponseWins_shouldPreserveBytesAndPreventNextRequestAfterCancellation() async throws {
+        let transport = MSALNativeAuthMFAHttpCompletionMock(
+            statusCode: 200, cancellationOrder: .afterCompletion, duplicateCompletion: true
+        )
+        let next = MSALNativeAuthMFAHttpCompletionMock(statusCode: 200, cancellationOrder: .none)
+        let operation = Task {
+            let data = try await transport.sendSAS()
+            XCTAssertEqual(data, Data("response".utf8))
+            return await captureMFAOperationError { try await next.sendSAS() }
+        }
+        let error = try await operation.value
 
-        for order in [MSALNativeAuthMFAHttpCompletionMock.CancellationOrder.beforeCompletion, .afterCompletion] {
-            let transport = MSALNativeAuthMFAHttpCompletionMock(statusCode: 200, cancellationOrder: order)
+        XCTAssertTrue(operation.isCancelled)
+        XCTAssertTrue(error is CancellationError)
+        XCTAssertEqual(transport.sendCount.snapshot, 1)
+        XCTAssertEqual(next.sendCount.snapshot, 0)
+    }
+
+    func testSASHttpSend_whenCancellationWins_shouldNotReturnLaterResponse() async throws {
+        let transport = MSALNativeAuthMFAHttpCompletionMock(statusCode: 200, cancellationOrder: .beforeCompletion)
+        let operation = Task {
+            await captureMFAOperationError { try await transport.sendSAS() }
+        }
+        let error = await operation.value
+
+        XCTAssertTrue(operation.isCancelled)
+        XCTAssertTrue(error is CancellationError)
+        XCTAssertEqual(transport.sendCount.snapshot, 1)
+    }
+
+    func testSASHttpSend_whenRejectedResponseWins_shouldPreserveFailureDespiteLaterCancellation() async throws {
+        for statusCode in [204, 302, 400, 500] {
+            let transport = MSALNativeAuthMFAHttpCompletionMock(statusCode: statusCode, cancellationOrder: .afterCompletion)
             let operation = Task {
                 await captureMFAOperationError { try await transport.sendSAS() }
             }
             let error = await operation.value
 
             XCTAssertTrue(operation.isCancelled)
-            XCTAssertTrue(error is CancellationError)
+            XCTAssertEqual(error as? Failure, .httpFailure(statusCode: statusCode))
             XCTAssertEqual(transport.sendCount.snapshot, 1)
         }
     }
