@@ -1968,7 +1968,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         )
     }
 
-    func testPullPendingNotifications_whenSavingSessionFails_shouldPropagateStorageFailure() async throws {
+    func testPullPendingNotifications_whenSavingMetadataFails_shouldKeepSessionAndInMemoryMetadata() async throws {
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
         let pending = try makePendingAuthentication()
@@ -1980,10 +1980,33 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             $0.suppressedPendingError = .serviceFailure(operation: "PhoneAppAuthentication", code: "Expired")
         }
         let sut = try makeManager()
-        let error = await captureMFAOperationError { try await sut.pullPendingNotifications() }
-        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .storageFailure(status: -50))
+        let sessions = try await sut.pullPendingNotifications()
+        XCTAssertEqual(sessions.count, 1)
         XCTAssertEqual(storage.state.snapshot.saveAttempts.count, 1)
         XCTAssertEqual(storage.state.snapshot.stored.accounts.first?.replicationScope, "")
+        sas.state.withValue { $0.discoveries = [.success(nil)] }
+        _ = try await sut.pullPendingNotifications()
+        XCTAssertEqual(sas.state.snapshot.resolvedAccounts.last?.replicationScope, "test-scope")
+    }
+
+    func testChallengeMetadata_whenBlankAndUnchanged_shouldPreserveAccountWithoutSaving() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let account = try XCTUnwrap(self.account)
+        var challenge = MSALNativeAuthSASAuthenticationResult(
+            guid: guid, registrationId: account.phoneAppDetailId, tenantId: account.tenantId,
+            objectId: account.objectId, replicationScope: "", routingHint: "", countryCode: "",
+            dosPreventer: "", requiresNumberMatching: false, policySupported: true, serverContext: nil
+        )
+        challenge.accountName = ""
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: guid, endpoint: account.endpoint))
+            $0.authentications = [.success(challenge)]
+        }
+        let sut = try makeManager()
+        let sessions = try await sut.handlePushNotification(payload: [:])
+        XCTAssertEqual(sessions.first?.accountName, account.name)
+        XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
     }
 
     func testRespond_whenApproved_shouldRejectConcurrentAndCompletedDecisionsWithoutSavingHistory() async throws {

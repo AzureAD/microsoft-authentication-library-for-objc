@@ -1062,6 +1062,16 @@ public actor MSALNativeAuthMFAManager {
         cachedState = persistedState
     }
 
+    /// Retains validated metadata in memory even when the reference's best-effort persistence fails.
+    private func saveMetadataBestEffort(_ newState: MSALNativeAuthMFAStoredState) {
+        do {
+            try saveState(newState)
+        } catch {
+            cachedState = newState
+            MSALNativeAuthLogger.log(level: .warning, context: nil, format: "MFA metadata persistence failed")
+        }
+    }
+
     /// Invalidates sessions and routing cache, then removes a remotely deleted account and its token-change marker.
     /// Deliberately bypasses cancellation checks so confirmed remote deletion can be reconciled locally.
     /// - Throws: Storage errors; sessions and routing cache remain invalidated if persistence fails.
@@ -1314,11 +1324,23 @@ public actor MSALNativeAuthMFAManager {
         }
         try ensureRegistrationAvailable(matchingAccount.phoneAppDetailId)
 
-        matchingAccount.replicationScope = challenge.replicationScope
-        matchingAccount.routingHint = challenge.routingHint
-        matchingAccount.countryCode = challenge.countryCode
+        let originalAccount = matchingAccount
+        if let name = challenge.accountName, !name.isEmpty {
+            matchingAccount.name = name
+        }
+        if !challenge.replicationScope.isEmpty {
+            matchingAccount.replicationScope = challenge.replicationScope
+        }
+        if !challenge.routingHint.isEmpty {
+            matchingAccount.routingHint = challenge.routingHint
+        }
+        if !challenge.countryCode.isEmpty {
+            matchingAccount.countryCode = challenge.countryCode
+        }
         matchingAccount.endpoint = endpoint
-        matchingAccount.dosPreventer = challenge.dosPreventer
+        if !challenge.dosPreventer.isEmpty {
+            matchingAccount.dosPreventer = challenge.dosPreventer
+        }
         guard challenge.policySupported else {
             throw Failure.unsupportedPolicy
         }
@@ -1335,7 +1357,11 @@ public actor MSALNativeAuthMFAManager {
         }
 
         updatedState.accounts[accountIndex] = matchingAccount
-        try saveState(updatedState)
+        // Authenticator saves nonempty DOS separately even when account metadata is unchanged.
+        // Our snapshot store combines those writes without making session availability depend on them.
+        if originalAccount != matchingAccount || !challenge.dosPreventer.isEmpty {
+            saveMetadataBestEffort(updatedState)
+        }
 
         sessionContexts[sessionId] = SessionContext(
             session: session,

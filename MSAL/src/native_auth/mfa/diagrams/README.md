@@ -28,6 +28,8 @@ The internal pending-notification parity gate is enabled for this experimental i
 
 ## Endpoint resolution
 
+Challenge metadata refresh follows Authenticator: nonempty changed display/routing values update the account, while empty values preserve it. Nonempty DOS values are retained on every refresh. The snapshot store combines account/DOS persistence best-effort; a failed write logs a sanitized warning and preserves the validated in-memory session. This does not make enrollment or deletion persistence best-effort.
+
 The manager asks its SAS client to resolve a destination for each new polling query or token-change start. Discovery, selection and derived routing caches belong to that client, not the manager. Local removal notifies the client to invalidate associated routing state. Active authentication sessions and token-change attempts retain their captured destinations independently.
 
 Legacy SAS retains an exact-URL-keyed memory map and discovers on a cache miss when a replication scope is present. Without a map or scope it uses the validated account destination. Discovery failures still propagate; no durable cache, version refresh, new fallback or retry is added by this ownership refactor. EEID validates and returns its gateway directly without network discovery or a map cache.
