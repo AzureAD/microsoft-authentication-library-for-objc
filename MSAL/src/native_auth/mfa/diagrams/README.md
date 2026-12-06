@@ -9,11 +9,14 @@ GitHub renders the Mermaid blocks. Xcode displays the Markdown source under the 
 
 ## Scope and conventions
 
+- Validation callbacks retain their own operation correlation ID and log a link to the initiating operation. Callback cancellation becomes validation interruption for a still-active waiter, not an invented network failure. Unknown callback failures use a bounded internal category; provider errors remain untouched and unlogged.
+- Use `MSALNativeAuthMFAManager.shared` in production; public direct construction is no longer available. The singleton coordinates only one process. Tests retain internal dependency injection.
+- Response delivery and cancellation are arbitrated in the transport. A response winner is validated and its confirmed effects reconciled despite later cancellation; every subsequent network request still checks cancellation before dispatch. Invalid responses never establish success.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
 - SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). This manager layer contains fail-closed dependency placeholders; concrete clients, networking, and storage are supplied in later implementation layers.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
 - HTTP timeouts still apply. A validation-wait policy does not extend an individual network request's timeout.
-- Storage failures and unrelated error paths are omitted from the main sequences. Registration changes require local persistence; decisions do not write history.
+- Storage failures and unrelated error paths are omitted from the main sequences. Enrollment/deletion and global-token writes remain explicit; confirmed V2 account-token saves are best-effort. Decisions do not write history.
 - Concurrent public calls can resume in either order; the arrows do not promise completion ordering or a particular callback queue.
 
 Keep these documents synchronized with the [manager implementation](../../public/mfa/MSALNativeAuthMFAManager.swift) and its [regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift).
@@ -22,11 +25,15 @@ Keep these documents synchronized with the [manager implementation](../../public
 
 An on-demand polling pass checks equivalent wire queries once and finishes after the first positive discovery. It returns at most one session; it does not continue checking other accounts after finding that result. The SAS client determines request equivalence, and the manager also requires exact destination equality.
 
+Before grouping or discovery, `pendingAuthenticationAccount(_:activatedToken:)` projects protocol-specific token inputs. Legacy substitutes the persisted global activated token (empty when absent) and receives the global predecessor. The default projection leaves the account unchanged for EEID's per-account wire contract. The stored account remains authoritative for identity, credentials, and details retrieval; polling never writes the projection back.
+
 Recognized no-work discovery results continue to the next query. A positive discovery whose details are protocol-classified as expired or use unsupported policy ends the pass with no session. This does not mean every account has no pending request. Other service errors, transport failures, cancellation, malformed responses, account/endpoint mismatches and storage failures remain errors. These polling-only rules do not suppress push or decision failures, add retries, or migrate usernames.
 
 The internal pending-notification parity gate is enabled for this experimental implementation. Disabling it preserves the manager's prior collection-or-error orchestration.
 
 ## Endpoint resolution
+
+Challenge metadata refresh follows Authenticator: nonempty changed display/routing values update the account, while empty values preserve it. Nonempty DOS values are retained on every refresh. The snapshot store combines account/DOS persistence best-effort; a failed write logs a sanitized warning and preserves the validated in-memory session. This does not make enrollment or deletion persistence best-effort.
 
 The manager asks its SAS client to resolve a destination for each new polling query or token-change start. Discovery, selection and derived routing caches belong to that client, not the manager. Local removal notifies the client to invalidate associated routing state. Active authentication sessions and token-change attempts retain their captured destinations independently.
 
@@ -75,7 +82,7 @@ This intentionally broadens the experimental `.denied` result: it now includes a
 
 The host can explicitly submit again after a thrown failure, but not a confirmed wrong-number denial still retained by the cache. This does not establish that SAS accepts a retry or a changed answer. An error can still hide an applied decision, so SAS remains responsible for rejecting invalid or already-terminal decisions.
 
-Decision history is never written to Keychain. A new manager starts with an empty cache. Older snapshots' `completedSessionIds` are ignored on decode and disappear on the next successful state write; there is no eager migration write. Registration credentials and token-change markers remain persisted.
+Decision history is never written to Keychain. A new manager starts with an empty cache. Older snapshots' `completedSessionIds` are ignored on decode and disappear on the next successful state write; there is no eager migration write. Registration credentials and the global activated/previous pair remain persisted; token-change attempts do not.
 
 The five-entry limit applies to duplicate metadata, not active session contexts. Existing object-identity and in-flight guards remain separate, so eviction never permits concurrent submission of a live session. Use one shared manager; this cache is not a cross-manager or cross-process lock. Host UI presentation deduplication remains the host's responsibility.
 
