@@ -1701,6 +1701,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         ])
     }
 
+    @MainActor
     func testHandlePushNotification_whenUnrelated_shouldReturnNoSessionsWithoutNetworkOrWrites() async throws {
         // Arrange
         let sas = try XCTUnwrap(self.sas)
