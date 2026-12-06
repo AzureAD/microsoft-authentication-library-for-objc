@@ -17,14 +17,14 @@ sequenceDiagram
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
     SDK->>SDK: Save latest token and pending attempt
-    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2
+    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request
     SAS-->>SDK: Success
-    Note over App,SDK: Caller stays pending; no local validation deadline
+    Note over App,SDK: Caller stays pending with no local validation deadline
 
     SAS->>APNs: Validation push
     APNs-->>App: Deliver push, possibly much later
     App->>SDK: handlePushNotification(payload:)
-    SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2
+    SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request
     SAS-->>SDK: Success
     SDK->>SDK: Persist confirmed token A and settle attempt
     SDK-->>App: handlePushNotification returns []
@@ -55,21 +55,21 @@ sequenceDiagram
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
     SDK->>SDK: Save latest token A
-    SDK->>SAS: Start for account 1
+    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request (account 1)
     alt Start reports failure
         SAS-->>SDK: Error
     else Start succeeds, Complete reports failure
         SAS-->>SDK: Start success
         App->>SDK: Forward validation push
-        SDK->>SAS: Complete for account 1
+        SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request (account 1)
         SAS-->>SDK: Error
         SDK-->>App: handlePushNotification throws
     end
     SDK->>SDK: Record error and release account 1 callback state
-    SDK->>SAS: Start for account 2
+    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request (account 2)
     SAS-->>SDK: Start success
     App->>SDK: Forward validation push
-    SDK->>SAS: Complete for account 2
+    SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request (account 2)
     SAS-->>SDK: Success
     SDK->>SDK: Save confirmed account 2 token A
     SDK-->>App: handlePushNotification returns []
@@ -95,7 +95,7 @@ sequenceDiagram
     participant APNs
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
-    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2
+    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request
     SAS-->>SDK: Success
     App->>SDK: Cancel the calling Swift task
     SDK-->>App: updatePushRegistration throws CancellationError
@@ -104,7 +104,7 @@ sequenceDiagram
     SAS->>APNs: Validation push for A
     APNs-->>App: Deliver delayed push
     App->>SDK: handlePushNotification(payload:)
-    SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2
+    SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request
     SAS-->>SDK: Success
     SDK->>SDK: Persist confirmed token A
     SDK-->>App: handlePushNotification returns []
