@@ -142,16 +142,18 @@ internal protocol MSALNativeAuthSASClient: Sendable {
 
     /// Submits the number-matching response using this protocol's authentication semantics.
     /// - Parameters:
-    ///   - challenge: Authoritative challenge, including unchanged client-owned server context.
+    ///   - challenge: Validated fetched or enhanced-push challenge, including unchanged client-owned context.
     ///   - token: Encoded APNs token associated with the session.
     ///   - account: Registration bound to the challenge.
     ///   - number: User-entered matching number.
-    ///   - endpoint: Destination retained when the challenge was fetched.
-    /// - Throws: Invalid number or challenge data, a rejected response, or an operation error.
+    ///   - endpoint: Destination retained when the challenge was issued.
+    /// - Returns: Approval for a correct number, or denial for the protocol's confirmed wrong-number response.
+    /// No additional authentication-result request is sent for a wrong number.
+    /// - Throws: Malformed input/response, an inactive challenge, other service rejections, or an operation error.
     func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
-    ) async throws
+    ) async throws -> MSALNativeAuthMFADecision
 
     /// Submits approval without number matching, or denial, for an authoritative challenge.
     /// A successful acknowledgment is not an access token or proof that the relying application completed sign-in.

@@ -42,7 +42,7 @@ final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNot
 
     override convenience init()
     {
-        self.init(sdk: MSALNativeAuthMFAManager())
+        self.init(sdk: .shared)
     }
 
     init(sdk: MSALNativeAuthMFAManager)
