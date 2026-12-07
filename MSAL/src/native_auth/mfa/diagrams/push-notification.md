@@ -59,10 +59,10 @@ sequenceDiagram
         SDK-->>App: Same session object, without refreshing its snapshot
     else No cached session
         SDK->>SDK: Require current observed or persisted activated token
-        SDK->>SDK: Project enhanced fields locally when enabled and present
+        SDK->>SDK: Project enhanced fields locally when present
         alt Complete supported projection
             SDK->>SDK: Use bound challenge without a SAS request
-        else Incomplete, unmatched or projection disabled
+        else Incomplete, unmatched or absent fields
             SDK->>SAS: PhoneAppAuthentication
             SAS-->>SDK: Validated challenge details
         end

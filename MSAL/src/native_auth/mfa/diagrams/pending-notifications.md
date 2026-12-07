@@ -1,6 +1,6 @@
 # Poll for pending sign-in requests
 
-`pullPendingNotifications()` performs one on-demand pass. With the default-enabled pending-notification parity gate, it returns at most one actionable session and stops after the first positive discovery, even if that discovery's details are suppressed.
+`pullPendingNotifications()` performs one on-demand pass. It returns at most one actionable session and stops after the first positive discovery, even if that discovery's details are suppressed.
 
 The SDK includes the SAS adapter. Legacy endpoint resolution sends `PhoneAppGetEndpoints` only on a cache miss with a nonempty replication scope; EEID validates and returns its gateway without a discovery request. Query-account projection is local, not a SAS API.
 
@@ -59,7 +59,7 @@ Only a recognized no-work discovery continues searching. Suppression applies nar
 
 Polling does not supply enhanced-push fields. It may reuse a previously issued session; otherwise details come from SAS. The original stored account, not its query-token projection, remains authoritative for challenge binding. Validated metadata remains in memory if its best-effort save fails.
 
-The host owns presentation and later calls [respond](decision.md) with the exact returned object. No automatic polling, retry, UI presentation or decision occurs. Disabling the internal parity gate restores the earlier collect-or-error behavior instead of first-positive termination.
+The host owns presentation and later calls [respond](decision.md) with the exact returned object. No automatic polling, retry, UI presentation or decision occurs.
 
 ## Source references
 
