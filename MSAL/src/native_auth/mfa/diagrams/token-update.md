@@ -16,12 +16,12 @@ sequenceDiagram
     participant APNs
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
-    SDK->>SDK: Remember observation and capture live attempt
+    SDK->>SDK: Remember observation
     opt Legacy endpoint cache miss with nonempty replication scope
         SDK->>SAS: PhoneAppGetEndpoints
         SAS-->>SDK: Endpoint map
     end
-    SDK->>SDK: Select validated destination
+    SDK->>SDK: Select validated destination and capture live attempt
     SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request
     SAS-->>SDK: Success
     Note over App,SDK: Caller stays pending with no local validation deadline
