@@ -1,6 +1,6 @@
 # Poll for pending sign-in requests
 
-`pullPendingNotifications()` performs one on-demand pass. With the default-enabled pending-notification parity gate, it returns at most one actionable session and stops after the first positive discovery, even if that discovery's details are suppressed.
+`pullPendingNotifications()` performs one on-demand pass. It returns at most one actionable session and stops after the first positive discovery, even if that discovery's details are suppressed.
 
 The SDK participant includes the injected SAS adapter contract, which owns endpoint resolution and pending-query equivalence. Arrows to SAS show exact wire-operation names for intended adapter operations, not working concrete networking in this layer. Concrete SAS and storage dependencies remain fail-closed placeholders. No protocol-specific query-account projection is implemented here.
 
@@ -55,7 +55,7 @@ Only a recognized no-work discovery continues searching. Suppression applies nar
 
 Polling does not supply enhanced-push fields. It may reuse a previously issued session; otherwise details come from SAS. The stored account remains authoritative for challenge binding. The manager passes its stored `previousToken` to discovery and requires `currentToken` before retrieving a new challenge. Validated metadata remains in memory if its best-effort save fails.
 
-The host owns presentation and invokes [`respond(authSession:action:)`](decision.md) separately with the exact returned session object. No automatic polling, retry, UI presentation or decision occurs. Disabling the internal parity gate restores the earlier collect-or-error behavior instead of first-positive termination.
+The host owns presentation and invokes [`respond(authSession:action:)`](decision.md) separately with the exact returned session object. No automatic polling, retry, UI presentation or decision occurs.
 
 ## Source references
 
