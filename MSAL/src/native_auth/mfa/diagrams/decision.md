@@ -2,17 +2,17 @@
 
 Call `respond(authSession:action:appLock:)` with the exact object returned by [polling](pending-notifications.md) or [push handling](push-notification.md). IDs cannot reconstruct a valid session. The optional App Lock configuration defaults to no additional host requirement; it cannot override a SAS requirement.
 
-The client participant is the SAS contract, backed by the concrete legacy client by default; Keychain storage is implemented. Concrete EEID support is outside this layer. These sequences describe manager orchestration, not live-service guarantees.
+The SDK participant includes the concrete legacy SAS client; arrows to SAS show exact wire-operation names. Keychain storage is implemented, while concrete EEID support is outside this layer. These sequences describe manager orchestration, not live-service guarantees.
 
 ```mermaid
 sequenceDiagram
     participant App
     participant SDK as MFA Manager
     participant Verifier as Host App Lock verifier
-    participant Client as SAS client
+    participant SAS
 
     App->>SDK: respond(authSession, action, appLock)
-    SDK->>SDK: Load state; reject completed, foreign or already-submitting session
+    SDK->>SDK: Load state and reject completed, foreign or already-submitting session
     SDK->>SDK: Check registration availability, generation and known expiry
     opt Approval
         SDK->>SDK: Check supported policy and required number format
@@ -27,14 +27,14 @@ sequenceDiagram
     end
     SDK->>SDK: Check cancellation before dispatch
     alt Approval requires number matching
-        SDK->>Client: submitNumberMatchingResponse with captured context and evidence
-        Client-->>SDK: approved or confirmed wrong-number denied
+        SDK->>SAS: PhoneAppPinValidation (selectedEntropyNumber)
+        SAS-->>SDK: approved or confirmed wrong-number denied
     else Ordinary approval
-        SDK->>Client: authenticationResult(approved: true) with captured context and evidence
-        Client-->>SDK: Acknowledged approval
+        SDK->>SAS: PhoneAppAuthenticationResult (authenticationResult=1)
+        SAS-->>SDK: Acknowledged approval
     else Explicit denial
-        SDK->>Client: authenticationResult(approved: false), App Lock not used
-        Client-->>SDK: Acknowledged denial
+        SDK->>SAS: PhoneAppAuthenticationResult (authenticationResult=2)
+        SAS-->>SDK: Acknowledged denial
     end
     SDK->>SDK: Mark existing recent-cache entry complete and remove live session
     SDK-->>App: approved or denied
@@ -46,21 +46,29 @@ The manager retains the challenge, account, token and endpoint captured for the 
 
 A confirmed wrong number returns `.denied` and completes the session without a second denial request. Other service rejections and transport failures throw rather than becoming `.denied`. A decision is not proof that hosted sign-in finished or a token was issued.
 
+The SDK calls `submitNumberMatchingResponse` for `PhoneAppPinValidation` and `authenticationResult` for `PhoneAppAuthenticationResult`, passing captured session context and App Lock evidence. The concrete legacy client sends `authenticate=yes` for number matching. `PhoneAppAuthenticationResult` uses `authenticationResult=1` for ordinary approval and `authenticationResult=2` for explicit denial. Verified approval sends `isAppLockUsed=yes`; unprotected approval and explicit denial send `no`. Denial never invokes the verifier.
+
 ## Failed submission
 
 ```mermaid
 sequenceDiagram
     participant App
     participant SDK as MFA Manager
-    participant Client as SAS client
+    participant SAS
 
     App->>SDK: respond with original session
     SDK->>SDK: Validate and reserve session
-    SDK->>Client: Submit decision
-    Client-->>SDK: Throw error or cancellation
+    alt Number-matching approval
+        SDK->>SAS: PhoneAppPinValidation (selectedEntropyNumber)
+    else Ordinary approval
+        SDK->>SAS: PhoneAppAuthenticationResult (authenticationResult=1)
+    else Explicit denial
+        SDK->>SAS: PhoneAppAuthenticationResult (authenticationResult=2)
+    end
+    SAS-->>SDK: Error or cancellation through the adapter
     SDK->>SDK: Release reservation without marking completion
-    SDK-->>App: Throw error; no automatic retry
-    Note over App,Client: Remote outcome may be unknown
+    SDK-->>App: Throw error without automatic retry
+    Note over App,SAS: Remote outcome may be unknown
 ```
 
 If the client returns a confirmed decision, the manager completes the session even if cancellation occurred while awaiting that response; it does not perform a post-response cancellation check. The shared transport preserves a winning response through later cancellation, and the legacy client still validates its envelope and result before returning a decision. A new send checks cancellation before dispatch. If the client throws, the manager releases the in-flight guard without completing the session. SDK failures use the public MFA error boundary; Swift `CancellationError` propagates separately.
