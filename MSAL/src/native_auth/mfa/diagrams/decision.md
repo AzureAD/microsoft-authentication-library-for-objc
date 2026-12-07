@@ -2,30 +2,30 @@
 
 Call `respond(authSession:action:)` with the exact object returned by [polling](pending-notifications.md) or [push handling](push-notification.md). IDs cannot reconstruct a valid session. The host owns UI and submits the user's explicit action; the manager does not present a prompt.
 
-The client participant is the injected SAS contract. Concrete SAS remains a fail-closed placeholder in this layer; Keychain storage is implemented. These sequences describe manager orchestration, not live-service guarantees. There is no public App Lock parameter or verifier in this layer.
+The SDK participant includes the injected SAS adapter contract. Arrows to SAS show exact wire-operation names for intended adapter operations, not working concrete networking in this layer. Concrete SAS remains a fail-closed placeholder, while Keychain storage is implemented. These sequences describe manager orchestration, not live-service guarantees. There is no public App Lock parameter or verifier in this layer.
 
 ```mermaid
 sequenceDiagram
     participant App
     participant SDK as MFA Manager
-    participant Client as SAS client
+    participant SAS
 
     App->>SDK: respond(authSession, action)
-    SDK->>SDK: Load state; reject completed, foreign or already-submitting session
+    SDK->>SDK: Load state and reject completed, foreign or already-submitting session
     SDK->>SDK: Check registration availability, generation and known expiry
     opt Approval
         SDK->>SDK: Check supported policy and required number format
     end
     SDK->>SDK: Check cancellation and reserve original session
     alt Approval requires number matching
-        SDK->>Client: submitNumberMatchingResponse with captured context
-        Client-->>SDK: approved or confirmed wrong-number denied
+        SDK->>SAS: PhoneAppPinValidation (selectedEntropyNumber)
+        SAS-->>SDK: approved or confirmed wrong-number denied
     else Ordinary approval
-        SDK->>Client: authenticationResult(approved: true) with captured context
-        Client-->>SDK: Acknowledged approval
+        SDK->>SAS: PhoneAppAuthenticationResult (authenticationResult=1)
+        SAS-->>SDK: Acknowledged approval
     else Explicit denial
-        SDK->>Client: authenticationResult(approved: false) with captured context
-        Client-->>SDK: Acknowledged denial
+        SDK->>SAS: PhoneAppAuthenticationResult (authenticationResult=2)
+        SAS-->>SDK: Acknowledged denial
     end
     SDK->>SDK: Mark existing recent-cache entry complete and remove live session
     SDK-->>App: approved or denied
@@ -37,21 +37,29 @@ Required matching numbers must contain 1-10 ASCII digits. Malformed required num
 
 A confirmed wrong number returns `.denied` and completes the session without a second denial request. Other service rejections and transport failures throw rather than becoming `.denied`. A decision is not proof that hosted sign-in finished or a token was issued.
 
+The SDK calls `submitNumberMatchingResponse` for the intended `PhoneAppPinValidation` operation and `authenticationResult` for `PhoneAppAuthenticationResult`, passing the captured session context. The latter operation uses `authenticationResult=1` for ordinary approval and `authenticationResult=2` for explicit denial. Concrete wire encoding and protocol-specific support belong to later adapter layers.
+
 ## Failed submission
 
 ```mermaid
 sequenceDiagram
     participant App
     participant SDK as MFA Manager
-    participant Client as SAS client
+    participant SAS
 
     App->>SDK: respond with original session
     SDK->>SDK: Validate and reserve session
-    SDK->>Client: Submit decision
-    Client-->>SDK: Throw error or cancellation
+    alt Number-matching approval
+        SDK->>SAS: PhoneAppPinValidation (selectedEntropyNumber)
+    else Ordinary approval
+        SDK->>SAS: PhoneAppAuthenticationResult (authenticationResult=1)
+    else Explicit denial
+        SDK->>SAS: PhoneAppAuthenticationResult (authenticationResult=2)
+    end
+    SAS-->>SDK: Error or cancellation through the adapter
     SDK->>SDK: Release reservation without marking completion
-    SDK-->>App: Throw error; no automatic retry
-    Note over App,Client: Remote outcome may be unknown
+    SDK-->>App: Throw error without automatic retry
+    Note over App,SAS: Remote outcome may be unknown
 ```
 
 If the injected client returns a confirmed decision, the manager completes the session even if cancellation occurred while awaiting that response; it does not perform a post-response cancellation check. This does not establish a concrete transport arbitration guarantee. If the client throws, the manager releases the in-flight guard without completing the session. SDK failures use the public MFA error boundary; Swift `CancellationError` propagates separately.

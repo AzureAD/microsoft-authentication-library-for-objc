@@ -44,6 +44,8 @@ There is no public initializer or public adapter-selection API. This singleton c
 - Response delivery and cancellation arbitration belong to the transport contract, not implemented networking in this layer. Once an injected request reports confirmed success, the manager reconciles its effects despite later cancellation; a thrown request does not establish success.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
 - SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). Concrete clients and networking are supplied in later implementation layers; this layer supplies Keychain storage.
+- Arrows to `SAS` use exact wire-operation names, not abbreviated SDK method names, including the `Request` suffix on V2 token-change operations.
+- Within Mermaid labels, use words or commas instead of literal semicolons: Mermaid treats semicolons as statement separators.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
 - HTTP timeouts still apply. A validation-wait policy does not extend an individual network request's timeout.
 - Storage failures and unrelated error paths are omitted from the main sequences. Enrollment/deletion and global-token writes remain explicit; confirmed V2 account-token saves are best-effort. Decisions do not write history.

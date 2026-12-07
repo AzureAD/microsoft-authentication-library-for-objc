@@ -2,25 +2,24 @@
 
 The host passes Apple's unmodified `userInfo` to `handlePushNotification(payload:isolation:)`, normally omitting the defaulted `isolation` argument. Parsing occurs on the caller's actor before the manager processes the normalized result. Never log the payload.
 
-The client participant is the injected SAS contract. Concrete SAS remains a fail-closed placeholder in this layer; Keychain storage is implemented. These sequences describe manager orchestration, not live-service or APNs delivery guarantees.
+The SDK participant includes the injected SAS adapter contract. Parsing and enhanced projection are local SDK operations. Arrows to SAS show exact wire-operation names for intended adapter operations. Concrete SAS remains a fail-closed placeholder in this layer, while Keychain storage is implemented. These sequences describe manager orchestration, not live-service or APNs delivery guarantees.
 
 ```mermaid
 sequenceDiagram
     participant APNs
     participant App
     participant SDK as MFA Manager
-    participant Client as SAS client
+    participant SAS
 
     APNs-->>App: Deliver notification userInfo
     App->>SDK: handlePushNotification(payload: userInfo)
-    SDK->>Client: Parse supported fields without stringifying arbitrary values
-    Client-->>SDK: Unrelated, authentication, validation, or parsing error
-    SDK->>SDK: Enter error boundary; consume parse result and load state
+    SDK->>SDK: Parse supported fields locally without stringifying arbitrary values
+    SDK->>SDK: Enter error boundary, consume parse result and load state
     alt Unrelated notification
         SDK-->>App: []
     else Authentication notification
         SDK->>SDK: Fetch or reuse a validated session
-        Note over SDK,Client: Expanded in the authentication sequence below
+        Note over SDK,SAS: Expanded in the authentication sequence below
         SDK-->>App: [original session object]
     else Validation notification
         SDK->>SDK: Require matching pending scenario and callback context
@@ -29,12 +28,12 @@ sequenceDiagram
         else Callback accepted
             SDK->>SDK: Reserve validation callback
             alt Token-change validation
-                SDK->>Client: completeDeviceTokenChange with captured account and token
-                Client-->>SDK: Confirmed completion
-                SDK->>SDK: Retain confirmed account token; save best-effort under live attempt guard
+                SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request (intended adapter operation)
+                SAS-->>SDK: Confirmed completion
+                SDK->>SDK: Retain confirmed account token, save best-effort under live attempt guard
             else Enrollment validation accepted while activation is in flight
-                SDK->>Client: validateDeviceToken
-                Client-->>SDK: Validation metadata
+                SDK->>SAS: PhoneAppValidateDeviceToken (intended adapter operation)
+                SAS-->>SDK: Validation metadata
                 SDK->>SDK: Retain result only for the live enrollment flow
             end
             SDK->>SDK: Settle validation and resume any waiting initiating call
@@ -53,7 +52,7 @@ See [enrollment](enrollment.md) for the activation-response boundary and grace p
 sequenceDiagram
     participant App
     participant SDK as MFA Manager
-    participant Client as SAS client
+    participant SAS
 
     App->>SDK: Forward an authentication notification
     SDK->>SDK: Load state and reject cached completion
@@ -64,18 +63,17 @@ sequenceDiagram
     else No cached session
         SDK->>SDK: Require current observation or global activated fallback
         opt Enhanced projection enabled and fields present
-            SDK->>Client: Project enhanced fields
-            Client-->>SDK: Bound challenge or no projection
+            SDK->>SDK: Project enhanced fields locally into a bound challenge when supported
         end
         alt Complete supported projection
-            Note over SDK,Client: No initial details request
+            Note over SDK,SAS: No initial details request
         else Incomplete, unmatched, absent fields or projection disabled
-            SDK->>Client: fetchAuthenticationChallenge
-            Client-->>SDK: Validated challenge details
+            SDK->>SAS: PhoneAppAuthentication (intended adapter operation)
+            SAS-->>SDK: Validated challenge details
         end
         SDK->>SDK: Recheck GUID, registration generation, identity, policy and expiry
         SDK->>SDK: Reconcile a concurrent session or create a bound session
-        SDK->>SDK: Refresh changed metadata best-effort; retain session in memory
+        SDK->>SDK: Refresh changed metadata best-effort and retain session in memory
         SDK-->>App: [original session object]
     end
 ```

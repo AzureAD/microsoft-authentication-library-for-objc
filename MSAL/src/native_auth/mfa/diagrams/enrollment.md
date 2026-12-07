@@ -28,7 +28,7 @@ sequenceDiagram
 
     SAS-->>SDK: ActivateNew success
     SDK->>SDK: Stop accepting new enrollment validation pushes
-    Note over SDK: Validation already complete; no grace delay
+    Note over SDK: Validation already complete with no grace delay
     SDK->>SAS: ConfirmActivation
     SAS-->>SDK: Registration ID
     SDK->>SDK: Save registration
@@ -110,8 +110,11 @@ sequenceDiagram
     participant Storage
 
     App->>SDK: registerAuthMethod(registrationParameters:)
-    SDK->>SAS: ActivateNew and validate push
-    SAS-->>SDK: Activation and validation results
+    SDK->>SAS: ActivateNew
+    App->>SDK: handlePushNotification(payload:) for validation push
+    SDK->>SAS: PhoneAppValidateDeviceToken
+    SAS-->>SDK: Validation metadata
+    SAS-->>SDK: ActivateNew success
     Note over SDK,Storage: No pending enrollment writes
     SDK->>SAS: ConfirmActivation
     alt Confirmation fails
