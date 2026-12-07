@@ -49,24 +49,35 @@ public actor MSALNativeAuthMFAManager {
     /// Internal failure reasons converted to public MFA errors at the operation boundary.
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
-    /// Successful outcome of a validation push, consumed by the operation waiting for it.
+    /// Successful result of processing a validation push for enrollment or an APNs token update.
+    /// Produced after checking the push and completing its required SAS validation/completion request,
+    /// not merely when the push arrives. This is not a user's sign-in approval or denial.
+    /// `ValidationCompletion` delivers this value, or a failure, to the initiating operation.
     private enum ValidationResult: Sendable {
-        /// Validated enrollment metadata and its SAS endpoint. Activation still needs confirmation.
+        /// Enrollment push validation succeeded and returned metadata plus its SAS endpoint.
+        /// The waiting enrollment operation must still reconcile this metadata and confirm activation.
         case enrollment(MSALNativeAuthSASValidationResult, URL)
 
-        /// SAS confirmed the device-token change and the updated token was saved locally.
+        /// SAS confirmed the APNs token change and the manager saved the updated account token locally.
         case tokenUpdated
     }
 
-    /// Delivers validation to its initiating operation, including pushes arriving before the start request returns.
+    /// In-memory delivery state shared by enrollment and APNs token-update flows.
+    /// Connects the initiating async operation to the result of validation-push processing.
+    /// If the caller waits first, transitions pending -> waiting -> completed and resumes the caller.
+    /// If validation finishes first, transitions pending -> completed and retains the result for the later wait.
     private enum ValidationCompletion {
-        /// The initiating operation has not reached its validation wait yet.
+        /// No validation result is recorded and the initiating operation has not started waiting yet.
+        /// The push may already be undergoing processing; this state does not mean it has not arrived.
         case pending
 
-        /// The ID distinguishes waits even when a saved enrollment attempt is reused.
+        /// The caller is suspended without blocking a thread until push processing finishes, not just push delivery.
+        /// The continuation resumes it with success or an error. The ID lets cancellation or timeout target
+        /// this specific wait without detaching a different waiter.
         case waiting(id: UUID, continuation: CheckedContinuation<ValidationResult, Error>)
 
-        /// Retains an early result and prevents duplicate processing until the initiating operation exits.
+        /// Validation finished with success or failure. Retains an early result if the caller has not waited yet,
+        /// and records completion before resuming an existing waiter so duplicate callbacks cannot complete it again.
         case completed(Result<ValidationResult, Failure>)
     }
 
@@ -144,10 +155,6 @@ public actor MSALNativeAuthMFAManager {
     /// Supplies device metadata for activation. A missing or blank value prevents a new activation request.
     private let deviceNameProvider: @Sendable () -> String?
 
-    /// Internal rollout gate; disabling the fast path retains SAS details retrieval.
-    private let enhancedPushEnabled: Bool
-    private let pendingNotificationParityEnabled: Bool
-
     private let now: @Sendable () -> Date
 
     /// One-second grace for validation already accepted before activation returned, not a window for new pushes.
@@ -200,8 +207,6 @@ public actor MSALNativeAuthMFAManager {
         sasClient = MSALNativeAuthSASLegacyClient()
         storage = MSALNativeAuthMFAKeychain()
         deviceNameProvider = { MSIDDeviceId.deviceHardwareType() }
-        enhancedPushEnabled = true
-        pendingNotificationParityEnabled = true
         now = { Date() }
         waitForEnrollmentValidationGracePeriod = { try await Task.sleep(for: .seconds(1)) }
         onValidationWaitStarted = nil
@@ -219,8 +224,6 @@ public actor MSALNativeAuthMFAManager {
         graphRequestFactory: @escaping @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest = {
             try MSALNativeAuthMFAGraphDeletionRequest(account: $0)
         },
-        enhancedPushEnabled: Bool = true,
-        pendingNotificationParityEnabled: Bool = true,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.sasClient = sasClient
@@ -229,8 +232,6 @@ public actor MSALNativeAuthMFAManager {
         self.waitForEnrollmentValidationGracePeriod = waitForEnrollmentValidationGracePeriod
         self.onValidationWaitStarted = onValidationWaitStarted
         self.graphRequestFactory = graphRequestFactory
-        self.enhancedPushEnabled = enhancedPushEnabled
-        self.pendingNotificationParityEnabled = pendingNotificationParityEnabled
         self.now = now
     }
 
@@ -878,7 +879,6 @@ public actor MSALNativeAuthMFAManager {
     // swiftlint:disable:next function_body_length
     private func fetchPendingSessions() async throws -> [MSALNativeAuthMFAAuthSession] {
         let storedState = try loadState()
-        var pendingSessions: [MSALNativeAuthMFAAuthSession] = []
         var checkedQueries: [(account: MSALNativeAuthMFAAccountRecord, endpoint: URL)] = []
 
         for account in storedState.accounts {
@@ -887,7 +887,7 @@ public actor MSALNativeAuthMFAManager {
             let registrationGeneration = registrationGenerations[account.phoneAppDetailId]
             let requestEndpoint = try await sasClient.resolveEndpoint(for: account)
             try ensureRegistrationAvailable(account.phoneAppDetailId)
-            if pendingNotificationParityEnabled, checkedQueries.contains(where: {
+            if checkedQueries.contains(where: {
                 $0.endpoint == requestEndpoint && sasClient.canSharePendingAuthenticationQuery(account, with: $0.account)
             }) {
                 continue
@@ -925,30 +925,16 @@ public actor MSALNativeAuthMFAManager {
                     counter: pendingAuthentication.counter
                 )
             } catch {
-                guard pendingNotificationParityEnabled,
-                      (error as? Failure) == .unsupportedPolicy || sasClient.shouldSuppressPendingAuthenticationError(error) else {
+                guard (error as? Failure) == .unsupportedPolicy || sasClient.shouldSuppressPendingAuthenticationError(error) else {
                     throw error
                 }
                 MSALNativeAuthLogger.log(level: .info, context: nil, format: "MFA polling found no supported active session")
                 return []
             }
-            if pendingNotificationParityEnabled {
-                return [session]
-            }
-            if !pendingSessions.contains(where: { $0.guid == session.guid }) {
-                pendingSessions.append(session)
-            }
+            return [session]
         }
 
-        // Later requests may have allowed an earlier session to be submitted or deleted.
-        for session in pendingSessions {
-            guard let context = sessionContexts[session.guid], !context.isSubmittingDecision else {
-                throw Failure.invalidSession
-            }
-            try validateSessionContext(context)
-        }
-
-        return pendingSessions
+        return []
     }
 
     /// Submits approval or denial for a session issued by this manager, validating number matching when required.
@@ -1237,7 +1223,7 @@ public actor MSALNativeAuthMFAManager {
     ///   - endpoint: SAS endpoint used to retrieve the challenge.
     ///   - account: Optional expected registration, also checked when reusing a cached session.
     ///   - counter: Optional SAS counter accompanying challenge discovery.
-    ///   - fields: Enhanced push fields to project when enabled; absent or incomplete data uses SAS retrieval.
+    ///   - fields: Enhanced push fields to project; absent or incomplete data uses SAS retrieval.
     /// - Returns: The existing or newly created session bound to the matched registration.
     /// - Throws: Invalid/completed challenge, mismatched/unavailable account, missing token, unsupported policy, or operation errors.
     // swiftlint:disable:next cyclomatic_complexity function_body_length
@@ -1281,7 +1267,7 @@ public actor MSALNativeAuthMFAManager {
 
         let requestedGenerations = registrationGenerations
         let challenge: MSALNativeAuthSASAuthenticationResult
-        if enhancedPushEnabled, !fields.isEmpty,
+        if !fields.isEmpty,
            let enhanced = try sasClient.authenticationChallenge(
                from: fields, guid: guid, token: deviceToken, accounts: storedState.accounts, endpoint: endpoint
            ) {
