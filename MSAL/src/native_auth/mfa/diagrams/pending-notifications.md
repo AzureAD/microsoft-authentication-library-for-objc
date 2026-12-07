@@ -1,6 +1,6 @@
 # Poll for pending sign-in requests
 
-`pullPendingNotifications()` performs one on-demand pass. With the default-enabled pending-notification parity gate, it returns at most one actionable session and stops after the first positive discovery, even if that discovery's details are suppressed.
+`pullPendingNotifications()` performs one on-demand pass. It returns at most one actionable session and stops after the first positive discovery, even if that discovery's details are suppressed.
 
 The SDK participant includes the concrete legacy SAS client, which owns endpoint resolution and pending-query equivalence. Arrows to SAS show exact wire-operation names; pending-query account projection is local. Keychain storage is implemented, while concrete EEID support is outside this layer. The sequence describes source behavior, not evidence of live-service success.
 
@@ -61,7 +61,7 @@ Only a recognized no-work discovery continues searching. Suppression applies nar
 
 Polling does not supply enhanced-push fields. It may reuse a previously issued session; otherwise details come from SAS. The original stored account remains authoritative for challenge binding and details retrieval. Before grouping and discovery, the client can project the global activated token into the query account; the default projection leaves it unchanged. The manager passes global `previousToken` to discovery and requires a current observation or global activated fallback before retrieving a new challenge. Validated metadata remains in memory if its best-effort save fails.
 
-The host owns presentation and invokes [`respond(authSession:action:appLock:)`](decision.md) separately with the exact returned session object and a host verifier when local or SAS App Lock is required. Discovery does not perform local verification; the manager invokes the verifier for the reserved approval session. No automatic polling, retry, UI presentation or decision occurs. Disabling the internal parity gate restores the earlier collect-or-error behavior instead of first-positive termination.
+The host owns presentation and invokes [`respond(authSession:action:appLock:)`](decision.md) separately with the exact returned session object and a host verifier when local or SAS App Lock is required. Discovery does not perform local verification; the manager invokes the verifier for the reserved approval session. No automatic polling, retry, UI presentation or decision occurs.
 
 ## Source references
 

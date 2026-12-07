@@ -80,7 +80,7 @@ Before grouping or discovery, `pendingAuthenticationAccount(_:activatedToken:)` 
 
 Recognized no-work discovery results continue to the next query. A positive discovery whose details are protocol-classified as expired or use unsupported policy ends the pass with no session. This does not mean every account has no pending request. Other service errors, transport failures, cancellation, malformed responses, account/endpoint mismatches and storage failures remain errors. These polling-only rules do not suppress push or decision failures, add retries, or migrate usernames.
 
-The internal pending-notification parity gate is enabled for this experimental implementation. Disabling it preserves the manager's prior collection-or-error orchestration.
+Polling always groups equivalent queries and stops after the first positive discovery.
 
 ## Endpoint resolution
 
@@ -94,7 +94,7 @@ The concrete legacy client caches endpoint maps by the account endpoint's exact 
 
 Complete Authenticator-shaped enhanced pushes can provide challenge details without an initial SAS `PhoneAppAuthentication` request. The SAS client validates the route, matches a local registration, checks supported policy and constructs any protocol-specific decision context. Incomplete data or an unmatched account falls back to the existing SAS lookup; unsupported policy does not silently become a weaker challenge. Polling still retrieves details from SAS.
 
-The internal enhanced-push gate is enabled for this experimental implementation. Disabling it retains fetch-first behavior. Clients without enhanced-push support return no projection and use the same fallback.
+Nonempty enhanced-push fields always attempt projection. Clients without enhanced-push support return no projection and use the same SAS retrieval fallback as incomplete data or absent fields.
 
 Push `expiration` is a Unix-seconds deadline, checked at issuance, duplicate reuse and response (`now >= expiration` is expired). SAS responses without an expiration retain an unknown deadline; the SDK invents no TTL, countdown or timer. Decisions are still server-validated, even before a known deadline.
 
@@ -128,7 +128,7 @@ The manager reserves the session before awaiting the host, rejecting concurrent 
 
 Internal `MSALNativeAuthMFAAppLockEvidence` is `.notUsed` or `.verified(guid:registrationId:)`, minted only after successful verification and revalidation. SAS adapters validate it with `validatedUsage(for:approving:)` before dispatch. Legacy XML sends `isAppLockUsed=yes` only for verified approval; ordinary unprotected approval and denial send `no`. Both number matching and ordinary approval support it. The evidence remains in memory for that submission and does not alter opaque server context. Already-won, validated SAS responses still complete the session despite later cancellation.
 
-The experimental internal `appLockEnabled` gates on manager and legacy adapter default to enabled, following the existing parity gates. Disable both for rollback: required policies and requested local verification fail closed, and legacy omits the new evidence field. Third-party apps do not depend on broker-only `MSIDFlightManager`; the sample's local preference is configuration, not a rollout flight. Existing CocoaPods source globs include the new Swift API; Xcode source membership is explicit. Generated binary SPM packaging is unchanged.
+The experimental internal `appLockEnabled` gates on manager and legacy adapter default to enabled. Disable both for rollback: required policies and requested local verification fail closed, and legacy omits the new evidence field. Third-party apps do not depend on broker-only `MSIDFlightManager`; the sample's local preference is configuration, not a rollout flight. Existing CocoaPods source globs include the new Swift API; Xcode source membership is explicit. Generated binary SPM packaging is unchanged.
 
 Legacy details recognize `isAppLockRequired=yes/no` (absent retains the existing legacy `no` default); enhanced notifications use `true/false`. Unknown values remain unsupported. The shared enhanced projector requires explicit `allowsAppLock: true` opt-in. Location collection, MFA PIN, silent authentication and unsupported credential-policy features remain rejected. EEID integration belongs to the next layer: project its documented `phoneAppInfo.isAppLockRequired`, validate evidence, retain context binding and `authenticate=no`, and report actual usage without guessing policy fields. Deployed EEID `yes` behavior and its policy triggers remain unverified.
 

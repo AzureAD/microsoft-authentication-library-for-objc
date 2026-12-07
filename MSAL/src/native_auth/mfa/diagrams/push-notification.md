@@ -62,12 +62,12 @@ sequenceDiagram
         SDK-->>App: Same session object, without refreshing its snapshot
     else No cached session
         SDK->>SDK: Require current observation or global activated fallback
-        opt Enhanced projection enabled and fields present
+        opt Enhanced fields present
             SDK->>SDK: Project enhanced fields locally into a bound challenge when supported
         end
         alt Complete supported projection
             Note over SDK,SAS: No initial details request
-        else Incomplete, unmatched, absent fields or projection disabled
+        else Incomplete, unmatched or absent fields
             SDK->>SAS: PhoneAppAuthentication
             SAS-->>SDK: Validated challenge details
         end
