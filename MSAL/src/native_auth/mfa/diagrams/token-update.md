@@ -17,16 +17,21 @@ sequenceDiagram
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
     SDK->>SDK: Remember observation and capture live attempt
-    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2
+    opt Legacy endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination
+    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request
     SAS-->>SDK: Success
-    Note over App,SDK: Caller stays pending; no local validation deadline
+    Note over App,SDK: Caller stays pending with no local validation deadline
 
     SAS->>APNs: Validation push
     APNs-->>App: Deliver push, possibly much later
     App->>SDK: handlePushNotification(payload:)
-    SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2
+    SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request
     SAS-->>SDK: Success
-    SDK->>SDK: Update account token A in memory; save best-effort
+    SDK->>SDK: Update account token A in memory, save best-effort
     SDK-->>App: handlePushNotification returns []
     SDK->>SDK: Advance global activated/previous pair
     SDK-->>App: updatePushRegistration succeeds
@@ -58,23 +63,33 @@ sequenceDiagram
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
     SDK->>SDK: Remember latest token A in memory
-    SDK->>SAS: Start for account 1
+    opt Account 1 endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination for account 1
+    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request (account 1)
     alt Start reports failure
         SAS-->>SDK: Error
     else Start succeeds, Complete reports failure
         SAS-->>SDK: Start success
         App->>SDK: Forward validation push
-        SDK->>SAS: Complete for account 1
+        SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request (account 1)
         SAS-->>SDK: Error
         SDK-->>App: handlePushNotification throws
     end
     SDK->>SDK: Record error and release account 1 callback state
-    SDK->>SAS: Start for account 2
+    opt Account 2 endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination for account 2
+    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request (account 2)
     SAS-->>SDK: Start success
     App->>SDK: Forward validation push
-    SDK->>SAS: Complete for account 2
+    SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request (account 2)
     SAS-->>SDK: Success
-    SDK->>SDK: Retain confirmed account 2 token A; save best-effort
+    SDK->>SDK: Retain confirmed account 2 token A, save best-effort
     SDK-->>App: handlePushNotification returns []
     SDK->>SDK: Advance global pair and release busy state
     SDK-->>App: updatePushRegistration throws first account error
@@ -98,7 +113,12 @@ sequenceDiagram
     participant APNs
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
-    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2
+    opt Legacy endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination
+    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request
     SAS-->>SDK: Success
     App->>SDK: Cancel the calling Swift task
     SDK-->>App: updatePushRegistration throws CancellationError
@@ -107,9 +127,9 @@ sequenceDiagram
     SAS->>APNs: Validation push for A
     APNs-->>App: Deliver delayed push
     App->>SDK: handlePushNotification(payload:)
-    SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2
+    SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request
     SAS-->>SDK: Success
-    SDK->>SDK: Retain confirmed account token A; save best-effort
+    SDK->>SDK: Retain confirmed account token A, save best-effort
     SDK-->>App: handlePushNotification returns []
     Note over App,SDK: The cancelled call does not later report success
 ```

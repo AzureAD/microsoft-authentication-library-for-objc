@@ -44,12 +44,33 @@ There is no public initializer or public adapter-selection API. This singleton c
 - The shared HTTP transport arbitrates response delivery and cancellation under one lock. A response winner reaches validation and confirmed-effect reconciliation despite later cancellation; each subsequent request checks cancellation before dispatch. Cancellation winning first leaves the remote outcome unknown, and invalid responses never establish success.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
 - SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). This layer supplies the [concrete legacy SAS client](../network/sas/client/MSALNativeAuthSASLegacyClient.swift), shared HTTP execution, Graph deletion, wire helpers and Keychain storage. Concrete EEID support and App Lock verification are not supplied in this layer.
+- Arrows to `SAS` use exact wire-operation names, not abbreviated SDK method names, including the `Request` suffix on V2 token-change operations.
+- Within Mermaid labels, use words or commas instead of literal semicolons: Mermaid treats semicolons as statement separators.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
 - HTTP timeouts still apply. A validation-wait policy does not extend an individual network request's timeout.
 - Storage failures and unrelated error paths are omitted from the main sequences. Enrollment/deletion and global-token writes remain explicit; confirmed V2 account-token saves are best-effort. Decisions do not write history.
 - Concurrent public calls can resume in either order; the arrows do not promise completion ordering or a particular callback queue.
 
 Keep these documents synchronized with the [manager implementation](../../public/mfa/MSALNativeAuthMFAManager.swift) and its [regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift).
+
+## SAS operation names
+
+These names come from the [legacy client](../network/sas/client/MSALNativeAuthSASLegacyClient.swift). Activation uses the SOAP operation name; PhoneApp requests use the exact `x-ms-mac-action` value. The SDK participant includes the adapter, so parsing, enhanced-challenge projection, pending-query account projection and endpoint invalidation are local self-calls.
+
+| SDK client method | SAS wire operation |
+|---|---|
+| `activate` | `ActivateNew` |
+| `confirmActivation` | `ConfirmActivation` |
+| `validateDeviceToken` | `PhoneAppValidateDeviceToken` |
+| `startDeviceTokenChange` | `PhoneAppStartDeviceTokenChangeV2Request` |
+| `completeDeviceTokenChange` | `PhoneAppCompleteDeviceTokenChangeV2Request` |
+| `getEndpoints` | `PhoneAppGetEndpoints` |
+| `checkForAuthentication` | `PhoneAppCheckForAuthentication` |
+| `fetchAuthenticationChallenge` | `PhoneAppAuthentication` |
+| `submitNumberMatchingResponse` | `PhoneAppPinValidation` |
+| `authenticationResult` | `PhoneAppAuthenticationResult` |
+
+Legacy endpoint discovery sends `PhoneAppGetEndpoints` only on a cache miss with a nonempty replication scope. Concrete EEID wire behavior and App Lock verification remain outside this layer.
 
 ## Pending-notification polling
 
