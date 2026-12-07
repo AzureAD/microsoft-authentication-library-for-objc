@@ -1820,7 +1820,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(sas.state.snapshot.discoveries.count, 1)
     }
 
-    func testPullPendingNotifications_whenLaterAccountFails_shouldReturnFirstUnlessParityDisabled() async throws {
+    func testPullPendingNotifications_whenLaterAccountFails_shouldReturnFirstWithoutCheckingLaterAccount() async throws {
         // Arrange
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
@@ -1835,24 +1835,22 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         var second = account
         second.phoneAppDetailId = "registration-two"
         storage.state.withValue { $0.stored.accounts.append(second) }
-        for enabled in [true, false] {
-            storage.state.withValue { $0.stored.accounts = [account, second] }
-            sas.state.withValue {
-                $0.calls = []
-                $0.discoveries = [.success(pending), .failure(Failure.transportFailure)]
-                $0.authentications = [.success(challenge)]
-            }
-            let sut = try makeManager(pendingNotificationParityEnabled: enabled)
-            if enabled {
-                let sessions = try await sut.pullPendingNotifications()
-                XCTAssertEqual(sessions.map(\.guid), [guid])
-                XCTAssertEqual(sas.state.snapshot.discoveries.count, 1)
-            } else {
-                let error = await captureMFAOperationError { try await sut.pullPendingNotifications() }
-                XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .transportFailure)
-                XCTAssertEqual(sas.state.snapshot.calls.last, .discover(second.phoneAppDetailId, nil, endpoint))
-            }
+        sas.state.withValue {
+            $0.discoveries = [.success(pending), .failure(Failure.transportFailure)]
+            $0.authentications = [.success(challenge)]
         }
+        let sut = try makeManager()
+
+        // Act
+        let sessions = try await sut.pullPendingNotifications()
+
+        // Assert
+        XCTAssertEqual(sessions.map(\.guid), [guid])
+        XCTAssertEqual(sas.state.snapshot.discoveries.count, 1)
+        XCTAssertEqual(sas.state.snapshot.calls, [
+            .discover(account.phoneAppDetailId, nil, endpoint),
+            .authentication(guid, token, account.phoneAppDetailId, 7, endpoint)
+        ])
     }
 
     func testPullPendingNotifications_whenQueriesEquivalent_shouldGroupOnlyAtSameEndpoint() async throws {
@@ -2378,27 +2376,23 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
     }
 
-    func testEnhancedPush_whenIncompleteOrDisabled_shouldFetchDetails() async throws {
+    func testEnhancedPush_whenIncomplete_shouldFetchDetails() async throws {
         let sas = try XCTUnwrap(self.sas)
         let endpoint = try XCTUnwrap(self.endpoint)
         let challenge = try makeChallenge()
-        for enabled in [true, false] {
-            sas.state.withValue {
-                $0.calls = []
-                $0.notification = .success(.authentication(guid: guid, endpoint: endpoint, fields: ["expiration": "200"]))
-                $0.enhancedChallenge = enabled ? .success(nil) : .failure(Failure.unsupportedPolicy)
-                $0.authentications = [.success(challenge)]
-            }
-            let sut = try makeManager(enhancedPushEnabled: enabled)
-
-            let sessions = try await sut.handlePushNotification(payload: [:])
-
-            XCTAssertEqual(sessions.count, 1)
-            let expected: [MSALNativeAuthMFASASClientMock.Call] = enabled
-                ? [.notification, .enhancedAuthentication(guid, token, endpoint), .authentication(guid, token, nil, nil, endpoint)]
-                : [.notification, .authentication(guid, token, nil, nil, endpoint)]
-            XCTAssertEqual(sas.state.snapshot.calls, expected)
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: guid, endpoint: endpoint, fields: ["expiration": "200"]))
+            $0.enhancedChallenge = .success(nil)
+            $0.authentications = [.success(challenge)]
         }
+        let sut = try makeManager()
+
+        let sessions = try await sut.handlePushNotification(payload: [:])
+
+        XCTAssertEqual(sessions.count, 1)
+        XCTAssertEqual(sas.state.snapshot.calls, [
+            .notification, .enhancedAuthentication(guid, token, endpoint), .authentication(guid, token, nil, nil, endpoint)
+        ])
     }
 
     func testEnhancedPush_whenExpiredAtOrBeforeNow_shouldNotFetchOrPersist() async throws {
@@ -2483,8 +2477,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             try await Task.sleep(for: .seconds(1))
         },
         onValidationWaitStarted: (@Sendable () -> Void)? = nil,
-        enhancedPushEnabled: Bool = true,
-        pendingNotificationParityEnabled: Bool = true,
         now: @escaping @Sendable () -> Date = { Date() }
     ) throws -> MSALNativeAuthMFAManager {
         let sas = try XCTUnwrap(self.sas)
@@ -2502,8 +2494,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             waitForEnrollmentValidationGracePeriod: waitForEnrollmentValidationGracePeriod,
             onValidationWaitStarted: onValidationWaitStarted,
             graphRequestFactory: { try graph.request(account: $0) },
-            enhancedPushEnabled: enhancedPushEnabled,
-            pendingNotificationParityEnabled: pendingNotificationParityEnabled,
             now: now
         )
     }
