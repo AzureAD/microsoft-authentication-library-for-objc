@@ -1195,8 +1195,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             try await Task.sleep(for: .seconds(1))
         },
         onValidationWaitStarted: (@Sendable () -> Void)? = nil,
-        enhancedPushEnabled: Bool = true,
-        pendingNotificationParityEnabled: Bool = true,
         now: @escaping @Sendable () -> Date = { Date() }
     ) throws -> MSALNativeAuthMFAManager {
         let sas = try XCTUnwrap(self.sas)
@@ -1214,8 +1212,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             waitForEnrollmentValidationGracePeriod: waitForEnrollmentValidationGracePeriod,
             onValidationWaitStarted: onValidationWaitStarted,
             graphRequestFactory: { try graph.request(account: $0) },
-            enhancedPushEnabled: enhancedPushEnabled,
-            pendingNotificationParityEnabled: pendingNotificationParityEnabled,
             now: now
         )
     }
