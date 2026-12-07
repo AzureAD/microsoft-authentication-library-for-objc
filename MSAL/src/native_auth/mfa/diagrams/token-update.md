@@ -16,7 +16,12 @@ sequenceDiagram
     participant APNs
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
-    SDK->>SDK: Remember observation and capture live attempt
+    SDK->>SDK: Remember observation
+    opt Legacy endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination and capture live attempt
     SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request
     SAS-->>SDK: Success
     Note over App,SDK: Caller stays pending with no local validation deadline
@@ -60,6 +65,11 @@ sequenceDiagram
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
     SDK->>SDK: Remember latest token A in memory
+    opt Legacy account 1 endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination for account 1
     SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request (account 1)
     alt Start reports failure
         SAS-->>SDK: Error
@@ -71,6 +81,11 @@ sequenceDiagram
         SDK-->>App: handlePushNotification throws
     end
     SDK->>SDK: Record error and release account 1 callback state
+    opt Legacy account 2 endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination for account 2
     SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request (account 2)
     SAS-->>SDK: Start success
     App->>SDK: Forward validation push
@@ -100,6 +115,11 @@ sequenceDiagram
     participant APNs
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
+    opt Legacy endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination
     SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request
     SAS-->>SDK: Success
     App->>SDK: Cancel the calling Swift task
