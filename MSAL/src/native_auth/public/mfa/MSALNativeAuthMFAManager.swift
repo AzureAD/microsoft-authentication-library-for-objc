@@ -154,10 +154,6 @@ public actor MSALNativeAuthMFAManager {
     /// Supplies device metadata for activation. A missing or blank value prevents a new activation request.
     private let deviceNameProvider: @Sendable () -> String?
 
-    /// Internal rollout gate; disabling the fast path retains SAS details retrieval.
-    private let enhancedPushEnabled: Bool
-    private let pendingNotificationParityEnabled: Bool
-
     private let now: @Sendable () -> Date
 
     /// One-second grace for validation already accepted before activation returned, not a window for new pushes.
@@ -210,8 +206,6 @@ public actor MSALNativeAuthMFAManager {
         sasClient = MSALNativeAuthSASLegacyClient()
         storage = MSALNativeAuthMFAKeychain()
         deviceNameProvider = { MSIDDeviceId.deviceHardwareType() }
-        enhancedPushEnabled = true
-        pendingNotificationParityEnabled = true
         now = { Date() }
         waitForEnrollmentValidationGracePeriod = { try await Task.sleep(for: .seconds(1)) }
         onValidationWaitStarted = nil
@@ -229,8 +223,6 @@ public actor MSALNativeAuthMFAManager {
         graphRequestFactory: @escaping @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest = {
             try MSALNativeAuthMFAGraphDeletionRequest(account: $0)
         },
-        enhancedPushEnabled: Bool = true,
-        pendingNotificationParityEnabled: Bool = true,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.sasClient = sasClient
@@ -239,8 +231,6 @@ public actor MSALNativeAuthMFAManager {
         self.waitForEnrollmentValidationGracePeriod = waitForEnrollmentValidationGracePeriod
         self.onValidationWaitStarted = onValidationWaitStarted
         self.graphRequestFactory = graphRequestFactory
-        self.enhancedPushEnabled = enhancedPushEnabled
-        self.pendingNotificationParityEnabled = pendingNotificationParityEnabled
         self.now = now
     }
 
