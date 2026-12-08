@@ -4151,6 +4151,38 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    func testRespond_whenFirstOperationAfterExpiry_shouldReleaseContextWithoutDiscovery() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        for action in [MSALNativeAuthMFAAction.approve(number: "42"), .deny] {
+            let clock = MSALNativeAuthMFAMockState(Date(timeIntervalSince1970: 99))
+            var challenge = try makeChallenge(requiresNumberMatching: true)
+            challenge.expiresAt = Date(timeIntervalSince1970: 100)
+            let sut = try makeManager(now: { clock.snapshot })
+            sas.state.withValue {
+                $0.notification = .success(.authentication(guid: guid, endpoint: endpoint))
+                $0.authentications = [.success(challenge)]
+            }
+            var original = try await sut.handlePushNotification(payload: [:]).first
+            weak var retainedOriginal = original
+            let callsBeforeExpiry = sas.state.snapshot.calls
+            let savesBeforeExpiry = storage.state.snapshot.saveAttempts.count
+            clock.withValue { $0 = Date(timeIntervalSince1970: 100) }
+
+            for _ in 0..<2 {
+                let expired = await captureMFAOperationError { [original] in
+                    try await sut.respond(authSession: XCTUnwrap(original), action: action)
+                }
+                XCTAssertTrue((expired as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
+            }
+            XCTAssertEqual(sas.state.snapshot.calls, callsBeforeExpiry)
+            XCTAssertEqual(storage.state.snapshot.saveAttempts.count, savesBeforeExpiry)
+            original = nil
+            XCTAssertNil(retainedOriginal)
+        }
+    }
+
     func testRespond_whenExpiryCleanupRunsDuringSubmission_shouldRetainTerminalReconciliation() async throws {
         let sas = try XCTUnwrap(self.sas)
         let endpoint = try XCTUnwrap(self.endpoint)
