@@ -1,0 +1,30 @@
+{
+  "iteration": 1,
+  "stepsTotal": 5,
+  "stepsCompleted": [
+    "fetch-comments",
+    "stash-save",
+    "fix-comments",
+    "test-fix"
+  ],
+  "stepsFailed": [],
+  "stepsSkipped": [],
+  "stepsRunning": [
+    "commit-push"
+  ],
+  "stepsWaiting": [],
+  "findingsCount": 1,
+  "elapsedSeconds": 88.2946046,
+  "lastCompletedStep": "test-fix",
+  "lastUpdate": "2026-12-08T01:09:10.5119Z",
+  "findings": [
+    {
+      "id": "missing-pr-thread-listing-tool",
+      "severity": "\uD83D\uDD34",
+      "action": "info",
+      "details": "Upstream fetch-comments reported that source-code MCP does not expose pull-request thread listing for this host. No actionable code findings were supplied.",
+      "stepId": "fix-comments",
+      "iteration": 1
+    }
+  ]
+}
