@@ -36,7 +36,7 @@ There is no public initializer or public adapter-selection API. This singleton c
 
 - `registeredAuthMethods` reads and caches the injected storage snapshot, checks cancellation and maps SDK failures through the operation error boundary. It does not contact a server or write storage.
 - The shared instance uses concrete Keychain snapshot storage; SAS remains a fail-closed placeholder. Accessing `shared` does not load storage. A missing Keychain item yields an empty snapshot; access or decoding failures throw rather than fabricating an empty result.
-- `updatePushRegistration` remembers the latest observation in memory and updates registrations sequentially through V2 validation before advancing global token history. Confirmed account updates are retained in memory and saved best-effort; see [token storage boundaries](token-update.md#token-lifetime-and-migration). `handlePushNotification` handles token/enrollment-validation callbacks, authentication notifications, and unrelated notifications.
+- `updatePushRegistration` remembers the latest observation in memory and updates registrations sequentially through V2 validation before advancing global token history, deferring global publication if an initially empty account token fails V2. Confirmed account updates are retained in memory and saved best-effort; see [token storage boundaries](token-update.md#token-lifetime-and-migration). `handlePushNotification` handles token/enrollment-validation callbacks, authentication notifications, and unrelated notifications.
 - `registerAuthMethod` uses the current APNs observation or global activated fallback and seeds the global activated token only if missing when saving a confirmed registration. It keeps activation and validation in memory, accepts new enrollment validation only while activation is in flight, and gives already-accepted validation a one-second grace period after activation returns. It confirms with the service before persisting the registration; late pushes cannot reopen enrollment.
 - `pullPendingNotifications` discovers sessions through the injected SAS contract. `respond` submits approval or denial for an original session object and keeps completion history only in memory.
 - `deleteAuthMethod` implements remote-first orchestration through an injected Graph request, then invalidates sessions and removes local account state. Confirmed remote deletion permits local-cleanup-only retries on the same manager. The default Graph request remains a fail-closed placeholder; concrete token validation and HTTP execution arrive in later layers. Keychain persistence is implemented here.
@@ -84,6 +84,10 @@ Push `expiration` is a Unix-seconds deadline, checked at issuance, duplicate reu
 
 Duplicate delivery reuses the exact original object and never refreshes its endpoint, credentials or deadline. Contexts are tied to their registration's in-memory generation and discarded when that registration is replaced. A concurrent details response with conflicting identity or supported policy is rejected without replacing the already-issued context.
 
+After notification processing or a polling pass, contexts whose supplied deadlines have elapsed are released unless they own an in-flight decision reservation. Reserved contexts remain until the response is reconciled. Unknown deadlines receive no invented lifetime. This cleanup does not mark sessions complete or change the recent-session cache.
+
+Confirmed same-ID reenrollment invalidates the old generation and sessions before saving the replacement. If that save fails, this manager removes the superseded account from its accepted in-memory snapshot, so duplicate and new challenges cannot acquire it. The storage error still propagates; a fresh successful enrollment restores availability.
+
 No active session or expiry is stored on disk. After restart, a complete push can create a new session locally; other requests fetch details again. An object issued by another manager remains invalid.
 
 ## Authentication decision lifetime
@@ -96,7 +100,9 @@ The injected number-matching client returns `.approved` or `.denied` only for a 
 
 This intentionally broadens the experimental `.denied` result: it now includes a rejected number-matching approval, not only an acknowledged explicit denial. Hosts must not treat it as proof that the user tapped Deny. The sample shows an incorrect-number denial message and does not reopen that prompt. Local format errors still permit correction before submission.
 
-The host can explicitly submit again after a thrown failure, but not a confirmed wrong-number denial still retained by the cache. This does not establish that SAS accepts a retry or a changed answer. An error can still hide an applied decision, so SAS remains responsible for rejecting invalid or already-terminal decisions.
+The host can explicitly submit again after an uncertain failure while the session remains valid, but not after a service-reported completion or a confirmed wrong-number denial still retained by the cache. A confirmed outcome wins over task cancellation when the client returns it; thrown cancellation still propagates. Neither an error nor cancellation proves that the earlier decision was unapplied.
+
+Decision reservations are separate from replaceable contexts and remain until the client call settles, even across re-enrollment. A new context with the same ID cannot submit concurrently, and the original response cannot complete or remove it. Expiry cleanup retains the original reserved context until reconciliation, then removes expired contexts. The sample waits for acknowledgment of wrong-number feedback before presenting another queued prompt.
 
 Decision history is never written to Keychain. A new manager starts with an empty cache. Older snapshots' `completedSessionIds` are ignored on decode and disappear on the next successful state write; there is no eager migration write. Registration credentials and the global activated/previous pair remain persisted; token-change attempts do not.
 
