@@ -43,6 +43,7 @@
 @property (nonatomic) MSIDAssymetricKeyPair *keyPair;
 @property (nonatomic, readwrite, copy) NSDictionary<NSString *, NSString *> *authorizationHeaders;
 @property (nonatomic) BOOL proofUsed;
+@property (nonatomic, readwrite) BOOL resourceValidationEnabled;
 @end
 
 @implementation MSALTestAppDPoPScheme
@@ -51,9 +52,16 @@
 {
     NSString *url = [profile msidStringObjectForKey:@"dpopRequestUrl"];
     NSString *method = profile[@"dpopHttpMethod"] ?: @"GET";
+    NSNumber *validateResource = profile[@"dpopValidateResource"];
+    if (validateResource && ![validateResource isKindOfClass:NSNumber.class])
+    {
+        MSIDFillAndLogError(error, MSIDErrorInvalidInternalParameter, @"dpopValidateResource must be a boolean.", nil);
+        return nil;
+    }
     return [[self alloc] initWithRequestURL:url ? [NSURL URLWithString:url] : nil
                                 httpMethod:method
                                    keyPair:nil
+                 resourceValidationEnabled:validateResource ? validateResource.boolValue : YES
                                      error:error];
 }
 
@@ -62,14 +70,24 @@
                            keyPair:(MSIDAssymetricKeyPair *)keyPair
                              error:(NSError **)error
 {
+    return [self initWithRequestURL:url httpMethod:method keyPair:keyPair resourceValidationEnabled:YES error:error];
+}
+
+- (instancetype)initWithRequestURL:(NSURL *)url
+                        httpMethod:(NSString *)method
+                           keyPair:(MSIDAssymetricKeyPair *)keyPair
+         resourceValidationEnabled:(BOOL)resourceValidationEnabled
+                             error:(NSError **)error
+{
     NSURLComponents *components = url ? [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO] : nil;
     NSArray *methods = @[@"GET", @"HEAD", @"POST", @"PUT", @"PATCH", @"DELETE", @"OPTIONS"];
     NSString *normalizedMethod = [method isKindOfClass:NSString.class] ? method.uppercaseString : nil;
-    if (![components.scheme.lowercaseString isEqualToString:@"https"] || !components.host.length ||
-        components.user || components.password || ![methods containsObject:normalizedMethod ?: @""])
+    BOOL validTarget = [components.scheme.lowercaseString isEqualToString:@"https"] && components.host.length &&
+        !components.user && !components.password;
+    if ((resourceValidationEnabled && !validTarget) || ![methods containsObject:normalizedMethod ?: @""])
     {
         MSIDFillAndLogError(error, MSIDErrorInvalidInternalParameter,
-                           @"DPoP test profiles require an HTTPS dpopRequestUrl and a valid dpopHttpMethod.", nil);
+                           @"DPoP test profiles require a valid HTTP method and an HTTPS URL when resource validation is enabled.", nil);
         return nil;
     }
     self = [super init];
@@ -78,6 +96,7 @@
         _requestURL = [url copy];
         _httpMethod = [normalizedMethod copy];
         _keyPair = keyPair;
+        _resourceValidationEnabled = resourceValidationEnabled;
     }
     return self;
 }
@@ -117,6 +136,7 @@
     MSALTestAppDPoPScheme *copy = [[self.class allocWithZone:zone] initWithRequestURL:self.requestURL
                                                                        httpMethod:self.httpMethod
                                                                           keyPair:self.keyPair
+                                                        resourceValidationEnabled:self.resourceValidationEnabled
                                                                             error:nil];
     copy.proofSigningKeyPair = self.proofSigningKeyPair;
     copy.authorizationHeaders = self.authorizationHeaders;
@@ -140,6 +160,10 @@
     {
         MSIDFillAndLogError(error, MSIDErrorServerInvalidResponse, @"Invalid DPoP token or caller-key association.", nil);
         return nil;
+    }
+    if (!self.resourceValidationEnabled)
+    {
+        return accessToken.accessToken;
     }
     MSIDAssymetricKeyPair *signer = self.proofSigningKeyPair ?: self.keyPair;
     NSData *publicData = [signer.stkJwk dataUsingEncoding:NSUTF8StringEncoding];
@@ -188,6 +212,11 @@
 
 - (NSURLRequest *)resourceRequestWithError:(NSError **)error
 {
+    if (!self.resourceValidationEnabled)
+    {
+        MSIDFillAndLogError(error, MSIDErrorUnsupportedFunctionality, @"Resource validation is disabled for this Broker-only profile.", nil);
+        return nil;
+    }
     if (self.authorizationHeaders.count != 2 || self.proofUsed)
     {
         MSIDFillAndLogError(error, MSIDErrorInvalidInternalParameter, @"Acquire a fresh DPoP result before another resource attempt.", nil);

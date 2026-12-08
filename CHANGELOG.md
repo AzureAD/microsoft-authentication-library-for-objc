@@ -1,5 +1,5 @@
 #TBD
-* Add caller-key DPoP scheme projection and validation in the existing iOS/macOS test apps without exposing a public proof-generation API.
+* Add caller-key DPoP scheme projection and validation in the existing iOS/macOS test apps, including optional Broker-only acquisition without a resource API call, without exposing a public proof-generation API.
 * Add Native Auth V2 email OTP + email password sign-up #3093
 * Add Native Auth V2 email OTP sign-in #3085
 * Add SignIn v2 #3079

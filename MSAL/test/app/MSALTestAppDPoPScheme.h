@@ -35,11 +35,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) MSALAuthScheme scheme;
 @property (nonatomic, readonly) NSString *authenticationScheme;
 @property (nonatomic, readonly, nullable, copy) NSDictionary<NSString *, NSString *> *authorizationHeaders;
+@property (nonatomic, readonly) BOOL resourceValidationEnabled;
 
 // Setting a different signer deliberately exercises resource-side wrong-key rejection.
 @property (nonatomic, nullable) MSIDAssymetricKeyPair *proofSigningKeyPair;
 
-// Existing test profiles supply dpopRequestUrl and optionally dpopHttpMethod (GET).
+// Set dpopValidateResource=NO for acquisition only; otherwise supply an HTTPS
+// dpopRequestUrl and optionally dpopHttpMethod (GET).
 + (nullable instancetype)schemeWithProfile:(NSDictionary *)profile
                                     error:(NSError * _Nullable __autoreleasing * _Nullable)error;
 - (nullable instancetype)initWithRequestURL:(nullable NSURL *)url

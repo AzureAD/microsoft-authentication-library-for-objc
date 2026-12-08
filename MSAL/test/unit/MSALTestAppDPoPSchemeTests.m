@@ -34,6 +34,14 @@
 #import "MSIDOAuth2Constants.h"
 #import "NSData+MSIDExtensions.h"
 
+@interface MSALTestAppDPoPScheme (BrokerOnlyTests)
+- (instancetype)initWithRequestURL:(NSURL *)url
+                        httpMethod:(NSString *)method
+                           keyPair:(MSIDAssymetricKeyPair *)keyPair
+         resourceValidationEnabled:(BOOL)resourceValidationEnabled
+                             error:(NSError **)error;
+@end
+
 @interface MSALTestAppDPoPSchemeTests : XCTestCase
 @property (nonatomic) MSIDAssymetricKeyPair *keyPair;
 @property (nonatomic) MSIDDevicePopManager *popManager;
@@ -184,6 +192,60 @@
     return tokenResult;
 }
 
+- (MSALTestAppDPoPScheme *)brokerOnlyScheme
+{
+    NSError *error = nil;
+    MSALTestAppDPoPScheme *scheme = [[MSALTestAppDPoPScheme alloc] initWithRequestURL:nil
+                                                                       httpMethod:@"GET"
+                                                                          keyPair:self.keyPair
+                                                        resourceValidationEnabled:NO
+                                                                            error:&error];
+    XCTAssertNotNil(scheme);
+    XCTAssertNil(error);
+    return scheme;
+}
+
+- (void)testSchemeWithProfile_whenBrokerOnly_shouldNotRequireAResourceURLAndPreserveModeOnCopy
+{
+    NSError *error = nil;
+    MSALTestAppDPoPScheme *scheme = [MSALTestAppDPoPScheme schemeWithProfile:@{@"dpopValidateResource": @NO} error:&error];
+    XCTAssertNotNil(scheme);
+    XCTAssertNil(error);
+    XCTAssertFalse(scheme.resourceValidationEnabled);
+    MSALTestAppDPoPScheme *copy = [scheme copy];
+    XCTAssertNotNil(copy);
+    XCTAssertFalse(copy.resourceValidationEnabled);
+}
+
+- (void)testMSALResult_whenBrokerOnly_shouldKeepTheRawTokenWithoutPreparingResourceRequests
+{
+    MSIDTokenResult *tokenResult = [self tokenResult];
+    MSALAADAuthority *authority = [[MSALAADAuthority alloc] initWithURL:[NSURL URLWithString:@"https://login.microsoftonline.com/test-tenant"] error:nil];
+    NSError *error = nil;
+    MSALResult *result = [MSALResult resultWithMSIDTokenResult:tokenResult
+                                                 authority:authority
+                                                authScheme:[self brokerOnlyScheme]
+                                                popManager:self.popManager
+                                                     error:&error];
+    XCTAssertNotNil(result);
+    XCTAssertNil(error);
+    XCTAssertEqualObjects(result.accessToken, tokenResult.accessToken.accessToken);
+    MSALTestAppDPoPScheme *scheme = (MSALTestAppDPoPScheme *)result.authScheme;
+    XCTAssertFalse(scheme.resourceValidationEnabled);
+    XCTAssertNil(scheme.authorizationHeaders);
+    XCTAssertNil([scheme resourceRequestWithError:&error]);
+    XCTAssertEqual(error.code, MSIDErrorUnsupportedFunctionality);
+
+    __block NSUInteger completionCount = 0;
+    [scheme validateResourceWithCompletion:^(NSInteger status, NSError *resourceError)
+    {
+        completionCount++;
+        XCTAssertEqual(status, 0);
+        XCTAssertEqual(resourceError.code, MSIDErrorUnsupportedFunctionality);
+    }];
+    XCTAssertEqual(completionCount, 1U);
+}
+
 - (void)testMSALResult_whenRequestSchemeIsShared_shouldIsolateEachResultsProof
 {
     MSIDTokenResult *tokenResult = [self tokenResult];
@@ -206,25 +268,28 @@
 - (void)testMSALResult_whenTokenProjectionFails_shouldReturnErrorInsteadOfEmptySuccess
 {
     MSALAADAuthority *authority = [[MSALAADAuthority alloc] initWithURL:[NSURL URLWithString:@"https://login.microsoftonline.com/test-tenant"] error:nil];
-    for (NSString *invalidField in @[@"key", @"type", @"access_token"])
+    for (MSALTestAppDPoPScheme *scheme in @[self.scheme, [self brokerOnlyScheme]])
     {
-        MSIDTokenResult *tokenResult = [self tokenResult];
-        if ([invalidField isEqualToString:@"key"])
+        for (NSString *invalidField in @[@"key", @"type", @"access_token"])
         {
-            tokenResult.accessToken.kid = @"different-test-binding";
+            MSIDTokenResult *tokenResult = [self tokenResult];
+            if ([invalidField isEqualToString:@"key"])
+            {
+                tokenResult.accessToken.kid = @"different-test-binding";
+            }
+            else if ([invalidField isEqualToString:@"type"])
+            {
+                tokenResult.accessToken.tokenType = @"Bearer";
+            }
+            else
+            {
+                tokenResult.accessToken.accessToken = @"";
+            }
+            NSError *error = nil;
+            MSALResult *result = [MSALResult resultWithMSIDTokenResult:tokenResult authority:authority authScheme:scheme popManager:self.popManager error:&error];
+            XCTAssertNil(result);
+            XCTAssertEqual(error.code, MSIDErrorServerInvalidResponse);
         }
-        else if ([invalidField isEqualToString:@"type"])
-        {
-            tokenResult.accessToken.tokenType = @"Bearer";
-        }
-        else
-        {
-            tokenResult.accessToken.accessToken = @"";
-        }
-        NSError *error = nil;
-        MSALResult *result = [MSALResult resultWithMSIDTokenResult:tokenResult authority:authority authScheme:self.scheme popManager:self.popManager error:&error];
-        XCTAssertNil(result);
-        XCTAssertEqual(error.code, MSIDErrorServerInvalidResponse);
     }
 }
 
@@ -232,7 +297,8 @@
 {
     for (NSDictionary *profile in @[@{}, @{@"dpopRequestUrl": @"http://example.invalid"},
                                     @{@"dpopRequestUrl": @"https://user@example.invalid"},
-                                    @{@"dpopRequestUrl": @"https://example.invalid", @"dpopHttpMethod": @"INVALID"}])
+                                    @{@"dpopRequestUrl": @"https://example.invalid", @"dpopHttpMethod": @"INVALID"},
+                                    @{@"dpopValidateResource": @"NO"}])
     {
         NSError *error = nil;
         XCTAssertNil([MSALTestAppDPoPScheme schemeWithProfile:profile error:&error]);

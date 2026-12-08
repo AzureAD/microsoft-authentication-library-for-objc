@@ -193,6 +193,12 @@ static NSString * const defaultScope = @"User.Read";
     if ([result.authScheme isKindOfClass:MSALTestAppDPoPScheme.class])
     {
         MSALTestAppDPoPScheme *scheme = (MSALTestAppDPoPScheme *)result.authScheme;
+        if (!scheme.resourceValidationEnabled)
+        {
+            [self.resultTextView setString:[self.resultTextView.string stringByAppendingString:
+                                           @"\nDPoP token acquisition completed. Resource validation disabled (Broker-only test)."]];
+            return;
+        }
         __weak typeof(self) weakSelf = self;
         [scheme validateResourceWithCompletion:^(NSInteger status, NSError *error) {
             dispatch_async(dispatch_get_main_queue(), ^{
