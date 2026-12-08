@@ -464,13 +464,14 @@ final class MSALMfaSampleModel: ObservableObject
     {
         accountsRefresh?.task.cancel()
         accountsRefresh = nil
-        challengeResponse?.task.cancel()
-        challengeResponse = nil
-        challengeOperation = nil
         challengePrompt = nil
         isLoadingChallenge = false
-        isRespondingToChallenge = false
-        if challengeStatus != .incorrectNumber { challengeStatus = nil }
+        // Navigation cancels discovery, not a submitted decision whose confirmed result still needs to be shown.
+        if !isRespondingToChallenge
+        {
+            challengeOperation = nil
+            if challengeStatus != .incorrectNumber { challengeStatus = nil }
+        }
     }
 
     // Consume the prompt before scheduling work so dismissal and repeated taps cannot submit it twice.
@@ -505,7 +506,7 @@ final class MSALMfaSampleModel: ObservableObject
             {
                 self.submittedSessions.insert(prompt.session.guid)
                 let result = try await self.respond(prompt.session, approve, submittedNumber)
-                guard self.challengeOperation == operation, !Task.isCancelled else { return }
+                guard self.challengeOperation == operation else { return }
                 switch result
                 {
                 case .approved:
