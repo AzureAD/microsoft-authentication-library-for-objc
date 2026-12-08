@@ -1,8 +1,6 @@
 # V2 push-token updates
 
-The host supplies each APNs token through `updatePushRegistration(deviceToken:apnsEnvironment:)` and forwards validation pushes through `handlePushNotification(payload:)`.
-
-After a successful start request, the manager waits for validation without a local 120-second deadline. This is a silent maintenance flow, not enrollment.
+`updatePushRegistration(deviceToken:apnsEnvironment:)` updates MFA registrations with the latest APNs push token received from iOS. The host forwards validation pushes through `handlePushNotification(payload:)`.
 
 ## Delayed validation succeeds
 
