@@ -73,6 +73,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         var pendingQueryAccounts: [MSALNativeAuthMFAAccountRecord] = []
         var authenticationAccounts: [MSALNativeAuthMFAAccountRecord] = []
         var suppressedPendingError: MSALNativeAuthMFAError.Reason?
+        var onResolveEndpoint: (@Sendable (MSALNativeAuthMFAAccountRecord) async throws -> Void)?
         var onActivate: (@Sendable () async throws -> Void)?
         var onConfirmActivation: (@Sendable () async throws -> Void)?
         var onValidateDeviceToken: (@Sendable () async throws -> Void)?
@@ -119,10 +120,12 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
 
     func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
         try Task.checkCancellation()
-        return try state.withValue { value in
+        let snapshot = state.withValue { value in
             value.resolvedAccounts.append(account)
-            return try value.resolvedEndpoint?.get() ?? account.endpoint
+            return value
         }
+        try await snapshot.onResolveEndpoint?(account)
+        return try snapshot.resolvedEndpoint?.get() ?? account.endpoint
     }
 
     func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord) {

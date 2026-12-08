@@ -53,7 +53,9 @@ These checks establish matching request context, not unique server-attempt ident
 
 ## Reported failures do not block remaining accounts
 
-Start or Complete failures are recorded while processing continues sequentially for the remaining registrations. Successful account updates remain in memory and persistence is attempted best-effort. After processing finishes, the global activated/previous pair advances even if every V2 request failed. The manager releases the busy state and throws the first account error; it does not return success for a partially failed update.
+Start or Complete failures are recorded while processing continues sequentially for the remaining registrations. Successful account updates remain in memory and persistence is attempted best-effort. After processing finishes, the global activated/previous pair advances even if every V2 request failed, provided none of the failed accounts began with an empty token. The manager releases the busy state and throws the first account error; it does not return success for a partially failed update.
+
+If V2 fails for an initially empty, previously unconfirmed account token, global publication is deferred. The persisted global pair stays unchanged and the new observation remains memory-only. Retrying that token, including after restart, therefore requires V2 rather than treating the empty account as locally migratable. Successful changes for other accounts are retained, although the next changed-global batch may send them a redundant V2 request. The failure sequence below assumes previously nonempty account tokens.
 
 ```mermaid
 sequenceDiagram
@@ -151,7 +153,7 @@ B is not automatically queued. A later explicit call can attempt B after A settl
 
 When a supplied token already equals the global activated token, missing historical account values migrate locally and nonempty stale values use V2. Missing/null account tokens decode as an empty internal sentinel without changing the clients' string-based wire contract.
 
-The latest observation is memory-only. The shared `currentDeviceToken` helper lazily caches the persisted global activated token when no observation exists; enrollment and session retrieval use this helper. No-account callbacks rotate the global pair only when the token changes. Completing each account changes only its account token; global history advances once after the V2 loop, before reporting aggregate failures. Cancellation before that boundary does not publish an unfinished batch, though delayed confirmed callbacks still update their account.
+The latest observation is memory-only. The shared `currentDeviceToken` helper lazily caches the persisted global activated token when no observation exists; enrollment and session retrieval use this helper. No-account callbacks rotate the global pair only when the token changes. Completing each account changes only its account token; global history advances once after the V2 loop, before reporting aggregate failures, unless an initially empty account token failed V2. Cancellation before that boundary does not publish an unfinished batch, though delayed confirmed callbacks still update their account.
 
 Old `currentToken` was only an observation, not activation evidence; it is ignored on decode, even if it happens to equal every account's token. Old `tokenChangeAttempts` and decision markers are also ignored. The old account-order-dependent `previousToken` is retained only alongside a new `activatedToken`; otherwise it is discarded. No network call or eager write occurs during decoding. Confirmed accounts and legacy enrollment decoding remain compatible.
 

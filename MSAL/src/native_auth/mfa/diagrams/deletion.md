@@ -19,11 +19,12 @@ sequenceDiagram
         SDK->>SDK: Reserve deletion while allowing session operations during token acquisition
         SDK->>Provider: getAccessToken(parameters:)
         Provider-->>SDK: Token result
-        SDK->>SDK: Recheck cancellation, registration generation and conflicting operations
-        SDK->>SDK: Mark Graph submission and block target decisions and conflicting updates
+        SDK->>SDK: Check cancellation, validation/token-update guards and target decision reservations
+        SDK->>SDK: Recheck registration generation and mark deletion submitting
         SDK->>SDK: Graph request validates token metadata and destination
         SDK->>Graph: DELETE the selected authentication method
-        Graph-->>SDK: Validated HTTP 204 or 404
+        Graph-->>SDK: HTTP 204 or 404
+        SDK->>SDK: Graph request validates status and accepts the response if it wins cancellation arbitration
         SDK->>SDK: Remember remote deletion and change registration generation
     end
     SDK->>SDK: Remove sessions for the registration
@@ -44,6 +45,8 @@ The main sequence assumes successful prerequisites and a validated Graph respons
 Deletion sends no SAS request. `invalidateEndpoints(for:)` only invalidates the legacy adapter's local endpoint cache and is a no-op in EEID.
 
 While token acquisition is suspended, retrieval and decisions can proceed. Before Graph dispatch the manager rejects an in-flight target decision, enrollment or token update and rechecks registration generation. Once submission begins, decisions for that registration are blocked. A login hint is not identity proof: the request validates tenant/object ID, authority, expiry, Bearer scheme and delegated Graph scope.
+
+The decision reservation is independent of the session context: re-enrollment, context invalidation, or reissuing the same challenge cannot permit deletion while that target decision request is still in flight. Only the decision operation releases its own reservation. Expiration pruning and exact-object retirement remain separate from deletion.
 
 ## Confirmed deletion with failed local cleanup
 

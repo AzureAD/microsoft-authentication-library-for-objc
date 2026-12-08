@@ -11,15 +11,17 @@ sequenceDiagram
     participant SAS
 
     App->>SDK: pullPendingNotifications()
-    SDK->>SDK: Load local accounts
+    SDK->>SDK: Snapshot local accounts and their registration generations together
     loop Accounts until a positive discovery or an error
-        SDK->>SDK: Check cancellation and registration availability
+        SDK->>SDK: Check cancellation, captured generation and registration availability
         SDK->>SDK: Resolve endpoint locally where possible
         opt Legacy cache miss with nonempty replication scope
             SDK->>SAS: PhoneAppGetEndpoints
             SAS-->>SDK: Endpoint map
         end
-        SDK->>SDK: Select validated destination and project pending-query account locally
+        SDK->>SDK: Select validated destination
+        SDK->>SDK: Recheck captured generation and registration availability
+        SDK->>SDK: Project pending-query account locally through the selected adapter
         SDK->>SDK: Compare resolved destination and client query equivalence
         alt Equivalent query already checked at this destination
             Note over SDK: Skip this query
@@ -54,6 +56,8 @@ sequenceDiagram
 ```
 
 The normal detail-processing arrows describe success; a thrown validation or retrieval error goes directly to the corresponding outcome, without issuing a session or persisting invalid metadata. Discovery errors and registration-binding failures also terminate the pass.
+
+Every account keeps the generation captured with the initial account snapshot. Replacement during an earlier account's lookup fails before resolving that stale account; replacement during its own lookup fails immediately after resolution, before query projection, grouping or discovery. Pass completion also releases contexts with known elapsed deadlines without changing recent-session bookkeeping or inventing deadlines for other sessions.
 
 Only a recognized no-work discovery continues searching. Suppression applies narrowly to details of a positive pending result, not to transport/cancellation failures, malformed responses, identity mismatches or known local session-expiry failures. An empty result does not prove every account has no pending work.
 

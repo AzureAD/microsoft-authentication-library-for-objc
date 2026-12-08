@@ -104,7 +104,8 @@ internal extension MSALNativeAuthMFAError {
         /// The supplied session is not a usable session owned by this manager; no authoritative completion is established.
         case invalidSession
 
-        /// The service reports completion, or a manager-issued session is submitting or cached complete; maps to `isInvalidChallenge`.
+        /// The service reports completion, or a manager-issued session is expired, submitting or cached complete.
+        /// Maps to `isInvalidChallenge`.
         case completedSession
 
         /// The challenge requires policy that this implementation cannot satisfy.
@@ -253,7 +254,7 @@ internal extension MSALNativeAuthMFAError {
             message = "The session is invalid or already submitted. Do not reuse it."
         case .completedSession:
             type = .invalidChallenge
-            message = "The challenge is completed or a decision is already being submitted."
+            message = "The challenge is expired or completed, or a decision is already being submitted."
         case .unsupportedPolicy:
             type = .generalError
             message = "The session requires unsupported policy. No actionable session was returned."
