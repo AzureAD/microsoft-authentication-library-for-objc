@@ -32,7 +32,7 @@ There is no public initializer or public adapter-selection API. This singleton c
 
 - `registeredAuthMethods` reads and caches the injected storage snapshot, checks cancellation and maps SDK failures through the operation error boundary. It does not contact a server or write storage.
 - The shared instance's SAS and Keychain dependencies remain fail-closed placeholders. Accessing `shared` does not load storage; a registration read through its default storage throws rather than fabricating an empty result.
-- `updatePushRegistration` saves the latest token and updates registrations sequentially through V2 validation. `handlePushNotification` handles token-validation callbacks and unrelated notifications; authentication and enrollment notification processing remain fail-closed.
+- `updatePushRegistration` remembers the latest observation in memory and updates registrations sequentially through V2 validation before advancing global token history. Confirmed account updates are retained in memory and saved best-effort. `handlePushNotification` handles token-validation callbacks and unrelated notifications; authentication and enrollment notification processing remain fail-closed.
 - `registerAuthMethod`, `pullPendingNotifications`, `respond` and `deleteAuthMethod` remain explicit not-implemented stubs. Their implementation and diagrams belong to later layers.
 - Arrows to `SAS` use exact wire-operation names, not abbreviated SDK method names, including the `Request` suffix on V2 token-change operations.
 - Within Mermaid labels, use words or commas instead of literal semicolons: Mermaid treats semicolons as statement separators.
