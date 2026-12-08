@@ -210,6 +210,56 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         })
     }
 
+    func testUpdatePushRegistration_whenEmptyAccountStartFails_shouldRetryV2AfterRestart() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        storage.state.withValue {
+            $0.stored.accounts[0].activatedToken = ""
+            $0.stored.previousToken = "previous"
+        }
+        sas.state.withValue {
+            $0.token = .success("replacement-token")
+            $0.startTokenChange = .failure(Failure.transportFailure)
+        }
+        let sut = try makeManager()
+        let error = await captureMFAOperationError {
+            try await sut.updatePushRegistration(deviceToken: Data([1]), apnsEnvironment: .production)
+        }
+
+        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .transportFailure)
+        XCTAssertEqual(storage.state.snapshot.stored.activatedToken, token)
+        XCTAssertEqual(storage.state.snapshot.stored.previousToken, "previous")
+        XCTAssertEqual(storage.state.snapshot.stored.accounts[0].activatedToken, "")
+        XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+
+        let restarted = try makeManager()
+        sas.state.withValue {
+            $0.startTokenChange = .success(())
+            $0.completeTokenChange = .success(())
+            $0.notification = .success(.validation(MSALNativeAuthSASValidationNotification(
+                guid: guid, endpoint: endpoint, scenario: .tokenChange, counter: 7, tenantId: account.tenantId
+            )))
+            $0.onStartTokenChange = { _ in
+                _ = try await restarted.handlePushNotification(payload: [:])
+            }
+        }
+        try await restarted.updatePushRegistration(deviceToken: Data([1]), apnsEnvironment: .production)
+
+        XCTAssertEqual(storage.state.snapshot.stored.accounts[0].activatedToken, "replacement-token")
+        XCTAssertEqual(storage.state.snapshot.stored.activatedToken, "replacement-token")
+        XCTAssertEqual(storage.state.snapshot.stored.previousToken, token)
+        XCTAssertEqual(sas.state.snapshot.calls, [
+            .deviceToken(Data([1]), .production),
+            .startTokenChange(account.phoneAppDetailId, "replacement-token", .production, endpoint),
+            .deviceToken(Data([1]), .production),
+            .startTokenChange(account.phoneAppDetailId, "replacement-token", .production, endpoint),
+            .notification,
+            .completeTokenChange(account.phoneAppDetailId, "replacement-token", 7, endpoint)
+        ])
+    }
+
     func testTokenStorage_whenMissingTokenMigrationSaveFails_shouldReportStorageFailure() async throws {
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)

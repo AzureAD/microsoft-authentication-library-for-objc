@@ -253,6 +253,7 @@ public actor MSALNativeAuthMFAManager {
     /// Confirmed account updates are retained in memory and saved best-effort.
     /// Reported account failures do not stop remaining accounts; the first failure is thrown after processing finishes.
     /// The global pair advances after V2 processing even when some or all accounts report failure.
+    /// If an initially empty account token fails V2, global publication is deferred so retries cannot skip validation.
     /// Cancellation stops additional requests without rolling back confirmed accounts.
     /// After reported failures, a later explicit call can retry unconfirmed registrations on the same manager.
     /// After a process restart, supply the latest APNs token again to start fresh updates for unconfirmed registrations.
@@ -432,7 +433,7 @@ public actor MSALNativeAuthMFAManager {
 
     /// Observes an APNs token and updates registrations sequentially using one immutable target.
     ///
-    /// The observation changes before conflict checks. Account failures are reported after advancing global history;
+    /// The observation changes before conflict checks. Global history advances unless an initially empty token fails V2;
     /// unsettled validation state can outlive cancellation, but not a reported request failure.
     /// - Parameters:
     ///   - data: Raw APNs device-token bytes.
@@ -468,6 +469,7 @@ public actor MSALNativeAuthMFAManager {
         }
 
         var firstFailure: Error?
+        var hasFailedEmptyAccountToken = false
         // For simplicity, we currently support one account per V2 validation cycle.
         // Unlike this implementation, Authenticator's SDK batches accounts with compatible routing.
         for account in accountsToUpdate {
@@ -479,13 +481,17 @@ public actor MSALNativeAuthMFAManager {
                 if error is CancellationError || Task.isCancelled {
                     throw CancellationError()
                 }
+                if account.activatedToken.isEmpty {
+                    hasFailedEmptyAccountToken = true
+                }
                 if firstFailure == nil {
                     firstFailure = error
                 }
             }
         }
 
-        if advancesGlobalToken {
+        // Retain the global mismatch so a failed empty account cannot become migration-eligible after restart.
+        if advancesGlobalToken && !hasFailedEmptyAccountToken {
             // Global publication is a workflow checkpoint, not proof that every account succeeded.
             var updatedState = try (cachedState ?? storage.load())
             updatedState.previousToken = oldActivatedToken
