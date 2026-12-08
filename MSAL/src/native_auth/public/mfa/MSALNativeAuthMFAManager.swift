@@ -1009,6 +1009,7 @@ public actor MSALNativeAuthMFAManager {
         _ session: MSALNativeAuthMFAAuthSession,
         action: MSALNativeAuthMFAAction
     ) async throws -> MSALNativeAuthMFADecision {
+        defer { pruneExpiredSessionContexts() }
         _ = try loadState()
         guard let sessionId = UUID(uuidString: session.guid) else {
             throw Failure.invalidSession
@@ -1062,7 +1063,6 @@ public actor MSALNativeAuthMFAManager {
             if decisionReservations[sessionId]?.session === session {
                 decisionReservations.removeValue(forKey: sessionId)
             }
-            pruneExpiredSessionContexts()
         }
 
         let decision: MSALNativeAuthMFADecision
