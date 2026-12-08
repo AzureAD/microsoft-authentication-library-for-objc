@@ -2810,8 +2810,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             let reissuedChallenge = try makeChallenge(guid: reissuedGUID, requiresNumberMatching: requiresNumberMatching)
             sas.state.withValue {
                 $0.calls = []
-                $0.notification = .success(.authentication(guid: reissuedGUID, endpoint: endpoint))
-                $0.authentications = [.success(reissuedChallenge)]
+                $0.notification = .success(.authentication(guid: guid, endpoint: endpoint))
+                $0.authentications = [.success(challenge)]
             }
             let sessions = try await sut.handlePushNotification(payload: [:])
             let original = try XCTUnwrap(sessions.first)
@@ -2827,8 +2827,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                         registrationParameters: MSALNativeAuthMFARegistrationParameters(qrCode: "replacement")
                     )
                     sas.state.withValue {
-                        $0.notification = .success(.authentication(guid: guid, endpoint: endpoint))
-                        $0.authentications = [.success(challenge)]
+                        $0.notification = .success(.authentication(guid: reissuedGUID, endpoint: endpoint))
+                        $0.authentications = [.success(reissuedChallenge)]
                         $0.decision = .success(())
                         $0.pin = .success(.approved)
                     }
@@ -2876,6 +2876,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             ])
             let completed = await captureMFAOperationError { try await sut.respond(authSession: reissued, action: .deny) }
             XCTAssertTrue((completed as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
+            let staleAfterCompletion = await captureMFAOperationError { try await sut.respond(authSession: original, action: .deny) }
+            XCTAssertEqual((staleAfterCompletion as? MSALNativeAuthMFAError)?.reason, .invalidSession)
         }
     }
 
@@ -3069,6 +3071,45 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .invalidSession)
         XCTAssertEqual(sas.state.snapshot.calls.count, callCount)
         XCTAssertEqual(storage.state.snapshot.saveAttempts.count, 1)
+
+        sas.state.withValue { $0.decision = .success(()) }
+        let result = try await sut.respond(authSession: original, action: .deny)
+        XCTAssertEqual(result, .denied)
+        let callsAfterCompletion = sas.state.snapshot.calls.count
+        let completed = await captureMFAOperationError { try await sut.respond(authSession: original, action: .deny) }
+        let reconstructedAfterCompletion = await captureMFAOperationError {
+            try await sut.respond(authSession: reconstructed, action: .deny)
+        }
+        XCTAssertTrue((completed as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
+        XCTAssertEqual((reconstructedAfterCompletion as? MSALNativeAuthMFAError)?.reason, .invalidSession)
+        XCTAssertEqual(sas.state.snapshot.calls.count, callsAfterCompletion)
+    }
+
+    func testRespond_whenCompletedOriginalReleased_shouldKeepDiscoverySuppressionWithoutRetainingObject() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        for requiresNumberMatching in [false, true] {
+            let endpoint = try XCTUnwrap(self.endpoint)
+            let challenge = try makeChallenge(requiresNumberMatching: requiresNumberMatching)
+            let sut = try makeManager()
+            sas.state.withValue {
+                $0.notification = .success(.authentication(guid: guid, endpoint: endpoint))
+                $0.authentications = [.success(challenge)]
+                $0.decision = .success(())
+                $0.pin = .success(.denied)
+            }
+            var original = try await sut.handlePushNotification(payload: [:]).first
+            weak var retainedOriginal = original
+            let decision = try await sut.respond(
+                authSession: XCTUnwrap(original), action: requiresNumberMatching ? .approve(number: "42") : .deny
+            )
+            XCTAssertEqual(decision, .denied)
+            original = nil
+            XCTAssertNil(retainedOriginal)
+            let callsBeforeDuplicate = sas.state.snapshot.calls.count
+            let duplicate = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
+            XCTAssertTrue((duplicate as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
+            XCTAssertEqual(sas.state.snapshot.calls.count, callsBeforeDuplicate + 1)
+        }
     }
 
     func testRespond_whenTransportFails_shouldAllowExplicitRetryAndForgetCompletionAfterRestart() async throws {
