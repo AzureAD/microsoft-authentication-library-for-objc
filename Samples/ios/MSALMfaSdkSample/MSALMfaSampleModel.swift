@@ -368,7 +368,8 @@ final class MSALMfaSampleModel: ObservableObject
     {
         queuedSessions.removeAll { submittedSessions.contains($0.guid) }
         guard isApplicationActive, isAccountsVisible, canHandleChallenges, !isRegistering, !isLoadingChallenge,
-              !isRespondingToChallenge, challengePrompt == nil, !queuedSessions.isEmpty else { return }
+              !isRespondingToChallenge, challengePrompt == nil, challengeStatus != .incorrectNumber,
+              !queuedSessions.isEmpty else { return }
         challengeStatus = nil
         challengePrompt = ChallengePrompt(session: queuedSessions.removeFirst())
     }
@@ -401,7 +402,7 @@ final class MSALMfaSampleModel: ObservableObject
     func refreshChallenge(automatically: Bool = false) async
     {
         guard canHandleChallenges, !isLoadingChallenge, !isRespondingToChallenge,
-              challengePrompt == nil, !Task.isCancelled else { return }
+              challengePrompt == nil, challengeStatus != .incorrectNumber, !Task.isCancelled else { return }
         let operation = UUID()
         challengeOperation = operation
         isLoadingChallenge = true
@@ -449,6 +450,13 @@ final class MSALMfaSampleModel: ObservableObject
     func dismissChallenge()
     {
         challengePrompt = nil
+        presentNextPush()
+    }
+
+    func acknowledgeIncorrectNumber()
+    {
+        guard challengeStatus == .incorrectNumber else { return }
+        challengeStatus = nil
         presentNextPush()
     }
 
