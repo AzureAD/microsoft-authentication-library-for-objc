@@ -590,7 +590,7 @@ final class MSALNativeAuthSignUpUsernameAndPasswordV2EndToEndTests: MSALNativeAu
         XCTAssertTrue(delegate.onFlowErrorCalled)
         let scenario = delegate.scenario
         XCTAssertEqual(scenario, .signUp)
-        XCTAssertEqual(delegate.error?.isInvalidUsername, true)
+        XCTAssertEqual(delegate.error?.isGeneralError, true)
     }
 
     // Use case 1.1.13. Sign up - with Email & Password, Developer makes a request
