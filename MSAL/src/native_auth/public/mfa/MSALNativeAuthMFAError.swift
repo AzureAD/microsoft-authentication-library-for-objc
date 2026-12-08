@@ -93,7 +93,8 @@ public final class MSALNativeAuthMFAError: NSObject, LocalizedError {
     /// An empty list is successful; storage failures and in-flight context mismatches are general errors.
     public var isRegistrationNotFound: Bool { type == .registrationNotFound }
 
-    /// The service reports an unusable challenge, or this manager has a cached completion or an in-flight decision.
+    /// The service reports an unusable challenge, or this manager detects local expiration, cached completion or an in-flight decision.
+    /// A known deadline at or before the current time fails locally, without contacting the service. Discard expired prompts.
     /// Do not submit concurrently or reuse a known completed session. Malformed or untrusted context is a general error.
     public var isInvalidChallenge: Bool { type == .invalidChallenge }
 

@@ -198,7 +198,7 @@ final class MSALMfaSampleModel: ObservableObject
     var canDeleteRegistration: Bool
     {
         deletingRegistrationId == nil && !isRegistering && !isLoadingChallenge
-            && !isRespondingToChallenge && challengePrompt == nil
+            && !isRespondingToChallenge && challengePrompt == nil && challengeStatus != .incorrectNumber
     }
 
     func deleteRegistration(id: String) async
@@ -219,7 +219,7 @@ final class MSALMfaSampleModel: ObservableObject
         {
             try await deleteRegistrationRequest(id)
             registrations.removeAll { $0.id == id }
-            challengeStatus = nil
+            if challengeStatus != .incorrectNumber { challengeStatus = nil }
         }
         catch is CancellationError
         {
@@ -368,7 +368,8 @@ final class MSALMfaSampleModel: ObservableObject
     {
         queuedSessions.removeAll { submittedSessions.contains($0.guid) }
         guard isApplicationActive, isAccountsVisible, canHandleChallenges, !isRegistering, !isLoadingChallenge,
-              !isRespondingToChallenge, challengePrompt == nil, !queuedSessions.isEmpty else { return }
+              !isRespondingToChallenge, challengePrompt == nil, challengeStatus != .incorrectNumber,
+              !queuedSessions.isEmpty else { return }
         challengeStatus = nil
         challengePrompt = ChallengePrompt(session: queuedSessions.removeFirst())
     }
@@ -401,7 +402,7 @@ final class MSALMfaSampleModel: ObservableObject
     func refreshChallenge(automatically: Bool = false) async
     {
         guard canHandleChallenges, !isLoadingChallenge, !isRespondingToChallenge,
-              challengePrompt == nil, !Task.isCancelled else { return }
+              challengePrompt == nil, challengeStatus != .incorrectNumber, !Task.isCancelled else { return }
         let operation = UUID()
         challengeOperation = operation
         isLoadingChallenge = true
@@ -452,6 +453,13 @@ final class MSALMfaSampleModel: ObservableObject
         presentNextPush()
     }
 
+    func acknowledgeIncorrectNumber()
+    {
+        guard challengeStatus == .incorrectNumber else { return }
+        challengeStatus = nil
+        presentNextPush()
+    }
+
     func cancelChallengeFlow()
     {
         accountsRefresh?.task.cancel()
@@ -462,7 +470,7 @@ final class MSALMfaSampleModel: ObservableObject
         challengePrompt = nil
         isLoadingChallenge = false
         isRespondingToChallenge = false
-        challengeStatus = nil
+        if challengeStatus != .incorrectNumber { challengeStatus = nil }
     }
 
     // Consume the prompt before scheduling work so dismissal and repeated taps cannot submit it twice.

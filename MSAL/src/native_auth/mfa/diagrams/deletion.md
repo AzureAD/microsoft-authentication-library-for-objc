@@ -23,7 +23,7 @@ sequenceDiagram
         SDK->>SDK: Capture registration generation and reserve deletion
         SDK->>Provider: getAccessToken(parameters: request.tokenParameters)
         Provider-->>SDK: Token result
-        SDK->>SDK: Check cancellation, validation/token-update guards and target decision submission
+        SDK->>SDK: Check cancellation, validation/token-update guards and target decision reservations
         SDK->>SDK: Recheck registration generation and mark deletion submitting
         SDK->>Request: send(tokenResult:)
         Request->>Request: Validate token metadata and destination
@@ -53,6 +53,8 @@ Deletion sends no SAS request: network deletion belongs to the Graph request onl
 Provider errors propagate unchanged through the manager's operation boundary, without wrapping at the public API or logging, and no request is sent. The provider owns any UI/main-actor requirements. Other SDK failures are mapped to `MSALNativeAuthMFAError`; cancellation propagates separately. A factory failure prevents token acquisition, and a thrown send leaves local credentials intact.
 
 While token acquisition is suspended, retrieval and decisions remain available. Another deletion is rejected. Before request submission the manager rejects active enrollment/token-validation state, a token-update loop, or an in-flight decision for the selected registration, then rechecks the registration generation. Once submission begins, target decisions and conflicting registration/token operations are guarded. After confirmed deletion, session operations for that registration remain blocked even if local persistence fails.
+
+The decision reservation is independent of the session context: re-enrollment, context invalidation, or reissuing the same challenge cannot permit deletion while that target decision request is still in flight. Only the decision operation releases its own reservation. Expiration pruning and exact-object retirement remain separate from deletion.
 
 ## Confirmed deletion with failed local cleanup
 

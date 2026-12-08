@@ -27,7 +27,9 @@
 
 /// The service-confirmed outcome of an MFA response submitted through `respond`.
 /// Neither outcome means sign-in completed or a token was issued; the hosted flow obtains that outcome separately.
-/// A confirmed wrong number returns `denied`; other failures and cancellation throw.
+/// A confirmed wrong number returns `denied`; other failures and a thrown `CancellationError` propagate.
+/// If the client returns a confirmed decision despite task cancellation, `respond` records and returns that outcome.
+/// Cancellation alone does not prove that the service did not apply the decision.
 ///
 /// - Warning: This API is experimental. It may be changed in the future without notice. Do not use in production applications.
 public enum MSALNativeAuthMFADecision: Sendable {

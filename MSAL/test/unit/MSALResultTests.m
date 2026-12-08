@@ -43,6 +43,7 @@
 #import "MSALAuthenticationSchemeBearer+Internal.h"
 #import "MSALAuthenticationSchemePop+Internal.h"
 #import "MSALDevicePopManagerUtil.h"
+#import "NSString+MSIDExtensions.h"
 
 @interface MSALResultTests : MSALTestCase
 
@@ -226,7 +227,8 @@
     tokenResult.accessToken.accessToken = @"access_token";
     
     NSError *error = nil;
-    MSALResult *result = [MSALResult resultWithMSIDTokenResult:tokenResult authority:msalAuthority authScheme:[self generateAuthSchemePopInstance] popManager:[MSALDevicePopManagerUtil test_initWithValidCacheConfig] error:&error];
+    MSIDDevicePopManager *popManager = [MSALDevicePopManagerUtil test_initWithValidCacheConfigWithEphemeralKeyGenerator];
+    MSALResult *result = [MSALResult resultWithMSIDTokenResult:tokenResult authority:msalAuthority authScheme:[self generateAuthSchemePopInstance] popManager:popManager error:&error];
     
     XCTAssertNotNil(result);
     XCTAssertNil(error);
@@ -246,12 +248,16 @@
     XCTAssertNil(result.account.tenantProfiles);
     XCTAssertNotNil(result.accessToken);
     XCTAssertTrue([result.authorizationHeader hasPrefix:@"Pop "]);
+    NSArray<NSString *> *jwtParts = [result.accessToken componentsSeparatedByString:@"."];
+    XCTAssertEqual(jwtParts.count, 3);
+    NSDictionary *header = [[jwtParts.firstObject msidBase64UrlDecode] msidJson];
+    XCTAssertEqualObjects(header[@"typ"], @"pop");
     XCTAssertEqualObjects(tokenResult.correlationId.UUIDString, @"00000000-0000-0000-0000-000000000001");
     
     MSIDAccessToken *emptyAccessToken = nil;
     tokenResult.accessToken = emptyAccessToken;
     error = nil;
-    result = [MSALResult resultWithMSIDTokenResult:tokenResult authority:msalAuthority authScheme:[self generateAuthSchemePopInstance] popManager:[MSALDevicePopManagerUtil test_initWithValidCacheConfig] error:&error];
+    result = [MSALResult resultWithMSIDTokenResult:tokenResult authority:msalAuthority authScheme:[self generateAuthSchemePopInstance] popManager:popManager error:&error];
     
     XCTAssertEqualObjects(result.accessToken, @"");
     XCTAssertEqualObjects(result.authorizationHeader, @"");
