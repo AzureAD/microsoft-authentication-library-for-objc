@@ -687,7 +687,9 @@ public actor MSALNativeAuthMFAManager {
         updatedState.accounts.removeAll { $0.phoneAppDetailId == account.phoneAppDetailId }
         cachedState = updatedState
         updatedState.accounts.append(account)
-        if updatedState.activatedToken == nil {
+        // Keep failed empty-token accounts ineligible for local migration on the next token update.
+        if updatedState.activatedToken == nil,
+           !updatedState.accounts.contains(where: { $0.activatedToken.isEmpty }) {
             updatedState.activatedToken = deviceToken
         }
         try saveState(updatedState)
