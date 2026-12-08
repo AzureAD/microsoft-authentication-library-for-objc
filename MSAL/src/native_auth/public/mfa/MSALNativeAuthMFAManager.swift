@@ -27,9 +27,9 @@
 
 import Foundation
 
-/// Proposed API for registering MFA accounts and responding to pending sign-in requests.
+/// Experimental API contracts for registering MFA accounts and responding to pending sign-in requests.
 ///
-/// API review only: every operation currently throws `MSALNativeAuthMFAError` with `isGeneralError == true`
+/// Contracts and stubs only: every operation currently throws `MSALNativeAuthMFAError` with `isGeneralError == true`
 /// and "MFA API is not implemented." No networking, storage, token acquisition or push handling occurs.
 /// Method documentation describes the intended contract, not implemented behavior.
 ///
@@ -40,7 +40,7 @@ import Foundation
 /// instead of `wasApproved`, and catch `MSALNativeAuthMFAError` directly rather than as a Native Auth error.
 ///
 /// - Warning: This API is experimental. It may be changed in the future without notice. Do not use in production applications.
-public final class MSALNativeAuthMFAManager: Sendable {
+public actor MSALNativeAuthMFAManager {
     /// Use one shared manager for the hosting app's enrollment, APNs callbacks and session operations.
     /// Enrollment derives device metadata internally; no device name is supplied by the host.
     public init() {}
@@ -54,10 +54,14 @@ public final class MSALNativeAuthMFAManager: Sendable {
     /// Forward validation pushes through `handlePushNotification`, including while this operation is pending.
     /// Success requires validation and local persistence for every account needing an update.
     /// Failure or cancellation stops remaining work without rolling back completed accounts; the token may already be stored.
-    /// Subsequent calls can update accounts not yet attempted or resume updates where the service contract explicitly permits it.
-    /// An uncertain submitted update requires service-defined recovery; repeating the call does not authorize replay.
-    /// A locally older token does not prove that the server update failed. Recovery after a lost validation push,
-    /// lost response, partial write or process restart remains a backend-contract dependency, not a guaranteed continuation.
+    /// After a process restart, supply the latest APNs token again to start fresh updates for unconfirmed registrations.
+    /// A fresh update replaces the persisted attempt marker; it does not resume the previous validation callback.
+    /// The marker binds local completion to the current attempt rather than blocking retries across process restarts.
+    /// Confirmed completion is persisted by the validation callback even if the initiating task was cancelled.
+    /// Keep forwarding validation pushes after cancellation or timeout: this manager retains an unsettled
+    /// token-change state until its callback settles. Unrelated validation pushes do not fail that attempt.
+    /// A locally older token does not prove that the server update failed. SAS must support repeated start requests
+    /// and validate completion against the supplied token and server counter; a fresh attempt does not guarantee recovery.
     /// Do not log the token.
     public func updatePushRegistration(
         deviceToken: Data,
@@ -74,14 +78,15 @@ public final class MSALNativeAuthMFAManager: Sendable {
     /// Await `updatePushRegistration` with the latest token before starting enrollment.
     /// Validates and normalizes activation input, rejecting unsupported or unsafe input.
     /// Forward validation pushes through `handlePushNotification`, even while activation is in flight.
-    /// Keeps pending enrollment context in memory while activation and push validation complete.
+    /// This legacy POC persists pending enrollment context while activation and push validation complete.
     /// Validates the expected account, then confirms with the service before saving the registration locally.
     /// Returns only after confirmation and local persistence succeed.
     /// A lost confirmation response or local save failure throws without returning a registration;
     /// the service may already have activated the method. Cancellation does not undo service calls.
-    /// No automatic retry, status reconciliation, compensating deletion or durable enrollment resumption is provided.
-    /// The host ends loading and presents the error. A new enrollment attempt is not recovery of the previous attempt,
-    /// and reusing the same activation input is not guaranteed to succeed.
+    /// No automatic retry, status reconciliation or compensating deletion is provided.
+    /// Retrying the same activation input can resume a saved activation/validation; an unresolved activation or
+    /// confirmation outcome blocks replay. A fresh activation input is not recovery of the previous attempt.
+    /// A different activation input cannot replace a pending enrollment.
     public func registerAuthMethod(
         registrationParameters: MSALNativeAuthMFARegistrationParameters
     ) async throws -> MSALNativeAuthMFARegistrationResult {
@@ -95,7 +100,7 @@ public final class MSALNativeAuthMFAManager: Sendable {
     /// Throws if any account check or fetch fails, rather than returning partial results.
     /// The host owns presentation and passes the original returned session to `respond`.
     /// Every returned session supports both approval and denial. Unsupported policy throws rather than returning
-    /// a deny-only session or partial results. The service still validates each submitted action.
+    /// a deny-only session or partial results. The manager still validates each submitted action.
     public func pullPendingNotifications() async throws -> [MSALNativeAuthMFAAuthSession] {
         throw MSALNativeAuthMFAError(
             type: .generalError, errorDescription: "MFA API is not implemented.", correlationId: UUID()
@@ -107,7 +112,7 @@ public final class MSALNativeAuthMFAManager: Sendable {
     /// For number matching, pass `.approve(number:)` with a number in the format required by the service contract.
     /// Missing, empty or malformed required input fails before submission; it never falls back to ordinary approval.
     /// Pass `.approve(number: nil)` only when authoritative policy and backend support permit ordinary approval.
-    /// Ordinary approval remains unavailable until the SAS contract supports it; retrieval rejects sessions requiring it meanwhile.
+    /// Legacy SAS ordinary approval is used only for a validated session that does not require number matching.
     /// Pass `.deny` without a number. Every returned session supports both actions, subject to service and session validation.
     /// Unsupported policy detected on revalidation fails before submission rather than permitting a deny-only fallback.
     /// Returns `.approved` or `.denied` only after acknowledgment of that action, not sign-in completion or token issuance.
@@ -171,7 +176,7 @@ public final class MSALNativeAuthMFAManager: Sendable {
     /// Successful enrollment/token-update validation returns no sessions and lets the pending initiating operation continue.
     /// Missing or unrelated notification types return no sessions without an MFA service call, unless
     /// input, storage or cancellation checks fail first. Every returned session supports both approval and denial.
-    /// Unsupported policy throws rather than returning a deny-only session; service validation can still reject either action.
+    /// Unsupported policy throws rather than returning a deny-only session; further validation can still reject either action.
     ///
     /// The host owns presentation options, completion handlers, background-execution requests and expiration handling.
     /// Calling or awaiting this API does not keep the app running or extend iOS background execution time.

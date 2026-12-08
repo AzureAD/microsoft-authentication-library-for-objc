@@ -32,6 +32,7 @@ enum MSALNativeAuthTokenValidatedResponse {
 }
 
 enum MSALNativeAuthTokenValidatedErrorType: Error {
+    case tokenValidationError(Error)
     case generalError(MSALNativeAuthTokenResponseError?)
     case expiredToken(MSALNativeAuthTokenResponseError)
     case expiredRefreshToken(MSALNativeAuthTokenResponseError)
@@ -47,9 +48,18 @@ enum MSALNativeAuthTokenValidatedErrorType: Error {
     case slowDown(MSALNativeAuthTokenResponseError)
     case redirect(reason: String?)
 
+    var isTerminal: Bool {
+        if case .tokenValidationError = self {
+            return true
+        }
+        return false
+    }
+
     // swiftlint:disable:next function_body_length
     func convertToSignInPasswordStartError(correlationId: UUID) -> SignInStartError {
         switch self {
+        case .tokenValidationError(let error):
+            return SignInStartError(type: .generalError, correlationId: correlationId).withUnderlyingError(error)
         case .expiredToken(let apiError),
              .authorizationPending(let apiError),
              .slowDown(let apiError),
@@ -109,6 +119,8 @@ enum MSALNativeAuthTokenValidatedErrorType: Error {
 
     func convertToRetrieveAccessTokenError(correlationId: UUID) -> RetrieveAccessTokenError {
         switch self {
+        case .tokenValidationError(let error):
+            return RetrieveAccessTokenError(type: .generalError, correlationId: correlationId).withUnderlyingError(error)
         case .expiredToken(let apiError),
              .authorizationPending(let apiError),
              .slowDown(let apiError),
@@ -162,6 +174,8 @@ enum MSALNativeAuthTokenValidatedErrorType: Error {
 
     func convertToVerifyCodeError(correlationId: UUID) -> VerifyCodeError {
         switch self {
+        case .tokenValidationError(let error):
+            return VerifyCodeError(type: .generalError, correlationId: correlationId).withUnderlyingError(error)
         case .invalidOOBCode(let apiError):
             return VerifyCodeError(
                 type: .invalidCode,
