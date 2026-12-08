@@ -140,7 +140,7 @@ sequenceDiagram
 - Overlapping enrollment is rejected while the current flow or accepted validation request remains active.
 - Another explicit call, with the same or different activation input, runs activation and validation again. The service may reject reuse of a code; no retry queue or automatic recovery is provided.
 - Known confirmation success is saved even if the caller cancels during confirmation. Local saving must succeed before returning a registration.
-- Saving a confirmed registration seeds the global activated token only if it is missing. Existing global activated and previous token values are preserved; enrollment does not queue a token update.
+- Saving a confirmed registration seeds the global activated token only if it is missing and no stored account still has an empty token after the registration is replaced or added. Otherwise the global token stays unset, so a later token update must validate those accounts through V2 rather than migrate them locally. Existing global activated and previous token values are preserved; enrollment does not queue a token update.
 - A lost confirmation response or failed local save can leave a remote method without local credentials. Starting fresh does not undo or reconcile that remote operation.
 - Legacy snapshots containing `pendingEnrollment` still decode, but the checkpoint is ignored and omitted on the next successful state write. No old activation or confirmation is resumed.
 - The one-second value follows the researched Authenticator QR flow. It is not a SAS protocol requirement or an APNs delivery guarantee.
