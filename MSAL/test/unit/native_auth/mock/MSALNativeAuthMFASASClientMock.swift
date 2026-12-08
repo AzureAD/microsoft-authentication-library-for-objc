@@ -79,6 +79,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         var onStartTokenChange: (@Sendable (MSALNativeAuthMFAAccountRecord) async throws -> Void)?
         var onCompleteTokenChange: (@Sendable () async throws -> Void)?
         var onAuthentication: (@Sendable () async throws -> Void)?
+        var onCheckForAuthentication: (@Sendable () async throws -> Void)?
         var onDecision: (@Sendable () async throws -> Void)?
     }
 
@@ -192,11 +193,12 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     func checkForAuthentication(
         account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL
     ) async throws -> MSALNativeAuthSASPendingAuthentication? {
-        let result = state.withValue { value in
+        let (result, callback) = state.withValue { value in
             value.calls.append(.discover(account.phoneAppDetailId, previousToken, endpoint))
             value.pendingQueryAccounts.append(account)
-            return value.discoveries.isEmpty ? nil : value.discoveries.removeFirst()
+            return (value.discoveries.isEmpty ? nil : value.discoveries.removeFirst(), value.onCheckForAuthentication)
         }
+        try await callback?()
         return try mfaMockResult(result, operation: "checkForAuthentication")
     }
 

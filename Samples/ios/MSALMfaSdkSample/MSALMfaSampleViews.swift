@@ -46,7 +46,6 @@ struct MSALMfaSampleAccountsView: View
     @StateObject private var model: MSALMfaSampleModel
     @ObservedObject private var pushRegistration: MSALMfaSamplePushRegistration
     @State private var path: [MSALMfaSampleRoute] = []
-    @State private var challengeResponse: Task<Void, Never>?
     @State private var deletionCandidate: MSALMfaSampleRegistration?
 
     init(sdk: MSALNativeAuthMFAManager, pushRegistration: MSALMfaSamplePushRegistration)
@@ -88,7 +87,7 @@ struct MSALMfaSampleAccountsView: View
                 }
                 MSALMfaSampleAccountsContent(model: model, content: AnyView(accountsContent))
                 { id, approve, number in
-                    challengeResponse = model.respondToChallenge(id: id, approve: approve, number: number)
+                    _ = model.respondToChallenge(id: id, approve: approve, number: number)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -226,8 +225,6 @@ struct MSALMfaSampleAccountsView: View
 
     private func cancelChallenge()
     {
-        challengeResponse?.cancel()
-        challengeResponse = nil
         model.cancelChallengeFlow()
     }
 
