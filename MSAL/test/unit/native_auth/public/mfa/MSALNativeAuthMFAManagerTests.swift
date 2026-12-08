@@ -2118,6 +2118,84 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         ])
     }
 
+    func testHandlePushNotification_whenGuidCaseDiffers_shouldReuseSessionAndPreserveWireValues() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let lower = "abcdefab-cdef-abcd-efab-cdefabcdefab"
+        let upper = lower.uppercased()
+        let emptyLookup = MSALNativeAuthSASPendingAuthentication(
+            guid: "", registrationId: account.phoneAppDetailId, groupKey: account.groupKey,
+            endpoint: endpoint, username: account.username, counter: 7
+        )
+
+        for (requestGuid, responseGuid) in [(lower, upper), (upper, lower)] {
+            let sut = try makeManager()
+            let challenge = try makeChallenge(guid: responseGuid)
+            sas.state.withValue {
+                $0.calls = []
+                $0.notification = .success(.authentication(guid: requestGuid, endpoint: endpoint))
+                $0.authentications = [.success(challenge), .success(challenge)]
+                $0.discoveries = [.success(emptyLookup)]
+            }
+
+            let first = try await sut.handlePushNotification(payload: [:])
+            let repeated = try await sut.handlePushNotification(payload: [:])
+            sas.state.withValue { $0.notification = .success(.authentication(guid: responseGuid, endpoint: endpoint)) }
+            let duplicate = try await sut.handlePushNotification(payload: [:])
+            let polled = try await sut.pullPendingNotifications()
+
+            let session = try XCTUnwrap(first.first)
+            XCTAssertEqual(session.guid, responseGuid)
+            XCTAssertTrue(session === repeated.first)
+            XCTAssertTrue(session === duplicate.first)
+            XCTAssertTrue(session === polled.first)
+            XCTAssertTrue(sas.state.snapshot.authentications.isEmpty)
+            XCTAssertEqual(sas.state.snapshot.calls, [
+                .notification, .authentication(requestGuid, token, nil, nil, endpoint),
+                .notification, .notification, .discover(account.phoneAppDetailId, nil, endpoint),
+                .authentication("", token, account.phoneAppDetailId, 7, endpoint)
+            ])
+        }
+    }
+
+    func testEnhancedPush_whenGuidCaseDiffersDuringFetch_shouldReconcileWithOriginalSession() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let lower = "abcdefab-cdef-abcd-efab-cdefabcdefab"
+        let upper = lower.uppercased()
+        let fetched = try makeChallenge(guid: upper)
+        let enhanced = try makeChallenge(guid: lower)
+        let nestedSession = MSALNativeAuthMFAMockState<MSALNativeAuthMFAAuthSession?>(nil)
+        let sut = try makeManager()
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: upper, endpoint: endpoint))
+            $0.authentications = [.success(fetched)]
+            $0.enhancedChallenge = .success(enhanced)
+            $0.onAuthentication = {
+                sas.state.withValue {
+                    $0.onAuthentication = nil
+                    $0.notification = .success(.authentication(guid: lower, endpoint: endpoint, fields: ["challenge": "complete"]))
+                }
+                let sessions = try await sut.handlePushNotification(payload: [:])
+                nestedSession.withValue { $0 = sessions.first }
+            }
+        }
+
+        let fetchedSessions = try await sut.handlePushNotification(payload: [:])
+        sas.state.withValue { $0.notification = .success(.authentication(guid: upper, endpoint: endpoint)) }
+        let duplicate = try await sut.handlePushNotification(payload: [:])
+
+        let session = try XCTUnwrap(nestedSession.snapshot)
+        XCTAssertEqual(session.guid, lower)
+        XCTAssertTrue(session === fetchedSessions.first)
+        XCTAssertTrue(session === duplicate.first)
+        XCTAssertEqual(sas.state.snapshot.calls, [
+            .notification, .authentication(upper, token, nil, nil, endpoint),
+            .notification, .enhancedAuthentication(lower, token, endpoint), .notification
+        ])
+    }
+
     func testHandlePushNotification_whenIdentityOrPolicyInvalid_shouldNotPersistOrExposeSession() async throws {
         // Arrange
         let sas = try XCTUnwrap(self.sas)

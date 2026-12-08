@@ -77,6 +77,8 @@ Push `expiration` is a Unix-seconds deadline, checked at issuance and duplicate 
 
 Duplicate delivery reuses the exact original object and never refreshes its endpoint, credentials or deadline. Contexts are tied to their registration's in-memory generation and discarded when that registration is replaced. A concurrent details response with conflicting identity or supported policy is rejected without replacing the already-issued context.
 
+Session contexts and recent-session history use parsed UUID keys, so GUID letter casing does not create another session. SAS requests and public session objects retain their original GUID text; an empty polling GUID remains a lookup sentinel, not a session key.
+
 After notification processing or a polling pass, contexts whose supplied deadlines have elapsed are released. Unknown deadlines receive no invented lifetime. This cleanup does not mark sessions complete or change the recent-session cache.
 
 Confirmed same-ID reenrollment invalidates the old generation and sessions before saving the replacement. If that save fails, this manager removes the superseded account from its accepted in-memory snapshot, so duplicate and new challenges cannot acquire it. The storage error still propagates; a fresh successful enrollment restores availability.

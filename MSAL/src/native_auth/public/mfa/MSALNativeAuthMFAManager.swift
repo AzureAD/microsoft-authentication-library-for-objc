@@ -196,11 +196,11 @@ public actor MSALNativeAuthMFAManager {
     private var registrationGenerations: [String: UUID] = [:]
 
     /// Active sessions keyed by challenge GUID. Reuses issued objects and tracks in-flight decisions.
-    private var sessionContexts: [String: SessionContext] = [:]
+    private var sessionContexts: [UUID: SessionContext] = [:]
 
     /// Authenticator-style five-entry memory cache. Completion does not refresh order or reinsert evicted entries.
     /// This is not durable replay protection; SAS owns terminal challenge validation.
-    private var recentAuthSessions: [(id: String, state: AuthSessionState)] = []
+    private var recentAuthSessions: [(id: UUID, state: AuthSessionState)] = []
 
     /// Use one shared manager for the hosting app's enrollment, APNs callbacks and session operations.
     /// This coordinates this process only, not other apps or extensions accessing the same storage.
@@ -915,12 +915,12 @@ public actor MSALNativeAuthMFAManager {
         return currentToken
     }
 
-    private func isCompletedAuthSession(_ guid: String) -> Bool {
+    private func isCompletedAuthSession(_ guid: UUID) -> Bool {
         recentAuthSessions.contains { $0.id == guid && $0.state == .complete }
     }
 
     /// Refreshes incomplete entries on delivery, but never refreshes completed entries or persists decision history.
-    private func rememberAuthSession(_ guid: String) {
+    private func rememberAuthSession(_ guid: UUID) {
         guard !isCompletedAuthSession(guid) else {
             return
         }
@@ -1126,22 +1126,25 @@ public actor MSALNativeAuthMFAManager {
             try ensureRegistrationAvailable(account.phoneAppDetailId)
         }
 
-        guard !isCompletedAuthSession(guid) else {
-            throw Failure.completedSession
-        }
-
-        if let existingContext = sessionContexts[guid] {
-            try validateSessionContext(existingContext)
-            guard !existingContext.isSubmittingDecision else {
+        let requestedSessionId = UUID(uuidString: guid)
+        if let requestedSessionId {
+            guard !isCompletedAuthSession(requestedSessionId) else {
                 throw Failure.completedSession
             }
 
-            guard account == nil || account?.phoneAppDetailId == existingContext.account.phoneAppDetailId else {
-                throw Failure.unknownAccount
-            }
+            if let existingContext = sessionContexts[requestedSessionId] {
+                try validateSessionContext(existingContext)
+                guard !existingContext.isSubmittingDecision else {
+                    throw Failure.completedSession
+                }
 
-            rememberAuthSession(guid)
-            return existingContext.session
+                guard account == nil || account?.phoneAppDetailId == existingContext.account.phoneAppDetailId else {
+                    throw Failure.unknownAccount
+                }
+
+                rememberAuthSession(requestedSessionId)
+                return existingContext.session
+            }
         }
 
         guard let deviceToken = currentDeviceToken(in: storedState) else {
@@ -1160,8 +1163,7 @@ public actor MSALNativeAuthMFAManager {
                 guid: guid, token: deviceToken, account: account, counter: counter, endpoint: endpoint
             )
         }
-        let sessionId = challenge.guid
-        guard UUID(uuidString: sessionId) != nil, guid.isEmpty || guid == sessionId else {
+        guard let sessionId = UUID(uuidString: challenge.guid), guid.isEmpty || requestedSessionId == sessionId else {
             throw Failure.invalidResponse
         }
 
@@ -1234,7 +1236,7 @@ public actor MSALNativeAuthMFAManager {
         }
 
         let session = MSALNativeAuthMFAAuthSession(
-            guid: sessionId,
+            guid: challenge.guid,
             registrationId: matchingAccount.phoneAppDetailId,
             accountName: matchingAccount.name,
             username: matchingAccount.username,
