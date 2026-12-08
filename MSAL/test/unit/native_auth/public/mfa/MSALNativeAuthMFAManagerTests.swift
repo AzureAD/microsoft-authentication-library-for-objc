@@ -3973,6 +3973,88 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         try await assertDecisionPreservesReplacement(serviceReportsCompletion: false)
     }
 
+    func testRespond_whenDecisionSettlesBeforeReplacement_shouldClearOnlyReplacedRegistrationHistory() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        var unrelatedAccount = account
+        unrelatedAccount.phoneAppDetailId = "unrelated-registration"
+        let unrelatedGUID = "00000000-0000-0000-0000-000000000099"
+        let originalGUID = "abcdefab-cdef-abcd-efab-cdefabcdefab"
+        let reissuedGUID = originalGUID.uppercased()
+        let unrelatedChallenge = MSALNativeAuthSASAuthenticationResult(
+            guid: unrelatedGUID, registrationId: unrelatedAccount.phoneAppDetailId, tenantId: unrelatedAccount.tenantId,
+            objectId: unrelatedAccount.objectId, replicationScope: "", routingHint: "", countryCode: "",
+            dosPreventer: "", requiresNumberMatching: false, policySupported: true, serverContext: serverContext
+        )
+        for requiresNumberMatching in [false, true] {
+            for serviceReportsCompletion in [false, true] {
+                storage.state.withValue { $0.stored.accounts = [account, unrelatedAccount] }
+                let sut = try makeManager()
+                sas.state.withValue {
+                    $0.calls = []
+                    $0.notification = .success(.authentication(guid: unrelatedGUID, endpoint: endpoint))
+                    $0.authentications = [.success(unrelatedChallenge)]
+                    $0.decision = .success(())
+                }
+                let unrelatedSessions = try await sut.handlePushNotification(payload: [:])
+                let unrelated = try XCTUnwrap(unrelatedSessions.first)
+                _ = try await sut.respond(authSession: unrelated, action: .deny)
+
+                let originalChallenge = try makeChallenge(guid: originalGUID, requiresNumberMatching: requiresNumberMatching)
+                sas.state.withValue {
+                    $0.notification = .success(.authentication(guid: originalGUID, endpoint: endpoint))
+                    $0.authentications = [.success(originalChallenge)]
+                    $0.decision = serviceReportsCompletion ? .failure(Failure.completedSession) : .success(())
+                    $0.pin = serviceReportsCompletion ? .failure(Failure.completedSession) : .success(.denied)
+                }
+                let originalSessions = try await sut.handlePushNotification(payload: [:])
+                let original = try XCTUnwrap(originalSessions.first)
+                let action = MSALNativeAuthMFAAction.approve(number: requiresNumberMatching ? "42" : nil)
+                if serviceReportsCompletion {
+                    let error = await captureMFAOperationError { try await sut.respond(authSession: original, action: action) }
+                    XCTAssertTrue((error as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
+                } else {
+                    let decision = try await sut.respond(authSession: original, action: action)
+                    XCTAssertEqual(decision, requiresNumberMatching ? .denied : .approved)
+                }
+                sas.state.withValue { $0.notification = .success(.authentication(guid: reissuedGUID, endpoint: endpoint)) }
+                let completed = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
+                XCTAssertEqual((completed as? MSALNativeAuthMFAError)?.reason, .completedSession)
+
+                try configureReplacementEnrollment(sut, account: account)
+                _ = try await sut.registerAuthMethod(
+                    registrationParameters: MSALNativeAuthMFARegistrationParameters(qrCode: "replacement")
+                )
+                let reissuedChallenge = try makeChallenge(guid: reissuedGUID, requiresNumberMatching: requiresNumberMatching)
+                sas.state.withValue {
+                    $0.notification = .success(.authentication(guid: reissuedGUID, endpoint: endpoint))
+                    $0.authentications = [.success(reissuedChallenge)]
+                    $0.decision = .success(())
+                }
+                let replacements = try await sut.handlePushNotification(payload: [:])
+                let replacement = try XCTUnwrap(replacements.first)
+                XCTAssertFalse(replacement === original)
+                XCTAssertEqual(replacement.guid, reissuedGUID)
+                let stale = await captureMFAOperationError { try await sut.respond(authSession: original, action: .deny) }
+                XCTAssertEqual((stale as? MSALNativeAuthMFAError)?.reason, .invalidSession)
+                let decision = try await sut.respond(authSession: replacement, action: .deny)
+                XCTAssertEqual(decision, .denied)
+
+                sas.state.withValue { $0.notification = .success(.authentication(guid: unrelatedGUID, endpoint: endpoint)) }
+                let duplicate = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
+                XCTAssertEqual((duplicate as? MSALNativeAuthMFAError)?.reason, .completedSession)
+                let repeated = await captureMFAOperationError { try await sut.respond(authSession: unrelated, action: .deny) }
+                XCTAssertEqual((repeated as? MSALNativeAuthMFAError)?.reason, .completedSession)
+                XCTAssertEqual(sas.state.snapshot.calls.filter {
+                    if case .authentication = $0 { return true }
+                    return false
+                }.count, 3)
+            }
+        }
+    }
+
     func testRespond_whenRegistrationReplacedDuringTerminalFailure_shouldPreserveReservationAndReplacement() async throws {
         try await assertDecisionPreservesReplacement(serviceReportsCompletion: true)
     }

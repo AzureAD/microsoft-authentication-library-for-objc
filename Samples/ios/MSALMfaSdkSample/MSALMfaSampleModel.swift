@@ -811,7 +811,7 @@ final class MSALMfaSampleModel: ObservableObject
                 guard activeOperation == operation, !Task.isCancelled else { return false }
                 _ = await revalidatePush(push.payload, registrationIds: [result.registrationId])
             }
-            return true
+            return activeOperation == operation && !Task.isCancelled
         }
         catch
         {
