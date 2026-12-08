@@ -899,6 +899,8 @@ public actor MSALNativeAuthMFAManager {
             let matchingAccounts = try loadState().accounts.filter { $0.phoneAppDetailId == pendingAuthentication.registrationId }
             guard matchingAccounts.count == 1,
                   let matchingAccount = matchingAccounts.first,
+                  storedState.accounts.contains(where: { $0.phoneAppDetailId == matchingAccount.phoneAppDetailId }),
+                  requestedGenerations[matchingAccount.phoneAppDetailId] == registrationGenerations[matchingAccount.phoneAppDetailId],
                   matchingAccount.username.caseInsensitiveCompare(pendingAuthentication.username) == .orderedSame,
                   matchingAccount.groupKey == pendingAuthentication.groupKey else {
                 throw Failure.unknownAccount
