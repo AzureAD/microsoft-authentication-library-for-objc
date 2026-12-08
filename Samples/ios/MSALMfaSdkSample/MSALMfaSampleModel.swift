@@ -470,7 +470,7 @@ final class MSALMfaSampleModel: ObservableObject
         challengePrompt = nil
         isLoadingChallenge = false
         isRespondingToChallenge = false
-        challengeStatus = nil
+        if challengeStatus != .incorrectNumber { challengeStatus = nil }
     }
 
     // Consume the prompt before scheduling work so dismissal and repeated taps cannot submit it twice.

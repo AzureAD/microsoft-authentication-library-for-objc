@@ -141,6 +141,14 @@ public actor MSALNativeAuthMFAManager {
         case complete
     }
 
+    private final class ExpiredSession {
+        weak var session: MSALNativeAuthMFAAuthSession?
+
+        init(_ session: MSALNativeAuthMFAAuthSession) {
+            self.session = session
+        }
+    }
+
     /// Owns SAS protocol operations. Nonisolated access allows push parsing on the caller's actor
     /// before the non-Sendable payload is replaced with a normalized notification.
     private nonisolated let sasClient: any MSALNativeAuthSASClient
@@ -195,6 +203,8 @@ public actor MSALNativeAuthMFAManager {
     private var sessionContexts: [String: SessionContext] = [:]
     // A registration replacement can discard contexts while their service requests are still in flight.
     private var decisionReservations: [String: SessionContext] = [:]
+    // Recognize expired originals without retaining their objects, credentials or challenge payloads.
+    private var expiredSessions: [ObjectIdentifier: ExpiredSession] = [:]
 
     /// Authenticator-style five-entry memory cache. Completion does not refresh order or reinsert evicted entries.
     /// This is not durable replay protection; SAS owns terminal challenge validation.
@@ -933,6 +943,9 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.completedSession
         }
 
+        if expiredSessions[ObjectIdentifier(session)]?.session === session {
+            throw Failure.completedSession
+        }
         guard let context = sessionContexts[session.guid], context.session === session else {
             throw Failure.invalidSession
         }
@@ -1372,10 +1385,14 @@ public actor MSALNativeAuthMFAManager {
 
     private func pruneExpiredSessionContexts() {
         let currentDate = now()
+        expiredSessions = expiredSessions.filter { $0.value.session != nil }
         sessionContexts = sessionContexts.filter {
             if decisionReservations[$0.key]?.session === $0.value.session { return true }
             guard let expiresAt = $0.value.challenge.expiresAt else { return true }
-            return currentDate < expiresAt
+            guard currentDate >= expiresAt else { return true }
+            let session = $0.value.session
+            expiredSessions[ObjectIdentifier(session)] = ExpiredSession(session)
+            return false
         }
     }
 
