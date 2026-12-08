@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name         = "MSAL"
-  s.version      = "2.18.1"
+  s.version      = "2.19.2"
   s.summary      = "Microsoft Authentication Library (MSAL) for iOS"
   s.description  = <<-DESC
                    The MSAL library for iOS gives your app the ability to begin using the Microsoft Cloud by supporting Microsoft Azure Active Directory and Microsoft Accounts in a converged experience using industry standard OAuth2 and OpenID Connect. The library also supports Microsoft Azure B2C for those using our hosted identity management service.
@@ -38,6 +38,7 @@ Pod::Spec.new do |s|
   
   common_source_files = [
     "MSAL/src/**/*.{h,m}", 
+    "MSAL/src/public/token_provider/**/*.swift",
     "MSAL/IdentityCore/IdentityCore/src/**/*.{h,m,swift}"
   ]
   
