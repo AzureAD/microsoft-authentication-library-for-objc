@@ -273,7 +273,8 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             context(guid: guid, token: token, proof: proof, needsDos: true)
         ], headers: account.map(headers) ?? [:])
         let id = try result.value("guid")
-        guard UUID(uuidString: id) != nil, guid.isEmpty || guid == id else { throw Failure.invalidResponse }
+        guard let responseID = UUID(uuidString: id),
+              guid.isEmpty || UUID(uuidString: guid) == responseID else { throw Failure.invalidResponse }
         let info = try result.child("phoneAppInfo")
         var requiresNumber = !(try info.value("firstEntropyChallenge")).isEmpty
         let policy = try info.optionalValue("userCredentialPolicy") ?? ""

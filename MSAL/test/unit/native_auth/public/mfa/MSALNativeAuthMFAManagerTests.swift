@@ -4610,10 +4610,64 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
-    private func legacyChallengeMetadataFixture(account: MSALNativeAuthMFAAccountRecord, nameElement: String) -> Data {
+    func testLegacyChallengeGuid_whenCaseDiffersOrPolling_shouldAcceptAndPreserveWireSpelling() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let lower = "abcdef01-2345-6789-abcd-ef0123456789"
+        let mixed = "AbCdEf01-2345-6789-aBcD-eF0123456789"
+        for (requestGuid, responseGuid) in [(lower, lower.uppercased()), (mixed, lower), ("", mixed)] {
+            let response = legacyChallengeMetadataFixture(account: account, nameElement: "", responseGuid: responseGuid)
+            let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+                requests.withValue { $0.append(request) }
+                return response
+            })
+            let challenge = try await client.fetchAuthenticationChallenge(
+                guid: requestGuid, token: token, account: account, counter: nil, endpoint: endpoint
+            )
+            XCTAssertEqual(challenge.guid, responseGuid)
+            XCTAssertEqual(challenge.registrationId, account.phoneAppDetailId)
+            XCTAssertEqual(requests.snapshot.count, 1)
+            let request = try XCTUnwrap(requests.snapshot.first)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppAuthentication")
+            let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let context = try xml.child("request").child("phoneAppAuthenticationRequest").child("phoneAppContext")
+            XCTAssertEqual(try context.value("guid"), requestGuid)
+        }
+    }
+
+    func testLegacyChallengeGuid_whenMismatchedOrMalformed_shouldRejectResponse() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let valid = "abcdef01-2345-6789-abcd-ef0123456789"
+        let cases = [
+            (valid, "abcdef01-2345-6789-abcd-ef0123456780"),
+            ("not-a-uuid", valid),
+            (valid, "not-a-uuid"),
+            ("not-a-uuid", "not-a-uuid"),
+            ("", "not-a-uuid"),
+            ("", "")
+        ]
+        for (requestGuid, responseGuid) in cases {
+            let response = legacyChallengeMetadataFixture(account: account, nameElement: "", responseGuid: responseGuid)
+            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in response })
+            do {
+                _ = try await client.fetchAuthenticationChallenge(
+                    guid: requestGuid, token: token, account: account, counter: nil, endpoint: endpoint
+                )
+                XCTFail("Only valid, matching UUIDs or the empty polling request may be accepted")
+            } catch {
+                XCTAssertEqual(error as? Failure, .invalidResponse)
+            }
+        }
+    }
+
+    private func legacyChallengeMetadataFixture(
+        account: MSALNativeAuthMFAAccountRecord, nameElement: String, responseGuid: String? = nil
+    ) -> Data {
         Data("""
         <pfpMessage><response><status disposition="success"/><phoneAppAuthenticationResponse>
-        <guid>\(guid)</guid><dosPreventer>server-dos</dosPreventer><phoneAppInfo mode="standard">
+        <guid>\(responseGuid ?? guid)</guid><dosPreventer>server-dos</dosPreventer><phoneAppInfo mode="standard">
         <phoneAppDetailId>\(account.phoneAppDetailId)</phoneAppDetailId><username>different@example.test</username>
         <groupKey>\(account.groupKey)</groupKey>\(nameElement)
         <firstEntropyChallenge></firstEntropyChallenge><returnLocationData>no</returnLocationData><isSilent>no</isSilent>
