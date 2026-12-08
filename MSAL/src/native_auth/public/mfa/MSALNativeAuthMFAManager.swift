@@ -142,6 +142,14 @@ public actor MSALNativeAuthMFAManager {
         case complete
     }
 
+    private final class ExpiredSession {
+        weak var session: MSALNativeAuthMFAAuthSession?
+
+        init(_ session: MSALNativeAuthMFAAuthSession) {
+            self.session = session
+        }
+    }
+
     /// Owns SAS protocol operations. Nonisolated access allows push parsing on the caller's actor
     /// before the non-Sendable payload is replaced with a normalized notification.
     private nonisolated let sasClient: any MSALNativeAuthSASClient
@@ -193,13 +201,15 @@ public actor MSALNativeAuthMFAManager {
     private var registrationGenerations: [String: UUID] = [:]
 
     /// Active sessions keyed by challenge GUID. Reuses issued objects until completion or invalidation.
-    private var sessionContexts: [String: SessionContext] = [:]
+    private var sessionContexts: [UUID: SessionContext] = [:]
     // A registration replacement can discard contexts while their service requests are still in flight.
-    private var decisionReservations: [String: SessionContext] = [:]
+    private var decisionReservations: [UUID: SessionContext] = [:]
+    // Recognize expired originals without retaining their objects, credentials or challenge payloads.
+    private var expiredSessions: [ObjectIdentifier: ExpiredSession] = [:]
 
     /// Authenticator-style five-entry memory cache. Completion does not refresh order or reinsert evicted entries.
     /// This is not durable replay protection; SAS owns terminal challenge validation.
-    private var recentAuthSessions: [(id: String, state: AuthSessionState)] = []
+    private var recentAuthSessions: [(id: UUID, state: AuthSessionState)] = []
 
     /// Use one shared manager for the hosting app's enrollment, APNs callbacks and session operations.
     /// This coordinates this process only, not other apps or extensions accessing the same storage.
@@ -759,7 +769,9 @@ public actor MSALNativeAuthMFAManager {
         updatedState.accounts.removeAll { $0.phoneAppDetailId == account.phoneAppDetailId }
         cachedState = updatedState
         updatedState.accounts.append(account)
-        if updatedState.activatedToken == nil {
+        // Keep failed empty-token accounts ineligible for local migration on the next token update.
+        if updatedState.activatedToken == nil,
+           !updatedState.accounts.contains(where: { $0.activatedToken.isEmpty }) {
             updatedState.activatedToken = deviceToken
         }
         try saveState(updatedState)
@@ -996,15 +1008,21 @@ public actor MSALNativeAuthMFAManager {
         action: MSALNativeAuthMFAAction
     ) async throws -> MSALNativeAuthMFADecision {
         _ = try loadState()
-        guard !isCompletedAuthSession(session.guid) else {
+        guard let sessionId = UUID(uuidString: session.guid) else {
+            throw Failure.invalidSession
+        }
+        guard !isCompletedAuthSession(sessionId) else {
             throw Failure.completedSession
         }
 
-        guard let context = sessionContexts[session.guid], context.session === session else {
+        if expiredSessions[ObjectIdentifier(session)]?.session === session {
+            throw Failure.completedSession
+        }
+        guard let context = sessionContexts[sessionId], context.session === session else {
             throw Failure.invalidSession
         }
 
-        guard decisionReservations[session.guid] == nil else {
+        guard decisionReservations[sessionId] == nil else {
             throw Failure.completedSession
         }
         try validateSessionContext(context)
@@ -1035,10 +1053,10 @@ public actor MSALNativeAuthMFAManager {
         }
 
         try Task.checkCancellation()
-        decisionReservations[session.guid] = context
+        decisionReservations[sessionId] = context
         defer {
-            if decisionReservations[session.guid]?.session === session {
-                decisionReservations.removeValue(forKey: session.guid)
+            if decisionReservations[sessionId]?.session === session {
+                decisionReservations.removeValue(forKey: sessionId)
             }
             pruneExpiredSessionContexts()
         }
@@ -1073,11 +1091,11 @@ public actor MSALNativeAuthMFAManager {
     }
 
     private func retireSession(_ session: MSALNativeAuthMFAAuthSession) {
-        guard sessionContexts[session.guid]?.session === session else { return }
-        if let index = recentAuthSessions.firstIndex(where: { $0.id == session.guid }) {
+        guard let sessionId = UUID(uuidString: session.guid), sessionContexts[sessionId]?.session === session else { return }
+        if let index = recentAuthSessions.firstIndex(where: { $0.id == sessionId }) {
             recentAuthSessions[index].state = .complete
         }
-        sessionContexts.removeValue(forKey: session.guid)
+        sessionContexts.removeValue(forKey: sessionId)
     }
 
     // MARK: - State and validation
@@ -1089,12 +1107,12 @@ public actor MSALNativeAuthMFAManager {
         return currentToken
     }
 
-    private func isCompletedAuthSession(_ guid: String) -> Bool {
+    private func isCompletedAuthSession(_ guid: UUID) -> Bool {
         recentAuthSessions.contains { $0.id == guid && $0.state == .complete }
     }
 
     /// Refreshes incomplete entries on delivery, but never refreshes completed entries or persists decision history.
-    private func rememberAuthSession(_ guid: String) {
+    private func rememberAuthSession(_ guid: UUID) {
         guard !isCompletedAuthSession(guid) else {
             return
         }
@@ -1317,22 +1335,25 @@ public actor MSALNativeAuthMFAManager {
             try ensureRegistrationAvailable(account.phoneAppDetailId)
         }
 
-        guard !isCompletedAuthSession(guid) else {
-            throw Failure.completedSession
-        }
-
-        if let existingContext = sessionContexts[guid] {
-            try validateSessionContext(existingContext)
-            guard decisionReservations[guid]?.session !== existingContext.session else {
+        let requestedSessionId = UUID(uuidString: guid)
+        if let requestedSessionId {
+            guard !isCompletedAuthSession(requestedSessionId) else {
                 throw Failure.completedSession
             }
 
-            guard account == nil || account?.phoneAppDetailId == existingContext.account.phoneAppDetailId else {
-                throw Failure.unknownAccount
-            }
+            if let existingContext = sessionContexts[requestedSessionId] {
+                try validateSessionContext(existingContext)
+                guard decisionReservations[requestedSessionId]?.session !== existingContext.session else {
+                    throw Failure.completedSession
+                }
 
-            rememberAuthSession(guid)
-            return existingContext.session
+                guard account == nil || account?.phoneAppDetailId == existingContext.account.phoneAppDetailId else {
+                    throw Failure.unknownAccount
+                }
+
+                rememberAuthSession(requestedSessionId)
+                return existingContext.session
+            }
         }
 
         guard let deviceToken = currentDeviceToken(in: storedState) else {
@@ -1351,8 +1372,7 @@ public actor MSALNativeAuthMFAManager {
                 guid: guid, token: deviceToken, account: account, counter: counter, endpoint: endpoint
             )
         }
-        let sessionId = challenge.guid
-        guard UUID(uuidString: sessionId) != nil, guid.isEmpty || guid == sessionId else {
+        guard let sessionId = UUID(uuidString: challenge.guid), guid.isEmpty || requestedSessionId == sessionId else {
             throw Failure.invalidResponse
         }
 
@@ -1425,7 +1445,7 @@ public actor MSALNativeAuthMFAManager {
         }
 
         let session = MSALNativeAuthMFAAuthSession(
-            guid: sessionId,
+            guid: challenge.guid,
             registrationId: matchingAccount.phoneAppDetailId,
             accountName: matchingAccount.name,
             username: matchingAccount.username,
@@ -1456,10 +1476,14 @@ public actor MSALNativeAuthMFAManager {
 
     private func pruneExpiredSessionContexts() {
         let currentDate = now()
+        expiredSessions = expiredSessions.filter { $0.value.session != nil }
         sessionContexts = sessionContexts.filter {
             if decisionReservations[$0.key]?.session === $0.value.session { return true }
             guard let expiresAt = $0.value.challenge.expiresAt else { return true }
-            return currentDate < expiresAt
+            guard currentDate >= expiresAt else { return true }
+            let session = $0.value.session
+            expiredSessions[ObjectIdentifier(session)] = ExpiredSession(session)
+            return false
         }
     }
 
