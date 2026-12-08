@@ -150,6 +150,13 @@ public actor MSALNativeAuthMFAManager {
         }
     }
 
+    private struct RecentAuthSession {
+        let id: UUID
+        let registrationId: String
+        var state: AuthSessionState
+        var completedSession: WeakSession?
+    }
+
     /// Owns SAS protocol operations. Nonisolated access allows push parsing on the caller's actor
     /// before the non-Sendable payload is replaced with a normalized notification.
     private nonisolated let sasClient: any MSALNativeAuthSASClient
@@ -212,7 +219,7 @@ public actor MSALNativeAuthMFAManager {
 
     /// Authenticator-style five-entry memory cache. Completion does not refresh order or reinsert evicted entries.
     /// This is not durable replay protection; SAS owns terminal challenge validation.
-    private var recentAuthSessions: [(id: UUID, registrationId: String, state: AuthSessionState, completedSession: WeakSession?)] = []
+    private var recentAuthSessions: [RecentAuthSession] = []
 
     /// Use one shared manager for the hosting app's enrollment, APNs callbacks and session operations.
     /// This coordinates this process only, not other apps or extensions accessing the same storage.
@@ -1174,7 +1181,9 @@ public actor MSALNativeAuthMFAManager {
         if recentAuthSessions.count == 5 {
             recentAuthSessions.removeFirst()
         }
-        recentAuthSessions.append((guid, registrationId, .inProgress, nil))
+        recentAuthSessions.append(RecentAuthSession(
+            id: guid, registrationId: registrationId, state: .inProgress, completedSession: nil
+        ))
     }
 
     /// Returns cached state or loads it from storage, checking task cancellation before either path.
