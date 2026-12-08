@@ -85,9 +85,9 @@ public actor MSALNativeAuthMFAManager {
     }
 
     /// Coordinates one enrollment or token-change attempt with its asynchronous validation push.
-    /// Lives in memory; only token-change attempt markers are stored separately.
+    /// Lives only in memory; token-change attempt markers are not persisted.
     private struct DeviceTokenValidationState {
-        /// Identifies the live operation and, for token changes, its persisted attempt marker.
+        /// Identifies the live operation.
         let id: UUID
 
         /// Encoded APNs token captured when this attempt started, not necessarily the latest token.
@@ -148,7 +148,7 @@ public actor MSALNativeAuthMFAManager {
     /// before the non-Sendable payload is replaced with a normalized notification.
     private nonisolated let sasClient: any MSALNativeAuthSASClient
 
-    /// Persists registrations, APNs tokens, and pending token-change attempts, never decision history.
+    /// Persists registrations and global APNs token history, never token-change attempts or decision history.
     private let storage: any MSALNativeAuthMFAStoring
 
     /// Supplies device metadata for activation. A missing or blank value prevents a new activation request.

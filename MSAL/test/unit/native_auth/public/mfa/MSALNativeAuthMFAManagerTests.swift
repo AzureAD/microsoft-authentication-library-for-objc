@@ -69,7 +69,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         self.endpoint = endpoint
         self.account = account
         sas = MSALNativeAuthMFASASClientMock()
-        storage = MSALNativeAuthMFAStorageMock(MSALNativeAuthMFAStoredState(accounts: [account], currentToken: token))
+        storage = MSALNativeAuthMFAStorageMock(MSALNativeAuthMFAStoredState(accounts: [account], activatedToken: token))
         graph = MSALNativeAuthMFAGraphRequestFactoryMock(parameters: MSALTokenProviderParameters(
             authorityURL: try XCTUnwrap(URL(string: "https://login.example.test/tenant")),
             scopes: ["unit-test-graph-scope"],
@@ -121,6 +121,63 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(decoded.phoneAppDetailId, "registration-one")
         XCTAssertEqual(roundTrip, legacyRecord)
         XCTAssertNil(roundTrip["phoneAppDetailId"])
+    }
+
+    func testTokenStorage_whenDecodingOldSnapshot_shouldNotPromoteObservedTokenOrAttemptHistory() throws {
+        let account = try XCTUnwrap(self.account)
+        let accountJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(account))
+        let legacy: [String: Any] = [
+            "accounts": [accountJSON],
+            "currentToken": token,
+            "previousToken": "ambiguous-account-predecessor",
+            "tokenChangeAttempts": [account.phoneAppDetailId: ["id": UUID().uuidString, "token": "unconfirmed"]],
+            "completedSessionIds": ["old-decision"]
+        ]
+        let decoded = try JSONDecoder().decode(
+            MSALNativeAuthMFAStoredState.self, from: JSONSerialization.data(withJSONObject: legacy)
+        )
+        XCTAssertEqual(decoded.accounts, [account])
+        XCTAssertNil(decoded.activatedToken)
+        XCTAssertNil(decoded.previousToken)
+        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded)) as? [String: Any])
+        for key in ["currentToken", "previousToken", "tokenChangeAttempts", "completedSessionIds"] {
+            XCTAssertNil(encoded[key])
+        }
+    }
+
+    func testAccountRecord_whenLegacyTokenMissingOrNull_shouldDecodeEmptyToken() throws {
+        let account = try XCTUnwrap(self.account)
+        var accountJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(account)) as? [String: Any])
+        for missing in [true, false] {
+            if missing {
+                accountJSON.removeValue(forKey: "activatedToken")
+            } else {
+                accountJSON["activatedToken"] = NSNull()
+            }
+            let decoded = try JSONDecoder().decode(
+                MSALNativeAuthMFAAccountRecord.self, from: JSONSerialization.data(withJSONObject: accountJSON)
+            )
+            XCTAssertTrue(decoded.activatedToken.isEmpty)
+            XCTAssertEqual(decoded.phoneAppDetailId, account.phoneAppDetailId)
+        }
+    }
+
+    func testTokenStorage_whenDecodingGlobalHistory_shouldRequireNonemptyActivatedToken() throws {
+        for activatedToken in ["", token] {
+            let snapshot: [String: Any] = [
+                "accounts": [],
+                "activatedToken": activatedToken,
+                "previousToken": "previous"
+            ]
+            let decoded = try JSONDecoder().decode(
+                MSALNativeAuthMFAStoredState.self, from: JSONSerialization.data(withJSONObject: snapshot)
+            )
+            XCTAssertEqual(decoded.activatedToken, activatedToken.isEmpty ? nil : token)
+            XCTAssertEqual(decoded.previousToken, activatedToken.isEmpty ? nil : "previous")
+            let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded)) as? [String: Any])
+            XCTAssertEqual(encoded["activatedToken"] as? String, decoded.activatedToken)
+            XCTAssertEqual(encoded["previousToken"] as? String, decoded.previousToken)
+        }
     }
 
     func testRegisteredAuthMethods_whenStored_shouldProjectMetadataAndCacheSnapshot() async throws {
