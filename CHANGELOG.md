@@ -1,4 +1,5 @@
 #TBD
+* Use the registered lowercase `pop` JOSE `typ` for signed proof-of-possession access-token wrappers; the `Pop` authorization-scheme name remains unchanged.
 * Add experimental MFA internal error, Graph/SAS and storage contracts/models with fail-closed placeholders; preserve the public manager API as actor-based not-implemented stubs without orchestration, networking or persistence.
 * Align Native Auth receipt validation with IdentityCore's single ID-token representation; reject malformed supplied tokens before normalization and preserve validation before cache replacement.
 * Validate Native Auth responses against the original request targets before replacing cached accounts; expose terminal validation failures without retry or browser fallback.
