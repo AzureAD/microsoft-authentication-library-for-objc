@@ -1,6 +1,6 @@
 # QR and manual-code enrollment
 
-The host calls `registerAuthMethod(registrationParameters:)` with decoded QR content or a manual activation code and URL. A persisted APNs token is required first.
+The host calls `registerAuthMethod(registrationParameters:)` with decoded QR content or a manual activation code and URL. The manager uses the current in-memory APNs observation, falling back to the global activated token when no observation exists. If neither exists, enrollment fails with `isPushTokenMissing`.
 
 New enrollment validation pushes are accepted only while `ActivateNew` is in flight. After activation succeeds, validation that was already accepted gets up to one second to finish. This is a grace period for an HTTP response, not an extra window for receiving pushes.
 
@@ -140,6 +140,7 @@ sequenceDiagram
 - Overlapping enrollment is rejected while the current flow or accepted validation request remains active.
 - Another explicit call, with the same or different activation input, runs activation and validation again. The service may reject reuse of a code; no retry queue or automatic recovery is provided.
 - Known confirmation success is saved even if the caller cancels during confirmation. Local saving must succeed before returning a registration.
+- Saving a confirmed registration seeds the global activated token only if it is missing. Existing global activated and previous token values are preserved; enrollment does not queue a token update.
 - A lost confirmation response or failed local save can leave a remote method without local credentials. Starting fresh does not undo or reconcile that remote operation.
 - Legacy snapshots containing `pendingEnrollment` still decode, but the checkpoint is ignored and omitted on the next successful state write. No old activation or confirmation is resumed.
 - The one-second value follows the researched Authenticator QR flow. It is not a SAS protocol requirement or an APNs delivery guarantee.

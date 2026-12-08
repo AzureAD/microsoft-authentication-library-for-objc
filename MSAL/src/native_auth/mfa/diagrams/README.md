@@ -35,8 +35,8 @@ There is no public initializer or public adapter-selection API. This singleton c
 
 - `registeredAuthMethods` reads and caches the injected storage snapshot, checks cancellation and maps SDK failures through the operation error boundary. It does not contact a server or write storage.
 - The shared instance's SAS and Keychain dependencies remain fail-closed placeholders. Accessing `shared` does not load storage; a registration read through its default storage throws rather than fabricating an empty result.
-- `updatePushRegistration` saves the latest token and updates registrations sequentially through V2 validation. `handlePushNotification` handles token/enrollment-validation callbacks, authentication notifications, and unrelated notifications.
-- `registerAuthMethod` keeps activation and validation in memory, accepts new enrollment validation only while activation is in flight, and gives already-accepted validation a one-second grace period after activation returns. It confirms with the service before persisting the registration; late pushes cannot reopen enrollment.
+- `updatePushRegistration` remembers the latest observation in memory and updates registrations sequentially through V2 validation before advancing global token history. Confirmed account updates are retained in memory and saved best-effort. `handlePushNotification` handles token/enrollment-validation callbacks, authentication notifications, and unrelated notifications.
+- `registerAuthMethod` uses the current APNs observation or global activated fallback and seeds the global activated token only if missing when saving a confirmed registration. It keeps activation and validation in memory, accepts new enrollment validation only while activation is in flight, and gives already-accepted validation a one-second grace period after activation returns. It confirms with the service before persisting the registration; late pushes cannot reopen enrollment.
 - `pullPendingNotifications` discovers sessions through the injected SAS contract. `respond` submits approval or denial for an original session object and keeps completion history only in memory. `deleteAuthMethod` remains an explicit not-implemented stub; its API documentation describes a later layer, not implemented behavior here.
 - Validation callbacks retain their own operation correlation ID and log a link to the initiating operation. Callback cancellation becomes validation interruption for a still-active waiter, not an invented network failure. Unknown callback failures use a bounded internal category; provider errors remain untouched and unlogged.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
@@ -54,6 +54,8 @@ Keep these documents synchronized with the [manager implementation](../../public
 
 An on-demand polling pass checks equivalent wire queries once and finishes after the first positive discovery. It returns at most one session; it does not continue checking other accounts after finding that result. The SAS client determines request equivalence, and the manager also requires exact destination equality.
 
+Before grouping or discovery, `pendingAuthenticationAccount(_:activatedToken:)` projects protocol-specific token inputs using the persisted global activated token. The default projection leaves the account unchanged; the concrete legacy override belongs to a later layer. Discovery receives the global predecessor. The original stored account remains authoritative for identity, credentials, and details retrieval; polling never writes the projection back.
+
 Recognized no-work discovery results continue to the next query. A positive discovery whose details are protocol-classified as expired or use unsupported policy ends the pass with no session. This does not mean every account has no pending request. Other service errors, transport failures, cancellation, malformed responses, account/endpoint mismatches and storage failures remain errors. These polling-only rules do not suppress push or decision failures, add retries, or migrate usernames.
 
 Polling always groups equivalent queries and stops after the first positive discovery.
@@ -69,6 +71,8 @@ The manager asks its SAS client to resolve a destination for each new polling qu
 Complete Authenticator-shaped enhanced pushes can provide challenge details without an initial SAS `PhoneAppAuthentication` request. The SAS client validates the route, matches a local registration, checks supported policy and constructs any protocol-specific decision context. Incomplete data or an unmatched account falls back to the existing SAS lookup; unsupported policy does not silently become a weaker challenge. Polling still retrieves details from SAS.
 
 Nonempty enhanced-push fields always attempt projection. Clients without enhanced-push support return no projection and use the same SAS retrieval fallback as incomplete data or absent fields.
+
+New challenge retrieval uses the current APNs observation, with a lazy global activated fallback when no observation exists. A restarted manager has no prior in-memory observation and falls back to persisted global history.
 
 Push `expiration` is a Unix-seconds deadline, checked at issuance, duplicate reuse and response (`now >= expiration` is expired). SAS responses without an expiration retain an unknown deadline; the SDK invents no TTL, countdown or timer. Decisions are still server-validated, even before a known deadline.
 
@@ -88,6 +92,6 @@ This intentionally broadens the experimental `.denied` result: it now includes a
 
 The host can explicitly submit again after a thrown failure, but not a confirmed wrong-number denial still retained by the cache. This does not establish that SAS accepts a retry or a changed answer. An error can still hide an applied decision, so SAS remains responsible for rejecting invalid or already-terminal decisions.
 
-Decision history is never written to Keychain. A new manager starts with an empty cache. Older snapshots' `completedSessionIds` are ignored on decode and disappear on the next successful state write; there is no eager migration write. Registration credentials and token-change markers remain persisted.
+Decision history is never written to Keychain. A new manager starts with an empty cache. Older snapshots' `completedSessionIds` are ignored on decode and disappear on the next successful state write; there is no eager migration write. Registration credentials and the global activated/previous pair remain persisted; token-change attempts do not.
 
 The five-entry limit applies to duplicate metadata, not active session contexts. Existing object-identity and in-flight guards remain separate, so eviction never permits concurrent submission of a live session. Use one shared manager; this cache is not a cross-manager or cross-process lock. Host UI presentation deduplication remains the host's responsibility.

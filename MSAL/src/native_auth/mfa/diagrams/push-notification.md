@@ -30,7 +30,7 @@ sequenceDiagram
             alt Token-change validation
                 SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request (intended adapter operation)
                 SAS-->>SDK: Confirmed completion
-                SDK->>SDK: Persist confirmed account token and reconcile attempt marker
+                SDK->>SDK: Retain confirmed account token, save best-effort under live attempt guard
             else Enrollment validation accepted while activation is in flight
                 SDK->>SAS: PhoneAppValidateDeviceToken (intended adapter operation)
                 SAS-->>SDK: Validation metadata
@@ -42,7 +42,7 @@ sequenceDiagram
     end
 ```
 
-Malformed recognized payloads, failed state reads and invalid callback context throw rather than following a success arrow. An unrelated notification still passes cancellation/storage checks. A validation failure settles an active waiter with a failure; it is not an authentication session. Completed or mismatched callbacks are rejected, not treated as the in-flight duplicate case shown above. Token-change persistence is required, not best-effort; a failed write throws without reporting successful local completion.
+Malformed recognized payloads, failed state reads and invalid callback context throw rather than following a success arrow. An unrelated notification still passes cancellation/storage checks. A validation failure settles an active waiter with a failure; it is not an authentication session. Completed or mismatched callbacks are rejected, not treated as the in-flight duplicate case shown above. A confirmed account-token save is best-effort: failure logs a sanitized warning and retains the update in memory, without failing the callback solely for that write. Global-token publication belongs to the initiating update loop.
 
 See [enrollment](enrollment.md) for the activation-response boundary and grace period, and [token updates](token-update.md) for delayed completion after cancellation. Those initiating calls and the callback can resume independently; no completion order is promised.
 
@@ -61,7 +61,7 @@ sequenceDiagram
         SDK->>SDK: Refresh in-progress cache order
         SDK-->>App: Same session object, without refreshing its snapshot
     else No cached session
-        SDK->>SDK: Require stored currentToken
+        SDK->>SDK: Require current observation or global activated fallback
         opt Enhanced fields present
             SDK->>SDK: Project enhanced fields locally into a bound challenge when supported
         end
