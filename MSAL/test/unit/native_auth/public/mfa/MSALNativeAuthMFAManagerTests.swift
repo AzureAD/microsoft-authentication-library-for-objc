@@ -1105,6 +1105,69 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }.count, 1)
     }
 
+    func testUpdatePushRegistration_whenCallbackHostUntrusted_shouldRejectWithoutConsumingAttempt() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let account = try XCTUnwrap(self.account)
+        let routed = try XCTUnwrap(URL(string: "https://routed.example.test/validation"))
+        let unrelated = try XCTUnwrap(URL(string: "https://unrelated.example.test/validation"))
+        XCTAssertNotEqual(unrelated.host, account.endpoint.host)
+        XCTAssertNotEqual(unrelated.host, routed.host)
+        let matching = MSALNativeAuthSASValidationNotification(
+            guid: guid, endpoint: routed, scenario: .tokenChange, counter: 7, tenantId: account.tenantId,
+            replicationScope: account.replicationScope, routingHint: account.routingHint, countryCode: account.countryCode
+        )
+        let untrusted = MSALNativeAuthSASValidationNotification(
+            guid: matching.guid, endpoint: unrelated, scenario: matching.scenario, counter: matching.counter,
+            tenantId: matching.tenantId, replicationScope: matching.replicationScope,
+            routingHint: matching.routingHint, countryCode: matching.countryCode
+        )
+        let sut = try makeManager()
+        sas.state.withValue {
+            $0.token = .success("replacement-token")
+            $0.resolvedEndpoint = .success(routed)
+            $0.startTokenChange = .success(())
+            $0.completeTokenChange = .success(())
+            $0.notification = .success(.validation(untrusted))
+            $0.onStartTokenChange = { _ in
+                let beforePush = storage.state.snapshot
+                let attempt = try XCTUnwrap(beforePush.stored.tokenChangeAttempts?[account.phoneAppDetailId])
+
+                let error = await captureMFAOperationError { try await sut.handlePushNotification(payload: [:]) }
+
+                XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .untrustedEndpoint)
+                XCTAssertFalse(sas.state.snapshot.calls.contains {
+                    if case .completeTokenChange = $0 { return true }
+                    return false
+                })
+                let afterPush = storage.state.snapshot
+                XCTAssertEqual(afterPush.saveAttempts.count, beforePush.saveAttempts.count)
+                XCTAssertEqual(afterPush.stored.accounts.first?.activatedToken, account.activatedToken)
+                XCTAssertEqual(afterPush.stored.previousToken, beforePush.stored.previousToken)
+                XCTAssertEqual(afterPush.stored.tokenChangeAttempts?[account.phoneAppDetailId]?.id, attempt.id)
+                XCTAssertEqual(afterPush.stored.tokenChangeAttempts?[account.phoneAppDetailId]?.token, attempt.token)
+
+                sas.state.withValue { $0.notification = .success(.validation(matching)) }
+                let sessions = try await sut.handlePushNotification(payload: [:])
+                XCTAssertTrue(sessions.isEmpty)
+            }
+        }
+
+        try await sut.updatePushRegistration(deviceToken: Data([1]), apnsEnvironment: .sandbox)
+
+        XCTAssertEqual(storage.state.snapshot.stored.accounts.first?.activatedToken, "replacement-token")
+        XCTAssertEqual(storage.state.snapshot.stored.previousToken, account.activatedToken)
+        XCTAssertTrue(storage.state.snapshot.stored.tokenChangeAttempts?.isEmpty == true)
+        XCTAssertEqual(sas.state.snapshot.resolvedAccounts.count, 1)
+        XCTAssertEqual(sas.state.snapshot.calls, [
+            .deviceToken(Data([1]), .sandbox),
+            .startTokenChange(account.phoneAppDetailId, "replacement-token", .sandbox, routed),
+            .notification,
+            .notification,
+            .completeTokenChange(account.phoneAppDetailId, "replacement-token", 7, routed)
+        ])
+    }
+
     func testUpdatePushRegistration_whenV2EvidenceMissing_shouldRejectWithoutConsumingAttempt() async throws {
         let sas = try XCTUnwrap(self.sas)
         let account = try XCTUnwrap(self.account)
