@@ -59,6 +59,8 @@ The normal detail-processing arrows describe success; a thrown validation or ret
 
 Every account keeps the generation captured with the initial account snapshot. Replacement during an earlier account's lookup fails before resolving that stale account; replacement during its own lookup fails immediately after resolution, before query projection, grouping or discovery. Pass completion also releases contexts with known elapsed deadlines without changing recent-session bookkeeping or inventing deadlines for other sessions.
 
+When a query for one account returns another registration, the matched registration must also exist in the original snapshot with an unchanged generation before details are fetched. A registration added or replaced while discovery is suspended cannot accept that earlier discovery result.
+
 Only a recognized no-work discovery continues searching. Suppression applies narrowly to details of a positive pending result, not to transport/cancellation failures, malformed responses, identity mismatches or known local session-expiry failures. An empty result does not prove every account has no pending work.
 
 Polling does not supply enhanced-push fields. It may reuse a previously issued session; otherwise details come from SAS. The original stored account remains authoritative for challenge binding and details retrieval. Before grouping and discovery, the client can project the global activated token into the query account; the default projection leaves it unchanged. The manager passes global `previousToken` to discovery and requires a current observation or global activated fallback before retrieving a new challenge. Validated metadata remains in memory if its best-effort save fails.
