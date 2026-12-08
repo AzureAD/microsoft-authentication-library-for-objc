@@ -27,11 +27,14 @@ sequenceDiagram
         SDK->>SAS: PhoneAppAuthenticationResult (authenticationResult=2)
         SAS-->>SDK: Acknowledged denial
     end
-    SDK->>SDK: Mark existing recent-cache entry complete and remove live session
+    opt Context still owns the original session object
+        SDK->>SDK: Mark existing recent-cache entry complete and remove original session
+    end
+    SDK->>SDK: Release original reservation
     SDK-->>App: approved or denied
 ```
 
-These are success paths. Any failed prerequisite exits before the next arrow. The manager retains the challenge, account, token and endpoint captured for the original session; later routing changes do not redirect the decision. It reserves the session across the client call and rejects concurrent/reentrant responses.
+These are success paths. Any failed prerequisite exits before the next arrow. The manager retains the challenge, account, token and endpoint captured for the original session; later routing changes do not redirect the decision. A separate reservation keyed by challenge ID survives re-enrollment and expiry cleanup until the client call settles. A replacement object with the same ID cannot submit while that reservation exists. The original result is returned to its caller, but it cannot complete or remove a replacement context.
 
 Required matching numbers must contain 1-10 ASCII digits. Malformed required numbers fail locally before reservation or submission, permitting correction. Ordinary approval needs no matching number; denial bypasses number validation and sends no number-matching request. Never log the entered number.
 
@@ -57,14 +60,19 @@ sequenceDiagram
         SDK->>SAS: PhoneAppAuthenticationResult (authenticationResult=2)
     end
     SAS-->>SDK: Error or cancellation through the adapter
-    SDK->>SDK: Release reservation without marking completion
+    alt Service reports completedSession and context still owns original object
+        SDK->>SDK: Mark existing cache entry complete and remove original session
+    else Uncertain failure or original context replaced
+        SDK->>SDK: Leave completion history and replacement context unchanged
+    end
+    SDK->>SDK: Release original reservation
     SDK-->>App: Throw error without automatic retry
     Note over App,SAS: Remote outcome may be unknown
 ```
 
-If the client returns a confirmed decision, the manager completes the session even if cancellation occurred while awaiting that response; it does not perform a post-response cancellation check. The shared transport preserves a winning response through later cancellation, and the legacy client still validates its envelope and result before returning a decision. A new send checks cancellation before dispatch. If the client throws, the manager releases the in-flight guard without completing the session. SDK failures use the public MFA error boundary; Swift `CancellationError` propagates separately.
+If the client returns a confirmed decision, the manager returns it even if cancellation occurred while awaiting that response; it does not perform a post-response cancellation check. Local completion updates require the original session object still to own its context. The shared transport preserves a winning response through later cancellation, and the legacy client still validates its envelope and result before returning a decision. A new send checks cancellation before dispatch. A thrown `completedSession` retires only that original context and remains an `isInvalidChallenge` error. Other errors and thrown cancellation release the reservation without completing the session. SDK failures use the public MFA error boundary; Swift `CancellationError` propagates separately.
 
-An error permits another explicit local submission if the session remains valid, but does not guarantee SAS accepts it or that the earlier decision was unapplied.
+An uncertain error permits another explicit local submission if the session remains valid, but does not guarantee SAS accepts it or that the earlier decision was unapplied. A known closed or expired session cannot be retried.
 
 Recent-session history has five entries and is memory-only. Completion marks an existing entry without refreshing its order or reinserting an evicted entry. It never writes Keychain history; object-identity and in-flight guards remain separate from cache eviction. See [decision lifetime](README.md#authentication-decision-lifetime) for these limits.
 

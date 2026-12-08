@@ -33,6 +33,8 @@
 
 + (MSIDDevicePopManager *)test_initWithValidCacheConfig;
 
++ (MSIDDevicePopManager *)test_initWithValidCacheConfigWithEphemeralKeyGenerator;
+
 + (MSIDAssymetricKeyKeychainGenerator *)keyGeneratorWithConfig:(MSIDCacheConfig *)cacheConfig;
 
 @end
