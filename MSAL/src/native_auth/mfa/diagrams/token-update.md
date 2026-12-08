@@ -1,8 +1,6 @@
 # V2 push-token updates
 
-The host supplies each APNs token through `updatePushRegistration(deviceToken:apnsEnvironment:)` and forwards validation pushes through `handlePushNotification(payload:)`.
-
-After a successful start request, the manager waits for validation without a local 120-second deadline. This is a silent maintenance flow, not enrollment.
+`updatePushRegistration(deviceToken:apnsEnvironment:)` updates MFA registrations with the latest APNs push token received from iOS. The host forwards validation pushes through `handlePushNotification(payload:)`.
 
 ## Delayed validation succeeds
 
@@ -101,7 +99,7 @@ A later explicit call with the same global token can retry unconfirmed registrat
 
 If an early validation callback is already executing Complete when Start reports failure, the manager waits for that callback to settle before advancing. This preserves confirmed updates and prevents overlapping callback ownership or duplicate Complete requests.
 
-If Complete succeeds but the account save fails, the updated token remains in memory, a sanitized warning is logged, and that failure alone does not fail validation. A later successful snapshot write may persist it incidentally. Global-token writes and missing-value migration still surface storage errors; a simultaneous V2 error remains the first reported error. Enrollment/deletion persistence is not made best-effort. Failed writes may leave stale state after restart, without implying server rollback or adding a retry.
+If Complete succeeds but the account save fails, the updated token remains in memory, a sanitized warning is logged, and that failure alone does not fail validation. A later successful snapshot write may persist it incidentally. Global-token writes and missing-value migration still surface storage errors; a simultaneous V2 error remains the first reported error. Failed writes may leave stale state after restart, without implying server rollback or adding a retry.
 
 Cancellation stops additional requests instead of being collected as an ordinary account failure. A newer observation does not change the captured batch target. Successful Start without a push still waits indefinitely; it is not a reported failure.
 
@@ -151,15 +149,13 @@ B is not automatically queued. A later explicit call can attempt B after A settl
 
 ## Token lifetime and migration
 
-The reference is Authenticator revision `2c9f0510200ad25bc3cbfc49af5886dcc39b94bf`. This follows `MfaSdkRegistrationHandler`'s default-enabled sovereign-support branch: enrollment initializes per-account tokens; when a supplied token already equals the global activated token, missing historical account values migrate locally and nonempty stale values use V2. Missing/null account tokens decode as an empty internal sentinel without changing the clients' string-based wire contract.
+When a supplied token already equals the global activated token, missing historical account values migrate locally and nonempty stale values use V2. Missing/null account tokens decode as an empty internal sentinel without changing the clients' string-based wire contract.
 
-The latest observation is memory-only. The first read without an observation lazily caches the persisted global activated token, as Authenticator's `DeviceTokenManager` does. No-account callbacks rotate the global pair only when the token changes. Enrollment initializes a missing global token, but never overwrites an existing one. Completing each account changes only its account token; global history advances once after the V2 loop, before reporting aggregate failures. Cancellation before that boundary does not publish an unfinished batch, though delayed confirmed callbacks still update their account.
-
-Removing the last registration clears the global pair but retains any current in-memory observation. This selects the actual Authenticator host adapter's no-op current-token deletion, not `MfaSdkDefaultStore`'s memory clearing. A restarted manager cannot reconstruct an observation from the deleted global state.
+The latest observation is memory-only. The shared `currentDeviceToken` helper lazily caches the persisted global activated token when no observation exists; enrollment and session retrieval use this helper. No-account callbacks rotate the global pair only when the token changes. Completing each account changes only its account token; global history advances once after the V2 loop, before reporting aggregate failures. Cancellation before that boundary does not publish an unfinished batch, though delayed confirmed callbacks still update their account.
 
 Old `currentToken` was only an observation, not activation evidence; it is ignored on decode, even if it happens to equal every account's token. Old `tokenChangeAttempts` and decision markers are also ignored. The old account-order-dependent `previousToken` is retained only alongside a new `activatedToken`; otherwise it is discarded. No network call or eager write occurs during decoding. Confirmed accounts and legacy enrollment decoding remain compatible.
 
-MSAL keeps environment-qualified tokens distinct (`sb-apns2-` versus `apns2-`), a single-snapshot Keychain store, singleton process ownership, sequential single-account V2 and no automatic retries. These are explicit platform/backend boundaries, not byte-for-byte copying of Authenticator's host settings writes or V1/batching behavior. Legacy pending discovery uses global activated/previous through the client projection hook; EEID retains its per-account token and does not add the legacy previous-token wire field.
+The manager keeps encoded tokens distinct, including environment-qualified values (`sb-apns2-` versus `apns2-`), and uses singleton process ownership, sequential single-account V2 and no automatic retries. The shared instance uses legacy SAS and Keychain snapshot storage. Legacy pending discovery uses the global activated/previous pair through its query-account projection; EEID retains its per-account token and does not add the legacy previous-token wire field.
 
 ## Source references
 

@@ -34,6 +34,13 @@ There is no public initializer or public adapter-selection API. The shared insta
 
 ## Scope and conventions
 
+- `registeredAuthMethods` reads and caches the injected storage snapshot, checks cancellation and maps SDK failures through the operation error boundary. It does not contact a server or write storage.
+- The shared instance uses the concrete legacy SAS client and Keychain snapshot storage. Accessing `shared` does not load storage. A missing Keychain item yields an empty snapshot; access or decoding failures throw rather than fabricating an empty result.
+- `updatePushRegistration` remembers the latest observation in memory and updates registrations sequentially through V2 validation before advancing global token history. Confirmed account updates are retained in memory and saved best-effort; see [token storage boundaries](token-update.md#token-lifetime-and-migration). `handlePushNotification` handles token/enrollment-validation callbacks, authentication notifications, and unrelated notifications.
+- `registerAuthMethod` uses the current APNs observation or global activated fallback and seeds the global activated token only if missing when saving a confirmed registration. It keeps activation and validation in memory, accepts new enrollment validation only while activation is in flight, and gives already-accepted validation a one-second grace period after activation returns. It confirms with the service before persisting the registration; late pushes cannot reopen enrollment.
+- `pullPendingNotifications` discovers sessions through the injected SAS contract. `respond` submits approval or denial for an original session object and keeps completion history only in memory.
+- `deleteAuthMethod` uses the concrete Graph deletion request to validate provider token metadata and accept only HTTP 204 or 404, then invalidates sessions and removes local account state. Confirmed remote deletion permits local-cleanup-only retries on the same manager. Keychain persistence and shared HTTP execution are implemented here; tests retain request injection.
+- Removing the last registration clears global activated/previous token history while retaining the current in-memory observation. Removing one of several registrations preserves the global pair; token-change attempt markers are not persisted.
 - Validation callbacks retain their own operation correlation ID and log a link to the initiating operation. Callback cancellation becomes validation interruption for a still-active waiter, not an invented network failure. Unknown callback failures use a bounded internal category; provider errors remain untouched and unlogged.
 - Use `MSALNativeAuthMFAManager.shared` in production; public direct construction is no longer available. The singleton coordinates only one process. Tests retain internal dependency injection.
 - Response delivery and cancellation are arbitrated in the transport. A response winner is validated and its confirmed effects reconciled despite later cancellation; every subsequent network request still checks cancellation before dispatch. Invalid responses never establish success.
@@ -94,6 +101,8 @@ EEID additionally requires a nonblank `sasSessionId` to bind decisions; if it is
 EEID projects the explicit `isAppLockRequired` requirement (`yes`/`no` in fetched XML, `true`/`false` in enhanced pushes). Approval uses the manager's session-bound host verifier evidence to serialize `isAppLockUsed=yes`; absent or mismatched evidence cannot satisfy a required check. Denial skips verification and sends `no`. The default-enabled internal App Lock gate fails closed when disabled. Other unsupported policy restrictions and `authenticate=no` remain unchanged.
 
 Nonempty enhanced-push fields always attempt projection. Clients without enhanced-push support return no projection and use the same SAS retrieval fallback as incomplete data or absent fields.
+
+New challenge retrieval uses the current APNs observation, with a lazy global activated fallback when no observation exists. A restarted manager has no prior in-memory observation and falls back to persisted global history.
 
 Push `expiration` is a Unix-seconds deadline, checked at issuance, duplicate reuse and response (`now >= expiration` is expired). SAS responses without an expiration retain an unknown deadline; the SDK invents no TTL, countdown or timer. Decisions are still server-validated, even before a known deadline.
 
