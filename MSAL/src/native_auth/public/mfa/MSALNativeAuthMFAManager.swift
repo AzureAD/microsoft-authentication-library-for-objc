@@ -54,9 +54,9 @@ public actor MSALNativeAuthMFAManager {
     /// not merely when the push arrives. This is not a user's sign-in approval or denial.
     /// `ValidationCompletion` delivers this value, or a failure, to the initiating operation.
     private enum ValidationResult: Sendable {
-        /// Enrollment push validation succeeded and returned metadata plus its SAS endpoint.
+        /// Enrollment push validation succeeded and returned metadata, its SAS endpoint, and any supplied tenant ID.
         /// The waiting enrollment operation must still reconcile this metadata and confirm activation.
-        case enrollment(MSALNativeAuthSASValidationResult, URL)
+        case enrollment(MSALNativeAuthSASValidationResult, URL, tenantId: String?)
 
         /// SAS confirmed the device-token change; the in-memory account was updated and persistence attempted.
         case tokenUpdated
@@ -253,6 +253,7 @@ public actor MSALNativeAuthMFAManager {
     /// Confirmed account updates are retained in memory and saved best-effort.
     /// Reported account failures do not stop remaining accounts; the first failure is thrown after processing finishes.
     /// The global pair advances after V2 processing even when some or all accounts report failure.
+    /// If an initially empty account token fails V2, global publication is deferred so retries cannot skip validation.
     /// Cancellation stops additional requests without rolling back confirmed accounts.
     /// After reported failures, a later explicit call can retry unconfirmed registrations on the same manager.
     /// After a process restart, supply the latest APNs token again to start fresh updates for unconfirmed registrations.
@@ -436,7 +437,7 @@ public actor MSALNativeAuthMFAManager {
 
     /// Observes an APNs token and updates registrations sequentially using one immutable target.
     ///
-    /// The observation changes before conflict checks. Account failures are reported after advancing global history;
+    /// The observation changes before conflict checks. Global history advances unless an initially empty token fails V2;
     /// unsettled validation state can outlive cancellation, but not a reported request failure.
     /// - Parameters:
     ///   - data: Raw APNs device-token bytes.
@@ -472,6 +473,7 @@ public actor MSALNativeAuthMFAManager {
         }
 
         var firstFailure: Error?
+        var hasFailedEmptyAccountToken = false
         // For simplicity, we currently support one account per V2 validation cycle.
         // Unlike this implementation, Authenticator's SDK batches accounts with compatible routing.
         for account in accountsToUpdate {
@@ -483,13 +485,17 @@ public actor MSALNativeAuthMFAManager {
                 if error is CancellationError || Task.isCancelled {
                     throw CancellationError()
                 }
+                if account.activatedToken.isEmpty {
+                    hasFailedEmptyAccountToken = true
+                }
                 if firstFailure == nil {
                     firstFailure = error
                 }
             }
         }
 
-        if advancesGlobalToken {
+        // Retain the global mismatch so a failed empty account cannot become migration-eligible after restart.
+        if advancesGlobalToken && !hasFailedEmptyAccountToken {
             // Global publication is a workflow checkpoint, not proof that every account succeeded.
             var updatedState = try (cachedState ?? storage.load())
             updatedState.previousToken = oldActivatedToken
@@ -626,8 +632,13 @@ public actor MSALNativeAuthMFAManager {
             )
         }
 
-        guard case .enrollment(let validationResponse, let validationEndpoint) = try await waitForValidation(enrollmentId) else {
+        guard case .enrollment(let validationResponse, let validationEndpoint, let validationTenantId) =
+                try await waitForValidation(enrollmentId) else {
             throw Failure.unexpectedNotification
+        }
+
+        if let validationTenantId, validationTenantId != activation.tenantId {
+            throw Failure.invalidResponse
         }
 
         // SAS can leave the validation username empty; activation remains the identity source.
@@ -786,7 +797,7 @@ public actor MSALNativeAuthMFAManager {
                     token: pendingValidation.token,
                     endpoint: validationEndpoint
                 )
-                validationResult = .enrollment(validationResponse, validationEndpoint)
+                validationResult = .enrollment(validationResponse, validationEndpoint, tenantId: validationNotification.tenantId)
             }
 
             guard deviceTokenValidationState?.id == pendingValidation.id else {
