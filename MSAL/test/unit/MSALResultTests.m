@@ -227,7 +227,8 @@
     tokenResult.accessToken.accessToken = @"access_token";
     
     NSError *error = nil;
-    MSALResult *result = [MSALResult resultWithMSIDTokenResult:tokenResult authority:msalAuthority authScheme:[self generateAuthSchemePopInstance] popManager:[MSALDevicePopManagerUtil test_initWithValidCacheConfig] error:&error];
+    MSIDDevicePopManager *popManager = [MSALDevicePopManagerUtil test_initWithValidCacheConfigWithEphemeralKeyGenerator];
+    MSALResult *result = [MSALResult resultWithMSIDTokenResult:tokenResult authority:msalAuthority authScheme:[self generateAuthSchemePopInstance] popManager:popManager error:&error];
     
     XCTAssertNotNil(result);
     XCTAssertNil(error);
@@ -256,7 +257,7 @@
     MSIDAccessToken *emptyAccessToken = nil;
     tokenResult.accessToken = emptyAccessToken;
     error = nil;
-    result = [MSALResult resultWithMSIDTokenResult:tokenResult authority:msalAuthority authScheme:[self generateAuthSchemePopInstance] popManager:[MSALDevicePopManagerUtil test_initWithValidCacheConfig] error:&error];
+    result = [MSALResult resultWithMSIDTokenResult:tokenResult authority:msalAuthority authScheme:[self generateAuthSchemePopInstance] popManager:popManager error:&error];
     
     XCTAssertEqualObjects(result.accessToken, @"");
     XCTAssertEqualObjects(result.authorizationHeader, @"");
