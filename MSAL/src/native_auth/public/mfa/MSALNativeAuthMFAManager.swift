@@ -208,7 +208,7 @@ public actor MSALNativeAuthMFAManager {
 
     /// Authenticator-style five-entry memory cache. Completion does not refresh order or reinsert evicted entries.
     /// This is not durable replay protection; SAS owns terminal challenge validation.
-    private var recentAuthSessions: [(id: UUID, state: AuthSessionState, completedSession: WeakSession?)] = []
+    private var recentAuthSessions: [(id: UUID, registrationId: String, state: AuthSessionState, completedSession: WeakSession?)] = []
 
     /// Use one shared manager for the hosting app's enrollment, APNs callbacks and session operations.
     /// This coordinates this process only, not other apps or extensions accessing the same storage.
@@ -604,7 +604,7 @@ public actor MSALNativeAuthMFAManager {
     /// Requires a current observation or global activated fallback. Each call starts a new activation.
     /// An in-flight validation callback may outlive its waiter, but cannot confirm or persist an abandoned enrollment.
     /// Server-confirmed enrollment is persisted even if cancellation occurs while confirmation is in flight.
-    /// A confirmed replacement invalidates old sessions before saving; failed persistence leaves the old account unavailable in memory.
+    /// A confirmed replacement invalidates its old sessions and history before saving; failed persistence makes the old account unavailable.
     /// - Parameter parameters: Activation input interpreted by the configured SAS client.
     /// - Returns: The confirmed registration projected for the caller.
     /// - Throws: Invalid input, missing push registration, conflicting work, validation, network, storage, or cancellation errors.
@@ -696,6 +696,7 @@ public actor MSALNativeAuthMFAManager {
         // Confirmation supersedes old credentials even if persisting their replacement fails.
         registrationGenerations[account.phoneAppDetailId] = UUID()
         sessionContexts = sessionContexts.filter { $0.value.account.phoneAppDetailId != account.phoneAppDetailId }
+        recentAuthSessions.removeAll { $0.registrationId == account.phoneAppDetailId }
 
         // Persist a server-confirmed enrollment even if the UI was cancelled while the response arrived.
         var updatedState = try (cachedState ?? storage.load())
@@ -1050,7 +1051,7 @@ public actor MSALNativeAuthMFAManager {
     }
 
     /// Refreshes incomplete entries on delivery, but never refreshes completed entries or persists decision history.
-    private func rememberAuthSession(_ guid: UUID) {
+    private func rememberAuthSession(_ guid: UUID, registrationId: String) {
         guard !isCompletedAuthSession(guid) else {
             return
         }
@@ -1058,7 +1059,7 @@ public actor MSALNativeAuthMFAManager {
         if recentAuthSessions.count == 5 {
             recentAuthSessions.removeFirst()
         }
-        recentAuthSessions.append((guid, .inProgress, nil))
+        recentAuthSessions.append((guid, registrationId, .inProgress, nil))
     }
 
     /// Returns cached state or loads it from storage, checking task cancellation before either path.
@@ -1272,7 +1273,7 @@ public actor MSALNativeAuthMFAManager {
                     throw Failure.unknownAccount
                 }
 
-                rememberAuthSession(requestedSessionId)
+                rememberAuthSession(requestedSessionId, registrationId: existingContext.account.phoneAppDetailId)
                 return existingContext.session
             }
         }
@@ -1327,7 +1328,7 @@ public actor MSALNativeAuthMFAManager {
                 throw Failure.invalidResponse
             }
 
-            rememberAuthSession(sessionId)
+            rememberAuthSession(sessionId, registrationId: existingContext.account.phoneAppDetailId)
             return existingContext.session
         }
 
@@ -1391,7 +1392,7 @@ public actor MSALNativeAuthMFAManager {
             challenge: challenge,
             registrationGeneration: registrationGenerations[registrationId]
         )
-        rememberAuthSession(sessionId)
+        rememberAuthSession(sessionId, registrationId: matchingAccount.phoneAppDetailId)
         return session
     }
 
