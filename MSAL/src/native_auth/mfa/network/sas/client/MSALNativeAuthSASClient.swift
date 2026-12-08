@@ -136,6 +136,12 @@ internal protocol MSALNativeAuthSASClient: Sendable {
         account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL
     ) async throws
 
+    /// Projects protocol-specific polling token inputs without changing the stored account or challenge identity.
+    /// Legacy clients substitute the global activated token; other protocols retain their account token.
+    func pendingAuthenticationAccount(
+        _ account: MSALNativeAuthMFAAccountRecord, activatedToken: String?
+    ) -> MSALNativeAuthMFAAccountRecord
+
     /// Discovers pending authentication without treating discovery itself as an actionable challenge.
     /// - Parameters:
     ///   - account: Registration used to query SAS.
@@ -219,6 +225,12 @@ internal protocol MSALNativeAuthSASClient: Sendable {
 }
 
 internal extension MSALNativeAuthSASClient {
+    func pendingAuthenticationAccount(
+        _ account: MSALNativeAuthMFAAccountRecord, activatedToken: String?
+    ) -> MSALNativeAuthMFAAccountRecord {
+        account
+    }
+
     func canSharePendingAuthenticationQuery(
         _ account: MSALNativeAuthMFAAccountRecord, with other: MSALNativeAuthMFAAccountRecord
     ) -> Bool {
