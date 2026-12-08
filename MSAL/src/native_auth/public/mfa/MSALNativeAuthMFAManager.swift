@@ -283,7 +283,7 @@ public actor MSALNativeAuthMFAManager {
 
     /// Registers an account using decoded QR text or a manually entered activation code and URL.
     /// Throws if registration cannot be completed. QR payloads, secret keys, and device tokens are not included in the result.
-    /// Both input forms require a persisted APNs token; its absence produces `isPushTokenMissing`.
+    /// Both input forms require a current APNs observation or global activated token; absence produces `isPushTokenMissing`.
     /// Await `updatePushRegistration` with the latest token before starting enrollment.
     /// Validates and normalizes activation input, rejecting unsupported or unsafe input.
     /// Forward validation pushes through `handlePushNotification`, even while activation is in flight.
@@ -380,7 +380,8 @@ public actor MSALNativeAuthMFAManager {
     /// Retrieval and decisions remain available while token acquisition is pending. A target decision still submitting
     /// prevents Graph deletion; once DELETE is submitted, decisions for that registration are blocked until deletion finishes.
     /// Conflicting enrollment, token reconciliation or deletion is rejected without automatic retry.
-    /// Only the selected method is removed; other registrations, APNs state and the host OAuth cache remain.
+    /// Only the selected method is removed; other registrations and the host OAuth cache remain.
+    /// Removing the last registration clears global activated/previous tokens but retains the current in-memory observation.
     /// Token acquisition may present UI; the provider must marshal UI work to the main actor. Never log token requests/results.
     public func deleteAuthMethod(
         registrationId: String,
