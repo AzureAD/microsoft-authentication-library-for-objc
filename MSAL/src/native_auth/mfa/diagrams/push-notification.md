@@ -80,7 +80,7 @@ sequenceDiagram
 
 Unsupported policy and binding failures throw; they do not trigger a weaker fallback. Enhanced projection is an opt-in SAS contract whose default returns no projection. No concrete protocol-specific wire behavior is supplied here. A concurrent response cannot replace an issued context with conflicting identity or policy. Known expiration is checked at issuance and reuse without inventing a deadline or extending it on duplicate delivery.
 
-The handler never presents UI or submits approval/denial. Delivery or tapping a notification is not consent. The intended contract has the host interpret explicit actions and invoke `respond` separately, but that API remains an explicit not-implemented stub in this layer. Forwarding/awaiting this call does not extend iOS background execution or system callback deadlines. Active sessions are not persisted.
+The handler never presents UI or submits approval/denial. Delivery or tapping a notification is not consent. The host interprets explicit actions and invokes [`respond(authSession:action:)`](decision.md) separately with the original session object. Forwarding/awaiting this call does not extend iOS background execution or system callback deadlines. Active sessions are not persisted.
 
 ## Source references
 
