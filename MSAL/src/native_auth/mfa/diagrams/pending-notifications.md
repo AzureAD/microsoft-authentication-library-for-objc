@@ -60,7 +60,7 @@ Only a recognized no-work discovery continues searching. Suppression applies nar
 
 Polling does not supply enhanced-push fields. It may reuse a previously issued session; otherwise details come from SAS. The original stored account remains authoritative for challenge binding and details retrieval. Before grouping and discovery, the client can project the global activated token into the query account; the default projection leaves it unchanged. The manager passes global `previousToken` to discovery and requires a current observation or global activated fallback before retrieving a new challenge. Validated metadata remains in memory if its best-effort save fails.
 
-The host owns presentation. The intended contract requires the exact returned object for `respond`, but that API remains an explicit not-implemented stub here. No automatic polling, retry, UI presentation or decision occurs.
+The host owns presentation and invokes [`respond(authSession:action:)`](decision.md) separately with the exact returned session object. No automatic polling, retry, UI presentation or decision occurs.
 
 ## Source references
 

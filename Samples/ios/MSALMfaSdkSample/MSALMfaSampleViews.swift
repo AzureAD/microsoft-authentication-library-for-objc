@@ -46,7 +46,6 @@ struct MSALMfaSampleAccountsView: View
     @StateObject private var model: MSALMfaSampleModel
     @ObservedObject private var pushRegistration: MSALMfaSamplePushRegistration
     @State private var path: [MSALMfaSampleRoute] = []
-    @State private var challengeResponse: Task<Void, Never>?
     @State private var deletionCandidate: MSALMfaSampleRegistration?
 
     init(sdk: MSALNativeAuthMFAManager, pushRegistration: MSALMfaSamplePushRegistration)
@@ -88,7 +87,7 @@ struct MSALMfaSampleAccountsView: View
                 }
                 MSALMfaSampleAccountsContent(model: model, content: AnyView(accountsContent))
                 { id, approve, number in
-                    challengeResponse = model.respondToChallenge(id: id, approve: approve, number: number)
+                    model.respondToChallenge(id: id, approve: approve, number: number)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -209,6 +208,9 @@ struct MSALMfaSampleAccountsView: View
             case .noPendingChallenge: Text("No pending sign-in request.")
             case .approved: Text("Sign-in request approved.")
             case .denied: Text("Sign-in request denied.")
+            case .incorrectNumber:
+                Text("The number was incorrect. This sign-in request was denied.")
+                Button("Continue") { model.acknowledgeIncorrectNumber() }
             case .invalidNumber: Text("Enter 1-10 digits (0-9).")
             case .requestFailed: Text("Unable to retrieve sign-in requests. Pull down to check again.")
             case .decisionFailed(let message):
@@ -223,8 +225,6 @@ struct MSALMfaSampleAccountsView: View
 
     private func cancelChallenge()
     {
-        challengeResponse?.cancel()
-        challengeResponse = nil
         model.cancelChallengeFlow()
     }
 
