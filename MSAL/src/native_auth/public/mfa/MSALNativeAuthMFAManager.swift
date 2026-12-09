@@ -31,7 +31,7 @@ import Foundation
 // swiftlint:disable file_length
 /// Experimental MFA manager with local registration reads and APNs token-update orchestration.
 ///
-/// `registeredAuthMethods` projects and caches the injected storage snapshot, ignoring legacy enrollment checkpoints.
+/// `registeredAuthMethods` projects and caches the injected storage snapshot.
 /// Use `shared` instead of public construction. Its concrete storage and SAS dependencies remain fail-closed placeholders.
 /// `updatePushRegistration` and token-change validation through `handlePushNotification` use the injected dependencies.
 /// Enrollment, discovery, decisions, deletion, and authentication/enrollment notification processing remain fail-closed.
@@ -88,7 +88,7 @@ public actor MSALNativeAuthMFAManager {
     /// Coordinates one enrollment or token-change attempt with its asynchronous validation push.
     /// Lives only in memory; a restart does not resume validation callbacks.
     private struct DeviceTokenValidationState {
-        /// Identifies the live operation, not a persisted marker or a server correlation value.
+        /// Identifies the live operation, not a server correlation value.
         let id: UUID
 
         /// Encoded APNs token captured when this attempt started, not necessarily the latest token.
@@ -257,7 +257,7 @@ public actor MSALNativeAuthMFAManager {
     /// Cancellation stops additional requests without rolling back confirmed accounts.
     /// After reported failures, a later explicit call can retry unconfirmed registrations on the same manager.
     /// After a process restart, supply the latest APNs token again to start fresh updates for unconfirmed registrations.
-    /// No attempt marker is persisted. Live guards bind completion to the captured target and registration.
+    /// Live guards bind completion to the captured target and registration.
     /// Confirmed completion is reconciled best-effort even if the initiating task was cancelled.
     /// Keep forwarding validation pushes after cancellation: this manager retains an unsettled
     /// token-change state until its callback settles. Unrelated validation pushes do not fail that attempt.
@@ -279,15 +279,13 @@ public actor MSALNativeAuthMFAManager {
     /// Await `updatePushRegistration` with the latest token before starting enrollment.
     /// Validates and normalizes activation input, rejecting unsupported or unsafe input.
     /// Forward validation pushes through `handlePushNotification`, even while activation is in flight.
-    /// This legacy POC persists pending enrollment context while activation and push validation complete.
+    /// Pending enrollment context stays in memory while activation and push validation complete.
     /// Validates the expected account, then confirms with the service before saving the registration locally.
     /// Returns only after confirmation and local persistence succeed.
     /// A lost confirmation response or local save failure throws without returning a registration;
     /// the service may already have activated the method. Cancellation does not undo service calls.
     /// No automatic retry, status reconciliation or compensating deletion is provided.
-    /// Retrying the same activation input can resume a saved activation/validation; an unresolved activation or
-    /// confirmation outcome blocks replay. A fresh activation input is not recovery of the previous attempt.
-    /// A different activation input cannot replace a pending enrollment.
+    /// Enrollment does not resume a saved activation or validation after restart.
     public func registerAuthMethod(
         registrationParameters: MSALNativeAuthMFARegistrationParameters
     ) async throws -> MSALNativeAuthMFARegistrationResult {
@@ -708,8 +706,7 @@ public actor MSALNativeAuthMFAManager {
             return cachedState
         }
 
-        var storedState = try storage.load()
-        storedState.pendingEnrollment = nil
+        let storedState = try storage.load()
         cachedState = storedState
         return storedState
     }
@@ -717,11 +714,8 @@ public actor MSALNativeAuthMFAManager {
     /// Persists a complete state snapshot and replaces the in-memory cache only after the save succeeds.
     /// - Throws: The storage write error; the cached state is unchanged on failure.
     private func saveState(_ newState: MSALNativeAuthMFAStoredState) throws {
-        var persistedState = newState
-        // Retire legacy enrollment checkpoints on the next write without resuming their server operations.
-        persistedState.pendingEnrollment = nil
-        try storage.save(persistedState)
-        cachedState = persistedState
+        try storage.save(newState)
+        cachedState = newState
     }
 
     /// Rejects an identifier whose remote deletion is confirmed or whose deletion request is being submitted.
