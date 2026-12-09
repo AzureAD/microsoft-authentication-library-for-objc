@@ -142,7 +142,6 @@ sequenceDiagram
 - Known confirmation success is saved even if the caller cancels during confirmation. Local saving must succeed before returning a registration.
 - Saving a confirmed registration seeds the global activated token only if it is missing and no stored account still has an empty token after the registration is replaced or added. Otherwise the global token stays unset, so a later token update must validate those accounts through V2 rather than migrate them locally. Existing global activated and previous token values are preserved; enrollment does not queue a token update.
 - A lost confirmation response or failed local save can leave a remote method without local credentials. Starting fresh does not undo or reconcile that remote operation.
-- Legacy snapshots containing `pendingEnrollment` still decode, but the checkpoint is ignored and omitted on the next successful state write. No old activation or confirmation is resumed.
 - The one-second value follows the researched Authenticator QR flow. It is not a SAS protocol requirement or an APNs delivery guarantee.
 
 ## Source references
@@ -150,4 +149,4 @@ sequenceDiagram
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `enrollAccount`, `processNotification`, `waitForValidation`.
 - [Validation metadata](../network/sas/MSALNativeAuthSASValidationResult.swift): `username`, `accountName`, `groupKey`, `dosPreventer`.
 - [SAS operations](../network/sas/client/MSALNativeAuthSASClient.swift): `activate`, `validateDeviceToken`, `confirmActivation`.
-- [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): validation timing, fresh enrollment after failure/restart, final-save failure, cancellation, and legacy-checkpoint compatibility.
+- [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): validation timing, fresh enrollment after failure/restart, final-save failure, cancellation, and preservation of confirmed accounts and global token history.

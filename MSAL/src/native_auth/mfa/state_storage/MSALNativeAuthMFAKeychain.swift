@@ -43,7 +43,7 @@ internal struct MSALNativeAuthMFAKeychain: MSALNativeAuthMFAStoring {
     private var query: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "com.microsoft.msal.experimental.mfa.v2",
+            kSecAttrService as String: "com.microsoft.msal.mfa.v1",
             kSecAttrAccount as String: storageType.rawValue,
             kSecAttrSynchronizable as String: false
         ]

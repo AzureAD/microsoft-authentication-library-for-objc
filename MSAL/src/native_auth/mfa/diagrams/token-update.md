@@ -97,7 +97,7 @@ sequenceDiagram
     SDK-->>App: updatePushRegistration throws first account error
 ```
 
-A later explicit call with the same global token can retry unconfirmed registrations; already confirmed registrations are skipped. There is no automatic retry queue or durable attempt marker.
+A later explicit call with the same global token can retry unconfirmed registrations; already confirmed registrations are skipped. There is no automatic retry queue.
 
 If an early validation callback is already executing Complete when Start reports failure, the manager waits for that callback to settle before advancing. This preserves confirmed updates and prevents overlapping callback ownership or duplicate Complete requests.
 
@@ -155,7 +155,7 @@ When a supplied token already equals the global activated token, missing histori
 
 The latest observation is memory-only. The shared `currentDeviceToken` helper lazily caches the persisted global activated token when no observation exists; enrollment and session retrieval use this helper. No-account callbacks rotate the global pair only when the token changes. Completing each account changes only its account token; global history advances once after the V2 loop, before reporting aggregate failures, unless an initially empty account token failed V2. Cancellation before that boundary does not publish an unfinished batch, though delayed confirmed callbacks still update their account.
 
-Old `currentToken` was only an observation, not activation evidence; it is ignored on decode, even if it happens to equal every account's token. Old `tokenChangeAttempts` and decision markers are also ignored. The old account-order-dependent `previousToken` is retained only alongside a new `activatedToken`; otherwise it is discarded. No network call or eager write occurs during decoding. Confirmed accounts and legacy enrollment decoding remain compatible.
+The persisted predecessor is meaningful only alongside a nonempty global activated token.
 
 The manager keeps encoded tokens distinct, including environment-qualified values (`sb-apns2-` versus `apns2-`), and uses singleton process ownership, sequential single-account V2 and no automatic retries. The shared instance uses legacy SAS and Keychain snapshot storage. Legacy pending discovery uses the global activated/previous pair through its query-account projection; EEID retains its per-account token and does not add the legacy previous-token wire field.
 
