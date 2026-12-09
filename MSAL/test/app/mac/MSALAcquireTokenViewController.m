@@ -185,8 +185,7 @@ static NSString * const defaultScope = @"User.Read";
     MSALTestAppDPoPScheme *scheme = [result.authScheme isKindOfClass:MSALTestAppDPoPScheme.class]
         ? (MSALTestAppDPoPScheme *)result.authScheme : nil;
     self.displayedDPoPScheme = scheme;
-    NSString *resultText = scheme ? @"DPoP token acquisition completed. Type/key metadata validated." :
-        [NSString stringWithFormat:@"{\n\taccessToken = %@\n\texpiresOn = %@\n\ttenantId = %@\n\tuser = %@\n\tscopes = %@\n\tauthority = %@\n\tcorrelationId = %@\n}\nexecutionFlow: %@",
+    NSString *resultText = [NSString stringWithFormat:@"{\n\taccessToken = %@\n\texpiresOn = %@\n\ttenantId = %@\n\tuser = %@\n\tscopes = %@\n\tauthority = %@\n\tcorrelationId = %@\n}\nexecutionFlow: %@",
                             [result.accessToken msidTokenHash], result.expiresOn, result.tenantProfile.tenantId, result.account, result.scopes, result.authority,result.correlationId, executionFlow];
     
     [self.resultTextView setString:resultText];
@@ -199,8 +198,6 @@ static NSString * const defaultScope = @"User.Read";
     {
         if (!scheme.resourceValidationEnabled)
         {
-            [self.resultTextView setString:[self.resultTextView.string stringByAppendingString:
-                                           @"\nDPoP token acquisition completed. Resource validation disabled (Broker-only test)."]];
             return;
         }
         __weak typeof(self) weakSelf = self;

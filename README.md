@@ -209,7 +209,7 @@ We enthusiastically welcome contributions and feedback. You can clone the repo a
 
 ### Caller-key DPoP validation
 
-The existing iOS and macOS test apps include a test-only **DPoP** scheme selector. Set `dpopValidateResource` to `NO` in a profile for Broker-only acquisition: no resource URL is required, the returned token's type/key association is still validated, and no resource proof or additional API request is generated. The result view explicitly identifies this mode.
+The existing iOS and macOS test apps include a test-only **DPoP** scheme selector. Set `dpopValidateResource` to `NO` in a profile for Broker-only acquisition: no resource URL is required, the returned token's type/key association is still validated, and no resource proof or additional API request is generated. DPoP uses the same result details as Bearer and PoP, including the access-token hash and existing metadata.
 
 Resource validation remains enabled by default for existing profiles. Add `dpopRequestUrl` (an approved HTTPS API that validates DPoP) and optionally `dpopHttpMethod` (defaults to `GET`). The helper keeps the access token opaque and raw in `Authorization: DPoP <AT>` and signs a separate fresh `DPoP` proof JWT with `ath`, method, and normalized target URL. It never wraps the AT in a legacy SHR.
 

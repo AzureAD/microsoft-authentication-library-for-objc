@@ -757,8 +757,7 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
     MSALTestAppDPoPScheme *scheme = [result.authScheme isKindOfClass:MSALTestAppDPoPScheme.class]
         ? (MSALTestAppDPoPScheme *)result.authScheme : nil;
     self.displayedDPoPScheme = scheme;
-    NSString *resultText = scheme ? @"DPoP token acquisition completed. Type/key metadata validated." :
-        [NSString stringWithFormat:@"{\n\taccessToken = %@\n\texpiresOn = %@\n\ttenantId = %@\n\tuser = %@\n\tscopes = %@\n\tauthority = %@\n\tcorrelationId = %@\n} executionFlow: %@",
+    NSString *resultText = [NSString stringWithFormat:@"{\n\taccessToken = %@\n\texpiresOn = %@\n\ttenantId = %@\n\tuser = %@\n\tscopes = %@\n\tauthority = %@\n\tcorrelationId = %@\n} executionFlow: %@",
                             [result.accessToken msidTokenHash], result.expiresOn, result.tenantProfile.tenantId, result.account, result.scopes, result.authority,result.correlationId, executionFlow];
 
     [self.resultTextView setText:resultText];
@@ -766,8 +765,6 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
     {
         if (!scheme.resourceValidationEnabled)
         {
-            self.resultTextView.text = [self.resultTextView.text stringByAppendingString:
-                                       @"\nDPoP token acquisition completed. Resource validation disabled (Broker-only test)."];
             return;
         }
         __weak typeof(self) weakSelf = self;
