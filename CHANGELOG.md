@@ -1,5 +1,5 @@
 #TBD
-* Implement experimental MFA Keychain state storage with historical pending-enrollment snapshot decoding, independent of network clients.
+* Implement experimental MFA Keychain state storage using the isolated `com.microsoft.msal.mfa.v1` service, independent of network clients.
 * Use the registered lowercase `pop` JOSE `typ` for signed proof-of-possession access-token wrappers; the `Pop` authorization-scheme name remains unchanged.
 - Preserve sanitized experimental MFA validation failure causes and link callback diagnostics to initiating operation correlation IDs without changing public error classifiers.
 - Use `MSALNativeAuthMFAManager.shared` instead of public construction; preserve validated SAS response effects when response delivery wins cancellation.
