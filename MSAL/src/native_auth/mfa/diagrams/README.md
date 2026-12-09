@@ -116,7 +116,7 @@ The buffer is cleared on completion, failure or cancellation; recovery uses a bo
 
 After the final push-revalidation await, registration rechecks operation ownership and task cancellation before reporting success to the view. Navigating away does not roll back the confirmed SDK enrollment or the updated registration list, but it prevents the abandoned view task from initiating success navigation.
 
-Decision history is never written to Keychain. A new manager starts with an empty cache. Older snapshots' `completedSessionIds` are ignored on decode and disappear on the next successful state write; there is no eager migration write. Registration credentials and the global activated/previous pair remain persisted; token-change attempts do not.
+Decision history is never written to Keychain. A new manager starts with an empty cache. Registration credentials and the global activated/previous pair remain persisted; token-change attempts do not.
 
 The five-entry limit applies to duplicate metadata, not active session contexts. Existing object-identity and in-flight guards remain separate, so eviction never permits concurrent submission of a live session. Use one shared manager; this cache is not a cross-manager or cross-process lock. Host UI presentation deduplication remains the host's responsibility.
 
