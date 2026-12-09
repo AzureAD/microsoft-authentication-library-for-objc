@@ -31,7 +31,7 @@ import Foundation
 // swiftlint:disable file_length
 /// Experimental MFA manager with registration reads, token updates, enrollment, and session discovery.
 ///
-/// `registeredAuthMethods` projects and caches the injected storage snapshot, ignoring legacy enrollment checkpoints.
+/// `registeredAuthMethods` projects and caches the injected storage snapshot.
 /// Use `shared` instead of public construction. Its concrete storage and SAS dependencies remain fail-closed placeholders.
 /// Token updates, enrollment, pending-session discovery, and push processing use the injected dependencies.
 /// Decisions and deletion remain fail-closed.
@@ -88,7 +88,7 @@ public actor MSALNativeAuthMFAManager {
     /// Coordinates one enrollment or token-change attempt with its asynchronous validation push.
     /// Lives only in memory; a restart does not resume validation callbacks.
     private struct DeviceTokenValidationState {
-        /// Identifies the live operation, not a persisted marker or a server correlation value.
+        /// Identifies the live operation, not a server correlation value.
         let id: UUID
 
         /// Encoded APNs token captured when this attempt started, not necessarily the latest token.
@@ -257,7 +257,7 @@ public actor MSALNativeAuthMFAManager {
     /// Cancellation stops additional requests without rolling back confirmed accounts.
     /// After reported failures, a later explicit call can retry unconfirmed registrations on the same manager.
     /// After a process restart, supply the latest APNs token again to start fresh updates for unconfirmed registrations.
-    /// No attempt marker is persisted. Live guards bind completion to the captured target and registration.
+    /// Live guards bind completion to the captured target and registration.
     /// Confirmed completion is reconciled best-effort even if the initiating task was cancelled.
     /// Keep forwarding validation pushes after cancellation: this manager retains an unsettled
     /// token-change state until its callback settles. Unrelated validation pushes do not fail that attempt.
@@ -943,8 +943,7 @@ public actor MSALNativeAuthMFAManager {
             return cachedState
         }
 
-        var storedState = try storage.load()
-        storedState.pendingEnrollment = nil
+        let storedState = try storage.load()
         cachedState = storedState
         return storedState
     }
@@ -952,11 +951,8 @@ public actor MSALNativeAuthMFAManager {
     /// Persists a complete state snapshot and replaces the in-memory cache only after the save succeeds.
     /// - Throws: The storage write error; the cached state is unchanged on failure.
     private func saveState(_ newState: MSALNativeAuthMFAStoredState) throws {
-        var persistedState = newState
-        // Retire legacy enrollment checkpoints on the next write without resuming their server operations.
-        persistedState.pendingEnrollment = nil
-        try storage.save(persistedState)
-        cachedState = persistedState
+        try storage.save(newState)
+        cachedState = newState
     }
 
     /// Retains validated metadata in memory even when the reference's best-effort persistence fails.
