@@ -72,7 +72,7 @@ sequenceDiagram
 
 After a successful request return, local cleanup deliberately bypasses cancellation checks. If the request instead throws cancellation, the remote outcome can be unknown; there is no automatic retry or rollback. A host-initiated retry may reconcile HTTP 404 once concrete Graph networking is supplied. The local-cleanup-only retry requires the same manager and a still-stored account; remote-deletion markers are not durable.
 
-Other registrations, recent-session decision history, and the host OAuth cache remain untouched. Removing the last account clears global activated/previous tokens but retains the current in-memory observation; removing one of several accounts preserves the global pair. No token-change attempt marker is persisted. The legacy SAS placeholder's invalidation method is a no-op because it owns no routing state.
+Other registrations, recent-session decision history, and the host OAuth cache remain untouched. Removing the last account clears global activated/previous tokens but retains the current in-memory observation; removing one of several accounts preserves the global pair. The legacy SAS placeholder's invalidation method is a no-op because it owns no routing state.
 
 ## Source references
 
