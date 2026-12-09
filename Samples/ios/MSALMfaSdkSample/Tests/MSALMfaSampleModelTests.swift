@@ -1,0 +1,309 @@
+//------------------------------------------------------------------------------
+//
+// Copyright (c) Microsoft Corporation.
+// All rights reserved.
+//
+// This code is licensed under the MIT License.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files(the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and / or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions :
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
+//
+//------------------------------------------------------------------------------
+
+import XCTest
+@testable import MSAL
+@testable import MSALMfaSdkSample
+
+final class MSALMfaSampleModelTests: XCTestCase
+{
+    private enum Failure: Error { case detailsLookup }
+
+    @MainActor
+    private final class Gate<Value: Sendable>
+    {
+        let entered = XCTestExpectation(description: "Operation suspended")
+        private var continuation: CheckedContinuation<Value, Never>?
+
+        func wait() async -> Value
+        {
+            await withCheckedContinuation
+            {
+                continuation = $0
+                entered.fulfill()
+            }
+        }
+
+        func resume(_ value: Value)
+        {
+            let pending = continuation
+            continuation = nil
+            XCTAssertNotNil(pending)
+            pending?.resume(returning: value)
+        }
+    }
+
+    @MainActor
+    func testFailedOverlappingPush_discoversOnceAfterConfirmationWithoutReplayingPayload() async
+    {
+        for failureBeforeConfirmation in [false, true]
+        {
+            let activation = Gate<MSALNativeAuthMFARegistrationResult>()
+            let details = Gate<Void>()
+            let replacement = session()
+            var pushCalls = 0
+            var discoveries = 0
+            let model = makeModel(
+                loadChallenges: { discoveries += 1; return [replacement] },
+                handlePush: { _ in
+                    pushCalls += 1
+                    await details.wait()
+                    throw Failure.detailsLookup
+                },
+                activate: { _ in await activation.wait() }
+            )
+            let registration = Task { await model.registerQRCode("replacement") }
+            await fulfillment(of: [activation.entered], timeout: 2)
+            let push = Task { await model.processPush(["unclassified": "payload"]) }
+            await fulfillment(of: [details.entered], timeout: 2)
+            if failureBeforeConfirmation
+            {
+                details.resume(())
+                let handled = await push.value
+                XCTAssertFalse(handled)
+            }
+            activation.resume(result())
+            let registered = await registration.value
+            XCTAssertTrue(registered)
+            if !failureBeforeConfirmation
+            {
+                details.resume(())
+                let handled = await push.value
+                XCTAssertFalse(handled)
+            }
+            XCTAssertEqual(pushCalls, 1)
+            XCTAssertEqual(discoveries, 1)
+            XCTAssertTrue(model.challengePrompt?.session === replacement)
+        }
+    }
+
+    @MainActor
+    func testRecoverySnapshot_closesBufferButStillQueuesIncomingSessions() async
+    {
+        let activation = Gate<MSALNativeAuthMFARegistrationResult>()
+        let recovery = Gate<Void>()
+        let recovered = session()
+        let unrelated = session(registrationId: "unrelated", guid: UUID().uuidString)
+        var pushCalls = 0
+        var discoveries = 0
+        let model = makeModel(
+            loadChallenges: { discoveries += 1; return [] },
+            handlePush: { _ in
+                pushCalls += 1
+                let call = pushCalls
+                if call == 17 { await recovery.wait() }
+                return (18...34).contains(call) ? [unrelated] : [recovered]
+            },
+            activate: { _ in await activation.wait() }
+        )
+        let registration = Task { await model.registerQRCode("replacement") }
+        await fulfillment(of: [activation.entered], timeout: 2)
+        for _ in 0..<16
+        {
+            let handled = await model.processPush([:])
+            XCTAssertTrue(handled)
+        }
+        activation.resume(result())
+        await fulfillment(of: [recovery.entered], timeout: 2)
+        for _ in 0..<17
+        {
+            let handled = await model.processPush([:])
+            XCTAssertTrue(handled)
+        }
+        XCTAssertNil(model.serviceFailure)
+        recovery.resume(())
+        let registered = await registration.value
+        XCTAssertTrue(registered)
+        XCTAssertEqual(pushCalls, 49)
+        XCTAssertEqual(discoveries, 1)
+        XCTAssertNil(model.serviceFailure)
+        XCTAssertTrue(model.challengePrompt?.session === unrelated)
+        model.dismissChallenge()
+        XCTAssertTrue(model.challengePrompt?.session === recovered)
+    }
+
+    @MainActor
+    func testCancelledConfirmation_reconcilesGenerationWithoutNavigationOrRecovery() async throws
+    {
+        let activation = Gate<MSALNativeAuthMFARegistrationResult>()
+        let original = session(numberMatching: true)
+        let replacement = session()
+        let unrelated = session(registrationId: "unrelated", guid: UUID().uuidString)
+        var discoveries = 0
+        var pushCalls = 0
+        let model = makeModel(
+            loadChallenges: { discoveries += 1; return [] },
+            handlePush: { _ in pushCalls += 1; return [] },
+            activate: { _ in await activation.wait() }
+        )
+        model.receivePushSessions([original])
+        let prompt = try XCTUnwrap(model.challengePrompt)
+        let decision = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: "42"))
+        await decision.value
+        XCTAssertEqual(model.challengeStatus, .incorrectNumber)
+        model.receivePushSessions([unrelated])
+
+        let registration = Task { await model.registerQRCode("replacement") }
+        await fulfillment(of: [activation.entered], timeout: 2)
+        model.cancelRegistration()
+        registration.cancel()
+        activation.resume(result(name: "Confirmed after navigation"))
+        let registered = await registration.value
+        XCTAssertFalse(registered)
+        XCTAssertEqual(model.registrations.map(\.name), ["Confirmed after navigation"])
+        XCTAssertEqual(discoveries, 0)
+        XCTAssertEqual(pushCalls, 0)
+        model.receivePushSessions([replacement])
+        XCTAssertNil(model.challengePrompt)
+        XCTAssertEqual(model.challengeStatus, .incorrectNumber)
+        model.acknowledgeIncorrectNumber()
+        XCTAssertTrue(model.challengePrompt?.session === unrelated)
+        model.dismissChallenge()
+        XCTAssertTrue(model.challengePrompt?.session === replacement)
+    }
+
+    @MainActor
+    func testNewerRegistration_supersedesLateConfirmedResult() async
+    {
+        for newerFinishesFirst in [false, true]
+        {
+            let olderActivation = Gate<MSALNativeAuthMFARegistrationResult>()
+            let newerActivation = Gate<MSALNativeAuthMFARegistrationResult>()
+            let current = session()
+            var activations = 0
+            var discoveries = 0
+            let model = makeModel(
+                loadChallenges: { discoveries += 1; return [current] },
+                activate: { _ in
+                    activations += 1
+                    if activations == 1 { return await olderActivation.wait() }
+                    return await newerActivation.wait()
+                }
+            )
+            let older = Task { await model.registerQRCode("older") }
+            await fulfillment(of: [olderActivation.entered], timeout: 2)
+            model.cancelRegistration()
+            let newer = Task { await model.registerQRCode("newer") }
+            await fulfillment(of: [newerActivation.entered], timeout: 2)
+            if !newerFinishesFirst
+            {
+                olderActivation.resume(result(name: "Older"))
+                let abandoned = await older.value
+                XCTAssertFalse(abandoned)
+                XCTAssertEqual(model.registrations.map(\.name), ["Older"])
+            }
+            newerActivation.resume(result(name: "Newer"))
+            let registered = await newer.value
+            XCTAssertTrue(registered)
+            XCTAssertTrue(model.challengePrompt?.session === current)
+            if newerFinishesFirst
+            {
+                olderActivation.resume(result(name: "Older"))
+                let abandoned = await older.value
+                XCTAssertFalse(abandoned)
+            }
+            XCTAssertEqual(model.registrations.map(\.name), ["Newer"])
+            XCTAssertTrue(model.challengePrompt?.session === current)
+            XCTAssertEqual(discoveries, 1)
+        }
+    }
+
+    @MainActor
+    func testFailedNewerAttempt_doesNotSuppressOlderConfirmation() async
+    {
+        let olderActivation = Gate<MSALNativeAuthMFARegistrationResult>()
+        var activations = 0
+        let model = makeModel(activate: { _ in
+            activations += 1
+            if activations == 1 { return await olderActivation.wait() }
+            throw Failure.detailsLookup
+        })
+        let older = Task { await model.registerQRCode("older") }
+        await fulfillment(of: [olderActivation.entered], timeout: 2)
+        model.cancelRegistration()
+        let failed = await model.registerQRCode("newer")
+        XCTAssertFalse(failed)
+        olderActivation.resume(result(name: "Confirmed older request"))
+        let abandoned = await older.value
+        XCTAssertFalse(abandoned)
+        XCTAssertEqual(model.registrations.map(\.name), ["Confirmed older request"])
+    }
+
+    @MainActor
+    func testCancellationDuringFinalDiscovery_keepsConfirmedAccountWithoutSuccessNavigation() async
+    {
+        let discovery = Gate<[MSALNativeAuthMFAAuthSession]>()
+        let model = makeModel(loadChallenges: { await discovery.wait() })
+        let registration = Task { await model.registerQRCode("replacement") }
+        await fulfillment(of: [discovery.entered], timeout: 2)
+        model.cancelRegistration()
+        registration.cancel()
+        discovery.resume([session()])
+        let registered = await registration.value
+        XCTAssertFalse(registered)
+        XCTAssertEqual(model.registrations.map(\.id), ["registration"])
+        XCTAssertNil(model.challengePrompt)
+    }
+
+    @MainActor
+    private func makeModel(
+        loadChallenges: @escaping () async throws -> [MSALNativeAuthMFAAuthSession] = { [] },
+        handlePush: @escaping ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },
+        activate: ((MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult)? = nil
+    ) -> MSALMfaSampleModel
+    {
+        let confirmed = result()
+        let model = MSALMfaSampleModel(
+            registerForPush: { .init(deviceToken: Data([1]), environment: .sandbox) },
+            loadChallenges: loadChallenges,
+            handlePush: handlePush,
+            respond: { _, _, _ in .denied },
+            activate: activate ?? { _ in confirmed }
+        )
+        model.setApplicationActive(true)
+        return model
+    }
+
+    private func session(
+        registrationId: String = "registration",
+        guid: String = "abcdefab-cdef-abcd-efab-cdefabcdefab",
+        numberMatching: Bool = false
+    ) -> MSALNativeAuthMFAAuthSession
+    {
+        MSALNativeAuthMFAAuthSession(
+            guid: guid, registrationId: registrationId, accountName: "Account",
+            username: "account@example.test", requiresNumberMatching: numberMatching
+        )
+    }
+
+    private func result(name: String = "Confirmed") -> MSALNativeAuthMFARegistrationResult
+    {
+        MSALNativeAuthMFARegistrationResult(
+            registrationId: "registration", accountName: name, username: "account@example.test"
+        )
+    }
+}
