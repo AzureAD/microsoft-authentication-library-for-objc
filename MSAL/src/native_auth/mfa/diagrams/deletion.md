@@ -2,14 +2,15 @@
 
 `deleteAuthMethod(registrationId:tokenProvider:)` orchestrates remote deletion before removing SDK-owned local account state. The host supplies an `MSALTokenProvider`; the manager does not store its returned OAuth token with MFA credentials.
 
-This layer implements the manager workflow and concrete Keychain persistence, not Graph networking. The default `MSALNativeAuthMFAGraphDeletionRequest(account:)` and its send methods throw `networkUnavailable`. The sequences below require an injected Graph request implementation, as used by the manager tests. With usable storage but the default Graph factory, deletion throws before invoking the host token provider.
+This layer implements the manager workflow, concrete Graph deletion and Keychain persistence. The default `MSALNativeAuthMFAGraphDeletionRequest(account:)` prepares commercial-cloud token requirements and a validated Graph destination. Tests can inject a request implementation; the default path no longer requires one.
 
 ```mermaid
 sequenceDiagram
     participant App
     participant SDK as MFA Manager
     participant Provider as Host token provider
-    participant Request as Injected Graph deletion request
+    participant Request as Graph deletion request
+    participant Graph as Microsoft Graph
     participant Storage as SDK Keychain storage
 
     App->>SDK: deleteAuthMethod(registrationId, tokenProvider)
@@ -25,7 +26,11 @@ sequenceDiagram
         SDK->>SDK: Check cancellation, validation/token-update guards and target decision reservations
         SDK->>SDK: Recheck registration generation and mark deletion submitting
         SDK->>Request: send(tokenResult:)
-        Request-->>SDK: Return successfully (remote deletion confirmed by request contract)
+        Request->>Request: Validate token metadata and destination
+        Request->>Graph: DELETE selected authentication method
+        Graph-->>Request: HTTP 204 or 404
+        Request->>Request: Validate status and arbitrate callback against cancellation
+        Request-->>SDK: Return successfully (accepted response won arbitration)
         SDK->>SDK: Remember remote deletion and change registration generation
     end
     SDK->>SDK: Remove sessions for the registration
@@ -41,7 +46,7 @@ sequenceDiagram
     end
 ```
 
-The main sequence assumes successful prerequisites and an injected request honoring the Graph contract. The public contract calls for commercial-cloud deletion, delegated Graph token requirements including essential `ngcmfa`, identity/authority/expiry/Bearer/scope validation, and acceptance of HTTP 204 or 404. Those checks and HTTP execution are responsibilities of the later networking implementation, not behavior supplied by this layer's placeholder. The manager treats a successful `send(tokenResult:)` return as confirmation.
+The main sequence assumes successful prerequisites and an accepted Graph response. The request supplies delegated `UserAuthenticationMethod.ReadWrite` scope and essential `ngcmfa` claims requirements. Before sending, it validates tenant/object ID, HTTPS authority host, nonempty bounded token text without whitespace/control characters, expiry, Bearer scheme, delegated scope and the Graph destination. A login hint is not identity proof. Only HTTP 204 or 404 confirms deletion; other responses fail without removing local credentials. The request uses shared HTTP execution without automatic retries or redirects.
 
 Deletion sends no SAS request: network deletion belongs to the Graph request only. `invalidateEndpoints(for:)` is a local adapter cache operation, shown as an SDK self-call; this layer's legacy placeholder has no routing state and performs no work.
 
@@ -70,14 +75,15 @@ sequenceDiagram
     SDK-->>App: Return successfully
 ```
 
-After a successful request return, local cleanup deliberately bypasses cancellation checks. If the request instead throws cancellation, the remote outcome can be unknown; there is no automatic retry or rollback. A host-initiated retry may reconcile HTTP 404 once concrete Graph networking is supplied. The local-cleanup-only retry requires the same manager and a still-stored account; remote-deletion markers are not durable.
+The shared HTTP operation arbitrates its serialized callback and cancellation under one lock, delivering at most one completion. If an accepted response wins, later cancellation does not replace it, and local cleanup deliberately bypasses cancellation checks. If cancellation wins first, a later response cannot become success and the remote outcome may be unknown; there is no automatic retry or rollback. Sending DELETE alone is not confirmation. A host-initiated retry may reconcile HTTP 404. The local-cleanup-only retry requires the same manager and a still-stored account; remote-deletion markers are not durable.
 
 Other registrations, recent-session decision history, and the host OAuth cache remain untouched. Removing the last account clears global activated/previous tokens but retains the current in-memory observation; removing one of several accounts preserves the global pair. The legacy SAS placeholder's invalidation method is a no-op because it owns no routing state.
 
 ## Source references
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `deleteAuthMethod`, `deleteRegistration`, `removeDeletedRegistrationLocally`, `ensureRegistrationAvailable`, and `withErrorMapping`.
-- [Graph request abstraction and placeholder](../network/graph/MSALNativeAuthMFAGraphDeletionRequest.swift): injected token parameters and fail-closed initialization/send methods.
+- [Graph deletion request](../network/graph/MSALNativeAuthMFAGraphDeletionRequest.swift): token requirements, metadata validation and HTTP execution.
+- [Shared HTTP execution](../network/MSALNativeAuthMFAHttpRequest.swift): serialized response/cancellation arbitration and non-retrying transport.
 - [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift): `invalidateEndpoints(for:)`.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): deletion, provider-error, local-cleanup retry, and session-race cases.
 - [Injected Graph request mock](../../../../test/unit/native_auth/mock/MSALNativeAuthMFAGraphDeletionRequestMock.swift).
