@@ -41,3 +41,14 @@ internal struct MSALNativeAuthSASValidationResult: Codable, Sendable {
     /// Opaque SAS anti-abuse value retained for subsequent requests.
     let dosPreventer: String
 }
+
+internal extension MSALNativeAuthSASValidationResult {
+    init(xml: MSALNativeAuthMFAXml) throws {
+        let accountName = try xml.value("accountName")
+        guard !accountName.isEmpty else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+        self.init(
+            username: try xml.value("username"), accountName: accountName,
+            groupKey: try xml.optionalValue("groupKey") ?? "", dosPreventer: try xml.value("dosPreventer")
+        )
+    }
+}

@@ -44,10 +44,40 @@ internal struct MSALNativeAuthSASActivationResult: Codable, Sendable {
     let objectId: String
     /// Bundle identity returned by EEID; absent for legacy registrations.
     var bundleId: String?
-    /// Optional initial routing metadata, retained when later EEID responses omit it.
+    /// Optional server routing metadata; absent or empty XML fields remain nil.
     var replicationScope: String?
-    /// Optional initial routing hint.
     var routingHint: String?
-    /// Optional initial routing country code.
     var countryCode: String?
+
+    init(
+        username: String, secret: String, confirmationCode: String, tenantId: String, objectId: String,
+        bundleId: String? = nil, replicationScope: String? = nil, routingHint: String? = nil, countryCode: String? = nil
+    ) {
+        self.username = username
+        self.secret = secret
+        self.confirmationCode = confirmationCode
+        self.tenantId = tenantId
+        self.objectId = objectId
+        self.bundleId = bundleId
+        self.replicationScope = replicationScope
+        self.routingHint = routingHint
+        self.countryCode = countryCode
+    }
+
+    init(xml: MSALNativeAuthMFAXml) throws {
+        let username = try xml.value("Username")
+        let secret = try xml.value("OathTokenSecretKey")
+        let confirmationCode = try xml.value("ConfirmationCode")
+        let tenantId = try xml.value("TenantId")
+        let objectId = try xml.value("AzureObjectId")
+        guard [username, secret, confirmationCode, tenantId, objectId].allSatisfy({ !$0.isEmpty }) else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
+        self.init(
+            username: username, secret: secret, confirmationCode: confirmationCode, tenantId: tenantId, objectId: objectId,
+            replicationScope: try xml.optionalValue("ReplicationScope").flatMap { $0.isEmpty ? nil : $0 },
+            routingHint: try xml.optionalValue("RoutingHint").flatMap { $0.isEmpty ? nil : $0 },
+            countryCode: try xml.optionalValue("CountryCode").flatMap { $0.isEmpty ? nil : $0 }
+        )
+    }
 }

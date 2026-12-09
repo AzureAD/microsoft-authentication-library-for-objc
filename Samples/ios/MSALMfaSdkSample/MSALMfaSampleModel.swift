@@ -151,8 +151,12 @@ final class MSALMfaSampleModel: ObservableObject
     private var receivedSessions: Set<ChallengeKey> = []
     private var submittedSessions: Set<ChallengeKey> = []
     private var registrationGenerations: [String: UUID] = [:]
+    private var registrationRequestSequence = 0
+    private var confirmedRegistrationRequests: [String: Int] = [:]
     private var enrollmentPushes: [(payload: [AnyHashable: Any], registrationIds: Set<String>)] = []
+    private var enrollmentPushBufferOwner: UUID?
     private var deletionRevision = 0
+    private var registrationDeletionRevisions: [String: Int] = [:]
     private let handlePush: ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession]
     private let loadRegistrations: () async throws -> [MSALNativeAuthMFARegistrationResult]
     private var activeOperation: UUID?
@@ -258,13 +262,16 @@ final class MSALMfaSampleModel: ObservableObject
         deletionFailure = nil
         registrationRevision += 1
         deletionRevision += 1
+        registrationDeletionRevisions[id] = deletionRevision
         defer
         {
             deletingRegistrationId = nil
             registrationRevision += 1
             deletionRevision += 1
+            registrationDeletionRevisions[id] = deletionRevision
             // Even a failed save can follow remote success. Clear this registration's stale prompts and keys only.
             invalidateRegistrationChallenges(id)
+            presentNextPush()
         }
         do
         {
@@ -339,6 +346,13 @@ final class MSALMfaSampleModel: ObservableObject
     {
         isAcquiringDeletionToken = false
         stopDeletionChallengeRefresh()
+        if let prompt = challengePrompt,
+           prompt.key.registrationId != deletingRegistrationId,
+           !submittedSessions.contains(prompt.key),
+           !queuedSessions.contains(where: { $0.key == prompt.key })
+        {
+            queuedSessions.insert(prompt, at: 0)
+        }
         challengePrompt = nil
         // The token response can arrive before the approval HTTP response. Do not start deletion until both finish.
         if let response = challengeResponse { await response.task.value }
@@ -451,7 +465,7 @@ final class MSALMfaSampleModel: ObservableObject
     private func receiveAuthenticatedPush(_ sessions: [MSALNativeAuthMFAAuthSession], payload: [AnyHashable: Any])
     {
         // Only nonempty SDK results identify authentication pushes; never retain or replay validation callbacks.
-        if isRegistering && !sessions.isEmpty
+        if let owner = enrollmentPushBufferOwner, owner == activeOperation, !sessions.isEmpty
         {
             if enrollmentPushes.count == 16
             {
@@ -463,15 +477,17 @@ final class MSALMfaSampleModel: ObservableObject
         receivePushSessions(sessions)
     }
 
-    private func revalidatePush(_ payload: [AnyHashable: Any], registrationIds: Set<String>) async -> Bool
+    private func revalidatePush(
+        _ payload: [AnyHashable: Any], registrationIds: Set<String>, operation: UUID? = nil
+    ) async -> Bool
     {
-        guard !Task.isCancelled else { return false }
+        guard !Task.isCancelled, operation == nil || activeOperation == operation else { return false }
         let generations = registrationGenerations
         let revision = deletionRevision
         do
         {
             let sessions = try await handlePush(payload)
-            guard !Task.isCancelled else { return false }
+            guard !Task.isCancelled, operation == nil || activeOperation == operation else { return false }
             guard revision == deletionRevision else { return true }
             let affected = sessions.filter { registrationIds.contains($0.registrationId) }
             let current = affected.filter { generations[$0.registrationId] == registrationGenerations[$0.registrationId] }
@@ -487,7 +503,7 @@ final class MSALMfaSampleModel: ObservableObject
         catch is CancellationError { return false }
         catch
         {
-            guard !Task.isCancelled else { return false }
+            guard !Task.isCancelled, operation == nil || activeOperation == operation else { return false }
             if revision == deletionRevision { reportPushFailure() }
             return false
         }
@@ -500,6 +516,29 @@ final class MSALMfaSampleModel: ObservableObject
             generation: registrationGenerations[session.registrationId],
             guid: session.guid.lowercased()
         )
+    }
+
+    private func discoverAfterEnrollment(operation: UUID) async
+    {
+        guard activeOperation == operation, !Task.isCancelled else { return }
+        let generations = registrationGenerations
+        let revision = deletionRevision
+        do
+        {
+            // An overlapping SDK details lookup can fail before classifying its push.
+            // Discover once from current state instead of replaying an unclassified payload.
+            let sessions = try await loadChallenges()
+            guard activeOperation == operation, !Task.isCancelled, revision == deletionRevision else { return }
+            receivePushSessions(sessions.filter {
+                generations[$0.registrationId] == registrationGenerations[$0.registrationId]
+            })
+        }
+        catch is CancellationError {}
+        catch
+        {
+            guard activeOperation == operation, !Task.isCancelled, revision == deletionRevision else { return }
+            reportPushFailure()
+        }
     }
 
     private func invalidateRegistrationChallenges(_ registrationId: String)
@@ -756,6 +795,7 @@ final class MSALMfaSampleModel: ObservableObject
     {
         activeOperation = nil
         isRegistering = false
+        enrollmentPushBufferOwner = nil
         enrollmentPushes.removeAll()
         validationError = nil
     }
@@ -767,8 +807,12 @@ final class MSALMfaSampleModel: ObservableObject
     {
         guard !isRegistering, !Task.isCancelled else { return false }
         let operation = UUID()
+        registrationRequestSequence += 1
+        let requestSequence = registrationRequestSequence
+        let requestedDeletionRevisions = registrationDeletionRevisions
         activeOperation = operation
         isRegistering = true
+        enrollmentPushBufferOwner = operation
         enrollmentPushes.removeAll()
         validationError = nil
 
@@ -778,6 +822,7 @@ final class MSALMfaSampleModel: ObservableObject
             {
                 activeOperation = nil
                 isRegistering = false
+                enrollmentPushBufferOwner = nil
                 enrollmentPushes.removeAll()
                 presentNextPush()
             }
@@ -785,15 +830,18 @@ final class MSALMfaSampleModel: ObservableObject
         do
         {
             let result = try await request()
-            guard activeOperation == operation, !Task.isCancelled else { return false }
+            // A newer attempt alone does not supersede confirmed state; it may still fail.
+            guard requestedDeletionRevisions[result.registrationId] == registrationDeletionRevisions[result.registrationId],
+                  requestSequence > (confirmedRegistrationRequests[result.registrationId] ?? 0) else { return false }
             guard !result.registrationId.isEmpty, !result.accountName.isEmpty else
             {
-                validationError = .unexpectedResult
+                if activeOperation == operation, !Task.isCancelled { validationError = .unexpectedResult }
                 return false
             }
             let registration = MSALMfaSampleRegistration(
                 id: result.registrationId, name: result.accountName, username: result.username, source: source
             )
+            confirmedRegistrationRequests[result.registrationId] = requestSequence
             invalidateRegistrationChallenges(result.registrationId)
             registrationRevision += 1
             if let index = registrations.firstIndex(where: { $0.id == result.registrationId })
@@ -804,13 +852,20 @@ final class MSALMfaSampleModel: ObservableObject
             {
                 registrations.append(registration)
             }
+            guard activeOperation == operation, !Task.isCancelled else
+            {
+                presentNextPush()
+                return false
+            }
+            enrollmentPushBufferOwner = nil
             let pushes = enrollmentPushes.filter { $0.registrationIds.contains(result.registrationId) }
             enrollmentPushes.removeAll()
             for push in pushes
             {
                 guard activeOperation == operation, !Task.isCancelled else { return false }
-                _ = await revalidatePush(push.payload, registrationIds: [result.registrationId])
+                _ = await revalidatePush(push.payload, registrationIds: [result.registrationId], operation: operation)
             }
+            await discoverAfterEnrollment(operation: operation)
             return activeOperation == operation && !Task.isCancelled
         }
         catch
