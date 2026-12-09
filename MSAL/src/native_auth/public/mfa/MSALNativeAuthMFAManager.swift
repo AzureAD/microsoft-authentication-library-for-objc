@@ -29,12 +29,13 @@ import Foundation
 @_implementationOnly import MSAL_Private
 
 // swiftlint:disable file_length
-/// Experimental MFA manager foundation with local registration reads.
+/// Experimental MFA manager with local registration reads and APNs token-update orchestration.
 ///
 /// `registeredAuthMethods` projects and caches the injected storage snapshot.
 /// Use `shared` instead of public construction. Its concrete storage and SAS dependencies remain fail-closed placeholders.
-/// All other operations still throw `MSALNativeAuthMFAError` with `isGeneralError == true`
-/// and "MFA API is not implemented." Their documentation describes intended contracts, not implemented behavior.
+/// `updatePushRegistration` and token-change validation through `handlePushNotification` use the injected dependencies.
+/// Enrollment, discovery, decisions, deletion, and authentication/enrollment notification processing remain fail-closed.
+/// Their documentation describes intended contracts, not implemented behavior.
 ///
 /// SDK-originated failures use `MSALNativeAuthMFAError` and its six action-oriented classifiers.
 /// Token-provider errors propagate unchanged for the host to handle; they are not wrapped, classified or logged by MFA.
@@ -57,7 +58,7 @@ public actor MSALNativeAuthMFAManager {
         /// The waiting enrollment operation must still reconcile this metadata and confirm activation.
         case enrollment(MSALNativeAuthSASValidationResult, URL)
 
-        /// SAS confirmed the APNs token change and the manager saved the updated account token locally.
+        /// SAS confirmed the device-token change; the in-memory account was updated and persistence attempted.
         case tokenUpdated
     }
 
@@ -85,9 +86,9 @@ public actor MSALNativeAuthMFAManager {
     }
 
     /// Coordinates one enrollment or token-change attempt with its asynchronous validation push.
-    /// Lives only in memory; token-change attempt markers are not persisted.
+    /// Lives only in memory; a restart does not resume validation callbacks.
     private struct DeviceTokenValidationState {
-        /// Identifies the live operation.
+        /// Identifies the live operation, not a server correlation value.
         let id: UUID
 
         /// Encoded APNs token captured when this attempt started, not necessarily the latest token.
@@ -148,7 +149,7 @@ public actor MSALNativeAuthMFAManager {
     /// before the non-Sendable payload is replaced with a normalized notification.
     private nonisolated let sasClient: any MSALNativeAuthSASClient
 
-    /// Persists registrations and global APNs token history, never token-change attempts or decision history.
+    /// Persists registrations and global activated/previous tokens, never live attempts or decision history.
     private let storage: any MSALNativeAuthMFAStoring
 
     /// Supplies device metadata for activation. A missing or blank value prevents a new activation request.
@@ -165,8 +166,12 @@ public actor MSALNativeAuthMFAManager {
     /// Creates an account-specific Graph deletion request and its token requirements before invoking the host provider.
     private let graphRequestFactory: @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest
 
-    /// Latest loaded or successfully saved snapshot; nil until storage is first read or written successfully.
+    /// Loaded snapshot plus accepted changes, including best-effort updates whose writes failed.
     private var cachedState: MSALNativeAuthMFAStoredState?
+
+    /// Latest APNs observation, with a lazy global-activated fallback like Authenticator's host adapter.
+    /// Retained when the last registration is deleted; never encoded in the storage snapshot.
+    private var currentToken: String?
 
     /// In-memory validation state shared by the initiating operation and push handling.
     /// An unsettled token-change state can remain after its caller cancels.
@@ -238,16 +243,23 @@ public actor MSALNativeAuthMFAManager {
     /// Call for every successful APNs registration callback, including when no accounts have been added yet.
     /// Supply raw token bytes and the environment matching the hosting app's signed entitlement.
     /// This does not request notification permission or register a new account.
-    /// Persists the latest token; with no accounts needing an update, returns without a service call.
+    /// Remembers the latest observation in memory; after restart, falls back to the global activated token.
+    /// With no accounts, advances the global activated/previous pair without a service call.
     /// Updates existing registrations sequentially using V2 validation without reenrolling accounts.
     /// Forward validation pushes through `handlePushNotification`, including while this operation is pending.
-    /// Success requires validation and local persistence for every account needing an update.
-    /// Failure or cancellation stops remaining work without rolling back completed accounts; the token may already be stored.
+    /// After a successful start request, waits for validation without a local deadline; network request timeouts still apply.
+    /// A missing validation push can leave this call pending until cancellation. Overlapping updates are rejected,
+    /// not queued, even if a newer token arrives; the latest observation does not change the in-flight target.
+    /// Confirmed account updates are retained in memory and saved best-effort.
+    /// Reported account failures do not stop remaining accounts; the first failure is thrown after processing finishes.
+    /// The global pair advances after V2 processing even when some or all accounts report failure.
+    /// If an initially empty account token fails V2, global publication is deferred so retries cannot skip validation.
+    /// Cancellation stops additional requests without rolling back confirmed accounts.
+    /// After reported failures, a later explicit call can retry unconfirmed registrations on the same manager.
     /// After a process restart, supply the latest APNs token again to start fresh updates for unconfirmed registrations.
-    /// A fresh update replaces the persisted attempt marker; it does not resume the previous validation callback.
-    /// The marker binds local completion to the current attempt rather than blocking retries across process restarts.
-    /// Confirmed completion is persisted by the validation callback even if the initiating task was cancelled.
-    /// Keep forwarding validation pushes after cancellation or timeout: this manager retains an unsettled
+    /// Live guards bind completion to the captured target and registration.
+    /// Confirmed completion is reconciled best-effort even if the initiating task was cancelled.
+    /// Keep forwarding validation pushes after cancellation: this manager retains an unsettled
     /// token-change state until its callback settles. Unrelated validation pushes do not fail that attempt.
     /// A locally older token does not prove that the server update failed. SAS must support repeated start requests
     /// and validate completion against the supplied token and server counter; a fresh attempt does not guarantee recovery.
@@ -256,9 +268,9 @@ public actor MSALNativeAuthMFAManager {
         deviceToken: Data,
         apnsEnvironment: MSALNativeAuthMFAAPNsEnvironment
     ) async throws {
-        throw MSALNativeAuthMFAError(
-            type: .generalError, errorDescription: "MFA API is not implemented.", correlationId: UUID()
-        )
+        try await withErrorMapping { manager in
+            try await manager.updateDeviceToken(deviceToken, environment: apnsEnvironment)
+        }
     }
 
     /// Registers an account using decoded QR text or a manually entered activation code and URL.
@@ -375,9 +387,13 @@ public actor MSALNativeAuthMFAManager {
         payload: [AnyHashable: Any],
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> [MSALNativeAuthMFAAuthSession] {
-        throw MSALNativeAuthMFAError(
-            type: .generalError, errorDescription: "MFA API is not implemented.", correlationId: UUID()
-        )
+        let parsedNotification = Result {
+            try sasClient.notification(payload)
+        }
+
+        return try await withErrorMapping { manager in
+            try await manager.processNotification(parsedNotification.get())
+        }
     }
 
     // MARK: - Private
@@ -413,6 +429,275 @@ public actor MSALNativeAuthMFAManager {
         }
     }
 
+    /// Observes an APNs token and updates registrations sequentially using one immutable target.
+    ///
+    /// The observation changes before conflict checks. Global history advances unless an initially empty token fails V2;
+    /// unsettled validation state can outlive cancellation, but not a reported request failure.
+    /// - Parameters:
+    ///   - data: Raw APNs device-token bytes.
+    ///   - environment: APNs environment used to encode and register the token.
+    /// - Throws: Invalid token, conflicting work, the first account failure, storage, or cancellation errors.
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    private func updateDeviceToken(_ data: Data, environment: MSALNativeAuthMFAAPNsEnvironment) async throws {
+        let deviceToken = try sasClient.deviceToken(data, environment: environment)
+        currentToken = deviceToken
+
+        guard deviceTokenValidationState == nil, !isUpdatingDeviceToken, !isSubmittingDeletion else {
+            throw Failure.operationInProgress
+        }
+
+        var storedState = try loadState()
+        isUpdatingDeviceToken = true
+        defer {
+            isUpdatingDeviceToken = false
+        }
+
+        let oldActivatedToken = storedState.activatedToken
+        let advancesGlobalToken = oldActivatedToken != deviceToken
+        if !advancesGlobalToken {
+            // Authenticator's sovereign-support branch is enabled by default. Missing historical
+            // account values are migrated only when the global token already matches this observation.
+            for index in storedState.accounts.indices where storedState.accounts[index].activatedToken.isEmpty {
+                storedState.accounts[index].activatedToken = deviceToken
+                try saveState(storedState)
+            }
+        }
+        let accountsToUpdate = storedState.accounts.filter {
+            advancesGlobalToken || $0.activatedToken != deviceToken
+        }
+
+        var firstFailure: Error?
+        var hasFailedEmptyAccountToken = false
+        // For simplicity, we currently support one account per V2 validation cycle.
+        // Unlike this implementation, Authenticator's SDK batches accounts with compatible routing.
+        for account in accountsToUpdate {
+            try Task.checkCancellation()
+
+            do {
+                try await updateDeviceToken(for: account, token: deviceToken, environment: environment)
+            } catch {
+                if error is CancellationError || Task.isCancelled {
+                    throw CancellationError()
+                }
+                if account.activatedToken.isEmpty {
+                    hasFailedEmptyAccountToken = true
+                }
+                if firstFailure == nil {
+                    firstFailure = error
+                }
+            }
+        }
+
+        // Retain the global mismatch so a failed empty account cannot become migration-eligible after restart.
+        if advancesGlobalToken && !hasFailedEmptyAccountToken {
+            // Global publication is a workflow checkpoint, not proof that every account succeeded.
+            var updatedState = try (cachedState ?? storage.load())
+            updatedState.previousToken = oldActivatedToken
+            updatedState.activatedToken = deviceToken
+            do {
+                try saveState(updatedState)
+            } catch {
+                if firstFailure == nil { throw error }
+                MSALNativeAuthLogger.log(level: .warning, context: nil, format: "MFA global token persistence failed")
+            }
+        }
+        if let firstFailure {
+            throw firstFailure
+        }
+    }
+
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    private func updateDeviceToken(
+        for account: MSALNativeAuthMFAAccountRecord,
+        token: String,
+        environment: MSALNativeAuthMFAAPNsEnvironment
+    ) async throws {
+        try ensureRegistrationAvailable(account.phoneAppDetailId)
+        guard !account.phoneAppDetailId.isEmpty else {
+            throw Failure.invalidResponse
+        }
+        guard !account.secret.isEmpty else {
+            throw Failure.missingSecretKey
+        }
+
+        let requestEndpoint = try await sasClient.resolveEndpoint(for: account)
+        try Task.checkCancellation()
+        let attemptId = UUID()
+
+        deviceTokenValidationState = DeviceTokenValidationState(
+            id: attemptId,
+            token: token,
+            scenario: .tokenChange,
+            account: account,
+            requestEndpoint: requestEndpoint,
+            completion: .pending
+        )
+        var preservePendingValidation = false
+        defer {
+            if deviceTokenValidationState?.id == attemptId {
+                if case .completed? = deviceTokenValidationState?.completion {
+                    deviceTokenValidationState = nil
+                } else if preservePendingValidation {
+                    deviceTokenValidationState?.completion = nil
+                } else {
+                    deviceTokenValidationState = nil
+                }
+            }
+        }
+
+        do {
+            do {
+                try await sasClient.startDeviceTokenChange(
+                    account: account,
+                    token: token,
+                    environment: environment,
+                    endpoint: requestEndpoint
+                )
+            } catch {
+                if error is CancellationError || Task.isCancelled {
+                    throw CancellationError()
+                }
+                // An early callback already owns Complete; let it settle before installing the next account's handler.
+                if deviceTokenValidationState?.isProcessingNotification == true {
+                    _ = try await waitForValidation(attemptId)
+                }
+                throw error
+            }
+            _ = try await waitForValidation(attemptId)
+        } catch {
+            preservePendingValidation = error is CancellationError || Task.isCancelled
+            throw error
+        }
+    }
+
+    /// Handles a normalized SAS push by settling token-change validation.
+    ///
+    /// Validates callback identity and routing before changing the pending operation.
+    /// Token-change callbacks can persist success even without a waiter.
+    /// Authentication and enrollment notification processing remain fail-closed in this extraction layer.
+    /// - Parameter notification: Parsed push content, or `nil` for an unrelated notification.
+    /// - Returns: An empty array for unrelated pushes or successful token-change validation.
+    /// - Throws: Unexpected or untrusted callbacks, unavailable operations, validation, network, storage, or cancellation errors.
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    private func processNotification(
+        _ notification: MSALNativeAuthSASNotification?
+    ) async throws -> [MSALNativeAuthMFAAuthSession] {
+        _ = try loadState()
+        guard let notification else {
+            return []
+        }
+
+        let validationNotification: MSALNativeAuthSASValidationNotification
+        switch notification {
+        case .authentication:
+            throw Failure.sasClientUnavailable
+        case .validation(let validation):
+            validationNotification = validation
+        }
+
+        let validationEndpoint = validationNotification.endpoint
+        guard let pendingValidation = deviceTokenValidationState else {
+            throw Failure.unexpectedNotification
+        }
+        if pendingValidation.scenario == .enrollment, !pendingValidation.acceptsEnrollmentNotifications {
+            throw Failure.unexpectedNotification
+        }
+        if case .completed? = pendingValidation.completion {
+            throw Failure.unexpectedNotification
+        }
+
+        defer {
+            // Keep unfinished token changes for a later callback, even when their caller stopped waiting.
+            if let activeValidation = deviceTokenValidationState,
+               activeValidation.id == pendingValidation.id,
+               activeValidation.completion == nil,
+               !activeValidation.isProcessingNotification,
+               activeValidation.scenario == .enrollment {
+                deviceTokenValidationState = nil
+            }
+        }
+
+        let scenario = validationNotification.scenario ?? .enrollment
+        guard scenario == pendingValidation.scenario else {
+            throw Failure.unexpectedNotification
+        }
+
+        if scenario == .tokenChange {
+            guard let account = pendingValidation.account else {
+                throw Failure.unexpectedNotification
+            }
+            try sasClient.validateTokenChangeNotification(validationNotification, for: account)
+            guard let callbackHost = validationEndpoint.host?.lowercased(),
+                  callbackHost == account.endpoint.host?.lowercased()
+                    || callbackHost == pendingValidation.requestEndpoint?.host?.lowercased() else {
+                throw Failure.untrustedEndpoint
+            }
+        }
+
+        guard !pendingValidation.isProcessingNotification else {
+            return []
+        }
+
+        deviceTokenValidationState?.isProcessingNotification = true
+        MSALNativeAuthLogger.log(
+            level: .info, correlationId: OperationContext.correlationId,
+            format: "MFA validation callback linked to operation %@",
+            pendingValidation.initiatingCorrelationId?.uuidString ?? "unavailable"
+        )
+        defer {
+            if deviceTokenValidationState?.id == pendingValidation.id {
+                deviceTokenValidationState?.isProcessingNotification = false
+            }
+        }
+
+        do {
+            let validationResult: ValidationResult
+            if scenario == .tokenChange,
+               let account = pendingValidation.account,
+               let counter = validationNotification.counter {
+                try await sasClient.completeDeviceTokenChange(
+                    account: account,
+                    token: pendingValidation.token,
+                    counter: counter,
+                    endpoint: validationEndpoint
+                )
+                try persistConfirmedTokenChange(
+                    account: account,
+                    token: pendingValidation.token,
+                    attemptId: pendingValidation.id
+                )
+                validationResult = .tokenUpdated
+            } else {
+                throw Failure.sasClientUnavailable
+            }
+
+            guard deviceTokenValidationState?.id == pendingValidation.id else {
+                throw Failure.unexpectedNotification
+            }
+
+            completeValidation(pendingValidation.id, result: .success(validationResult))
+        } catch let error as Failure {
+            completeValidation(pendingValidation.id, result: .failure(error))
+            throw error
+        } catch is CancellationError {
+            completeValidation(pendingValidation.id, result: .failure(.validationInterrupted))
+            throw CancellationError()
+        } catch {
+            let reason = (error as? MSALNativeAuthMFAError)?.reason ?? .internalFailure
+            completeValidation(pendingValidation.id, result: .failure(reason))
+            throw error
+        }
+
+        return []
+    }
+
+    private func currentDeviceToken(in state: MSALNativeAuthMFAStoredState) -> String? {
+        if currentToken == nil {
+            currentToken = state.activatedToken
+        }
+        return currentToken
+    }
+
     /// Returns cached state or loads it from storage, checking task cancellation before either path.
     /// - Throws: Cancellation or a storage-loading failure.
     private func loadState() throws -> MSALNativeAuthMFAStoredState {
@@ -444,5 +729,124 @@ public actor MSALNativeAuthMFAManager {
         guard !isSubmittingDeletion || registrationIdBeingDeleted != registrationId else {
             throw Failure.operationInProgress
         }
+    }
+
+    /// Reconciles a confirmed token only for the matching live attempt, retaining it in memory on save failure.
+    /// Global history advances at the enclosing workflow boundary, not once per account.
+    /// - Throws: `outcomeUnknown` for a missing/mismatched live attempt or registration, or a storage read error.
+    private func persistConfirmedTokenChange(
+        account: MSALNativeAuthMFAAccountRecord,
+        token: String,
+        attemptId: UUID
+    ) throws {
+        // A confirmed server update must survive cancellation of the initiating task.
+        var updatedState = try (cachedState ?? storage.load())
+        guard let attempt = deviceTokenValidationState,
+              attempt.id == attemptId,
+              attempt.token == token,
+              attempt.account == account,
+              let accountIndex = updatedState.accounts.firstIndex(where: {
+                  $0.phoneAppDetailId == account.phoneAppDetailId &&
+                  $0.tenantId == account.tenantId && $0.objectId == account.objectId && $0.secret == account.secret
+              }) else {
+            throw Failure.outcomeUnknown
+        }
+
+        updatedState.accounts[accountIndex].activatedToken = token
+        do {
+            try saveState(updatedState)
+        } catch {
+            cachedState = updatedState
+            MSALNativeAuthLogger.log(level: .warning, context: nil, format: "MFA confirmed account token persistence failed")
+        }
+    }
+
+    /// Suspends until validation completes or the caller cancels. Enrollment gets a one-second post-activation grace.
+    /// - Parameter attemptId: The enrollment or token-change attempt being awaited.
+    /// - Returns: The successful validation result recorded by notification handling.
+    /// - Throws: Cancellation, missing/replaced validation state, the recorded failure, or an enrollment `validationTimedOut`.
+    // swiftlint:disable:next function_body_length
+    private func waitForValidation(_ attemptId: UUID) async throws -> ValidationResult {
+        let waiterId = UUID()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            var timeoutTask: Task<Void, Never>?
+            defer {
+                timeoutTask?.cancel()
+            }
+
+            let result: ValidationResult = try await withCheckedThrowingContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+
+                guard let validationState = deviceTokenValidationState, validationState.id == attemptId else {
+                    continuation.resume(throwing: Failure.unexpectedNotification)
+                    return
+                }
+
+                switch validationState.completion {
+                case .pending?:
+                    deviceTokenValidationState?.completion = .waiting(id: waiterId, continuation: continuation)
+                    if validationState.scenario == .enrollment {
+                        timeoutTask = Task {
+                            do {
+                                try await waitForEnrollmentValidationGracePeriod()
+                                stopWaitingForValidation(attemptId, waiterId: waiterId, error: Failure.validationTimedOut)
+                            } catch is CancellationError {
+                                // The operation settled before its deadline.
+                            } catch {
+                                stopWaitingForValidation(attemptId, waiterId: waiterId, error: error)
+                            }
+                        }
+                    }
+                    onValidationWaitStarted?()
+                case .completed(let result)?:
+                    continuation.resume(with: result.mapError { $0 as Error })
+                case .waiting?, nil:
+                    continuation.resume(throwing: Failure.unexpectedNotification)
+                }
+            }
+
+            try Task.checkCancellation()
+            return result
+        } onCancel: {
+            Task {
+                await self.stopWaitingForValidation(attemptId, waiterId: waiterId, error: CancellationError())
+            }
+        }
+    }
+
+    /// Records an early result or resumes the waiter exactly once, after any required token-change persistence.
+    private func completeValidation(_ attemptId: UUID, result: Result<ValidationResult, Failure>) {
+        guard let validationState = deviceTokenValidationState, validationState.id == attemptId else {
+            return
+        }
+
+        switch validationState.completion {
+        case .pending?:
+            deviceTokenValidationState?.completion = .completed(result)
+        case .waiting(_, let continuation)?:
+            deviceTokenValidationState?.completion = .completed(result)
+            continuation.resume(with: result.mapError { $0 as Error })
+        case nil:
+            deviceTokenValidationState = nil
+        case .completed?:
+            break
+        }
+    }
+
+    /// Detaches only this caller, preserving validation state so a delayed push can still finish the update.
+    private func stopWaitingForValidation(_ attemptId: UUID, waiterId: UUID, error: Error) {
+        guard let validationState = deviceTokenValidationState,
+              validationState.id == attemptId,
+              case .waiting(let currentWaiterId, let continuation)? = validationState.completion,
+              currentWaiterId == waiterId else {
+            return
+        }
+
+        deviceTokenValidationState?.completion = nil
+        continuation.resume(throwing: error)
     }
 }

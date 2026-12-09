@@ -56,6 +56,9 @@ internal extension MSALNativeAuthMFAError {
         /// Transport failed without establishing whether a submitted operation completed remotely.
         case transportFailure
 
+        case validationInterrupted
+        case internalFailure
+
         /// HTTP response status was rejected by the operation's response policy; carries no response body.
         case httpFailure(statusCode: Int)
 
@@ -181,6 +184,12 @@ internal extension MSALNativeAuthMFAError {
         case .transportFailure:
             type = .generalError
             message = "Communication with the MFA service failed. A submitted operation may already have completed."
+        case .validationInterrupted:
+            type = .generalError
+            message = "MFA validation was interrupted. The submitted outcome is not established."
+        case .internalFailure:
+            type = .generalError
+            message = "An internal MFA operation failed. The submitted outcome is not established."
         case .httpFailure(let status):
             type = .generalError
             message = "The MFA service returned HTTP \(status). A submitted operation may already have completed."
