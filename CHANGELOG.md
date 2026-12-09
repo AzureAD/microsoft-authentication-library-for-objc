@@ -1,4 +1,5 @@
 #TBD
+* Implement the concrete legacy SAS client for experimental MFA enrollment, V2 push-token validation, pending-request discovery, enhanced-push challenges, and approval/denial. Validate service endpoints and XML responses, cache endpoint discovery in memory, and use global activated/previous tokens for legacy polling.
 * Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.
 * Preserve experimental MFA SAS callback-winner responses through later cancellation for protocol validation and reconciliation; cancellation-first still leaves the remote outcome unknown and prevents subsequent requests.
 * Preserve accepted experimental MFA Graph deletion success through later cancellation so local cleanup runs; cancellation before response acceptance still leaves the remote outcome unknown.
