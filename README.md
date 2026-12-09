@@ -1,6 +1,11 @@
 Microsoft Authentication Library for iOS and macOS
 =====================================
 
+> **CocoaPods Trunk notice**
+>
+> **CocoaPods:** CocoaPods Trunk is scheduled to become read-only on December 2, 2026. Existing published CocoaPods packages and versions will remain available, but new MSAL Objective-C package versions can no longer be published through public CocoaPods Trunk once it becomes read-only. Existing CocoaPods integrations should continue working, while future MSAL releases may no longer be distributed through public Trunk. Private CocoaPods spec repositories are not directly affected. We recommend [Swift Package Manager](#using-swift-packages) for future dependency updates.
+>
+> For more information about CocoaPods Trunk, see its [read-only plan](https://blog.cocoapods.org/CocoaPods-Specs-Repo/). For MSAL installation options, see [MSAL Objective-C installation and configuration](https://learn.microsoft.com/en-us/entra/msal/objc/install-and-configure-msal).
 
 | Documentation                  | Code Samples      | Library Reference | Support | Feedback|
 |-------------------------------|---------------------------|-------------------|---------|----------|
@@ -99,6 +104,8 @@ The master branch has been copied over to main branch. The master branch will co
 
 ### Using CocoaPods
 
+> **Deprecated:** MSAL's CocoaPods installation option is deprecated. Use [Swift Packages](#using-swift-packages) for future updates.
+
 **For browser-delegated authentication:**
 
 You can use [CocoaPods](http://cocoapods.org/) to install `MSAL` by adding it to your `Podfile` under target:
@@ -180,9 +187,9 @@ For more information on common usage patterns, error handling and debugging, log
 
 ## Supported Versions
 
-**iOS** - MSAL supports iOS 16 and above.
+**iOS** - MSAL supports iOS 17 and above.
 
-**macOS** - MSAL supports macOS 11 and above.
+**macOS** - MSAL supports macOS 14 and above.
 
 ## Community help and support
 

@@ -26,11 +26,50 @@ import XCTest
 @testable import MSAL
 @_implementationOnly import MSAL_Private
 
+// swiftlint:disable:next type_body_length
 final class MSALNativeAuthV2HALResponseSerializerTests: XCTestCase {
 
     private let sut = MSALNativeAuthV2HALResponseSerializer()
 
     // MARK: - Concrete response types
+
+    func test_responseObject_enrollAction_preservesMethodsWithoutIDs() throws {
+        let response = try parse([
+            "state": "interactionRequired",
+            "action": "enroll",
+            "continuationToken": "ct-enroll",
+            "_embedded": ["methods": [
+                ["type": "phone", "channels": ["sms"], "_links": ["enroll": ["href": "/tenant/api/v2.0/auth/methods/phone?dc=test"]]],
+                ["type": "email", "_links": ["enroll": ["href": "/tenant/api/v2.0/auth/methods/email?dc=test"]]]
+            ]]
+        ], statusCode: 200)
+        let enrollment = try XCTUnwrap(response as? MSALNativeAuthHALEnrollResponse)
+        XCTAssertEqual(enrollment.continuationToken, "ct-enroll")
+        XCTAssertEqual(enrollment.methods.count, 2)
+        XCTAssertEqual(enrollment.methods.first?.type, "phone")
+        XCTAssertEqual(enrollment.methods.first?.channels, ["sms"])
+        XCTAssertEqual(enrollment.methods.first?.enrollHref, "/tenant/api/v2.0/auth/methods/phone?dc=test")
+        XCTAssertEqual(enrollment.methods.last?.type, "email")
+    }
+
+    func test_responseObject_activateAction_retainsActivationRelationAndCodeMetadata() throws {
+        let response = try parse([
+            "state": "interactionRequired",
+            "action": "activate",
+            "continuationToken": "ct-activate",
+            "type": "phone",
+            "hint": "+1******0100",
+            "codeLength": 6,
+            "_links": ["activate": ["href": "/tenant/api/v2.0/auth/methods/phone/id/activate?dc=test"]]
+        ], statusCode: 200)
+        let activation = try XCTUnwrap(response as? MSALNativeAuthHALCodeSentResponse)
+        XCTAssertEqual(activation.action, .activate)
+        XCTAssertEqual(activation.continuationToken, "ct-activate")
+        XCTAssertEqual(activation.hint, "+1******0100")
+        XCTAssertEqual(activation.codeLength, 6)
+        XCTAssertEqual(activation.href(for: .activate), "/tenant/api/v2.0/auth/methods/phone/id/activate?dc=test")
+        XCTAssertNil(activation.href(for: .verify))
+    }
 
     func test_responseObject_challengeAction_returnsChallengeResponse() throws {
         let json: [String: Any] = [
@@ -79,6 +118,29 @@ final class MSALNativeAuthV2HALResponseSerializerTests: XCTestCase {
         XCTAssertTrue(response is MSALNativeAuthHALPollResponse)
     }
 
+    func test_responseObject_riskVerifyAction_returnsRiskVerifyResponse() throws {
+        let json: [String: Any] = [
+            "state": "interactionRequired",
+            "action": "riskverify",
+            "continuationToken": "ct",
+            "_links": [
+                "riskverify": [
+                    "href": "/tenant/api/v1.0-internal/risk/phone/verify",
+                    "name": "riskphoneverify"
+                ]
+            ]
+        ]
+
+        let response = try parse(json, statusCode: 200)
+
+        XCTAssertTrue(response is MSALNativeAuthHALRiskVerifyResponse)
+        XCTAssertEqual(response.continuationToken, "ct")
+        XCTAssertEqual(
+            response.href(for: .riskVerify),
+            "/tenant/api/v1.0-internal/risk/phone/verify"
+        )
+    }
+
     func test_responseObject_continueState_returnsReadyToCompleteResponse() throws {
         let json: [String: Any] = ["state": "continue", "continuationToken": "ct"]
         let response = try parse(json, statusCode: 200)
@@ -92,9 +154,9 @@ final class MSALNativeAuthV2HALResponseSerializerTests: XCTestCase {
         XCTAssertEqual(codeResponse.code, "auth-code")
     }
 
-    func test_responseObject_webFallbackState_setsIsWebFallbackRequired() throws {
+    func test_responseObject_unrecognizedState_preservesContinuationToken() throws {
         let response = try parse(["state": "webFallbackRequired", "continuationToken": "ct"], statusCode: 200)
-        XCTAssertTrue(response.isWebFallbackRequired)
+        XCTAssertEqual(response.continuationToken, "ct")
     }
 
     func test_responseObject_prefersCamelCaseContinuationToken() throws {
@@ -149,6 +211,42 @@ final class MSALNativeAuthV2HALResponseSerializerTests: XCTestCase {
         XCTAssertEqual(method.type, "email")
         XCTAssertEqual(method.hint, "u***@contoso.com")
         XCTAssertEqual(method.link(for: .challenge), "https://contoso.com/challenge")
+    }
+
+    func test_responseObject_parsesMultiFactorSMSMethodWithRelativeLinks() throws {
+        let challengeHref = "/tenant/api/v0.1/auth/methods/sms/sms-id/challenge?dc=test-dc"
+        let verifyHref = "/tenant/api/v0.1/auth/methods/sms/sms-id/verify?dc=test-dc"
+        let json: [String: Any] = [
+            "challengeContext": ["authenticationFactor": "multiFactor"],
+            "continuationToken": "ct",
+            "state": "interactionRequired",
+            "action": "challenge",
+            "_embedded": [
+                "methods": [
+                    [
+                        "id": "sms-id",
+                        "type": "sms",
+                        "hint": "+1********00",
+                        "_links": [
+                            "challenge": ["href": challengeHref, "name": "challenge"],
+                            "verify": ["href": verifyHref, "name": "verify"]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+
+        let response = try parse(json, statusCode: 200)
+        let challenge = try XCTUnwrap(response as? MSALNativeAuthHALChallengeResponse)
+        let method = try XCTUnwrap(challenge.methods.first)
+
+        XCTAssertEqual(challenge.authenticationFactor, "multiFactor")
+        XCTAssertEqual(challenge.continuationToken, "ct")
+        XCTAssertEqual(method.id, "sms-id")
+        XCTAssertEqual(method.type, "sms")
+        XCTAssertEqual(method.hint, "+1********00")
+        XCTAssertEqual(method.link(for: .challenge), challengeHref)
+        XCTAssertEqual(method.link(for: .verify), verifyHref)
     }
 
     func test_responseObject_parsesSingleFactorChallengeContext() throws {
@@ -220,9 +318,9 @@ final class MSALNativeAuthV2HALResponseSerializerTests: XCTestCase {
         XCTAssertEqual(response.error?.correlationId, correlationId)
     }
 
-    func test_responseObject_redirectToWebError_setsIsWebFallbackRequired() throws {
+    func test_responseObject_unrecognizedError_preservesCode() throws {
         let response = try parse(["error": ["code": "redirect_to_web"]], statusCode: 400)
-        XCTAssertTrue(response.isWebFallbackRequired)
+        XCTAssertEqual(response.error?.code, "redirect_to_web")
     }
 
     // MARK: - Empty / malformed bodies
@@ -236,7 +334,6 @@ final class MSALNativeAuthV2HALResponseSerializerTests: XCTestCase {
         XCTAssertNil(response.continuationToken)
         XCTAssertNil(response.error)
         XCTAssertTrue(response.links.isEmpty)
-        XCTAssertFalse(response.isWebFallbackRequired)
     }
 
     func test_responseObject_nilHTTPResponse_defaultsStatusCodeToZero() throws {

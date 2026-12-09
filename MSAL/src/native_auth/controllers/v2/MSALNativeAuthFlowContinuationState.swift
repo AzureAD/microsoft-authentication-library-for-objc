@@ -42,10 +42,14 @@ class MSALNativeAuthFlowContinuationState {
     let links: [MSALNativeAuthV2LinkKey: URL]
     let scopes: [String]
     let claimsRequestJson: String?
+    /// The server response that prompted method selection or activation; distinguishes primary challenges, MFA, and JIT steps.
+    let challengeResponse: MSALNativeAuthV2InteractionParsedResponse?
     /// Names of the attributes the SDK has already submitted to the server during sign up (including
-    /// `email` and, when supplied, `password`). Used to detect when the server re-requests
+    /// `password`, when supplied). Used to detect when the server re-requests
     /// an attribute that was already submitted, which is treated as an unrecoverable error.
     let submittedAttributes: [String]
+    /// Upfront profile values retained until the first attribute collection step.
+    let pendingSignUpAttributes: [String: Any]
 
     init(
         flowScenario: MSALNativeAuthFlowScenario,
@@ -54,7 +58,9 @@ class MSALNativeAuthFlowContinuationState {
         links: [MSALNativeAuthV2LinkKey: URL],
         scopes: [String] = [],
         claimsRequestJson: String? = nil,
-        submittedAttributes: [String] = []
+        submittedAttributes: [String] = [],
+        challengeResponse: MSALNativeAuthV2InteractionParsedResponse? = nil,
+        pendingSignUpAttributes: [String: Any] = [:]
     ) {
         self.flowScenario = flowScenario
         self.correlationId = correlationId
@@ -63,6 +69,8 @@ class MSALNativeAuthFlowContinuationState {
         self.scopes = scopes
         self.claimsRequestJson = claimsRequestJson
         self.submittedAttributes = submittedAttributes
+        self.challengeResponse = challengeResponse
+        self.pendingSignUpAttributes = pendingSignUpAttributes
     }
 
     func addingSubmittedAttributes(_ names: [String]) -> MSALNativeAuthFlowContinuationState {
@@ -77,7 +85,10 @@ class MSALNativeAuthFlowContinuationState {
             links: links,
             scopes: scopes,
             claimsRequestJson: claimsRequestJson,
-            submittedAttributes: merged
+            submittedAttributes: merged,
+            pendingSignUpAttributes: pendingSignUpAttributes.filter { entry in
+                !names.contains { $0.caseInsensitiveCompare(entry.key) == .orderedSame }
+            }
         )
     }
 

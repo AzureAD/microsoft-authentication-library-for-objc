@@ -2,6 +2,53 @@
 * Update IdentityCore to preserve caller-key DPoP Broker cache isolation and return interaction-required when silent acquisition needs an interactive Broker route.
 * Add caller-key DPoP scheme projection and validation in the existing iOS/macOS test apps, including optional Broker-only acquisition without a resource API call, without exposing a public proof-generation API.
 * Add an opt-in test-app DPoP binding-acceptance harness with bounded resource nonce retries and safe per-case results, and remove its SSO-only acquisition preflight.
+* Use the registered lowercase `pop` JOSE `typ` for signed proof-of-possession access-token wrappers; the `Pop` authorization-scheme name remains unchanged.
+* Add experimental MFA authentication-method enrollment with flow-local activation and validation, a one-second grace for already-accepted validation, service confirmation before persistence, and fresh enrollment after failure or restart. Use the current APNs observation or global activated fallback; confirmed enrollment seeds missing global token history only when no stored account still has an empty token, preserving V2 validation on retry. Discovery, decisions, deletion, authentication notification processing, and concrete network/storage dependencies remain fail-closed placeholders.
+* Add experimental MFA APNs registration and sequential V2 token updates with captured callback routing, in-memory attempts, cancellation-aware validation waits, and sanitized callback failures. Retain confirmed account updates in memory with best-effort persistence; advance global activated/previous token history before reporting account failures unless an initially empty account token remains unconfirmed after V2 failure. New observations do not change the active batch target or queue another update.
+* Add the experimental MFA manager foundation and local registration reads with cached storage snapshots, sanitized errors and cancellation propagation; use `MSALNativeAuthMFAManager.shared` instead of public construction.
+* Align Native Auth receipt validation with IdentityCore's single ID-token representation; reject malformed supplied tokens before normalization and preserve validation before cache replacement.
+* Validate Native Auth responses against the original request targets before replacing cached accounts; expose terminal validation failures without retry or browser fallback.
+* Preserve cleared property-only claims and capability-merged additional info through the updated IdentityCore dependency. Receipt mismatches fail closed without automatic reacquisition; recovery guidance remains an SDK-owner release gate.
+* Report ID-token age-assurance receipt failures as MSALInternalErrorAgeAssuranceTargetMismatch, using the accompanying IdentityCore validation update. With no requested ID-token targets, accept only an absent/empty receipt or one +all/-all entry (case-insensitive); operations without an ID token remain valid. Explicit targets require an exact identity set.
+* Add an experimental MFA sample app with camera/manual enrollment UI, APNs handling, challenge presentation and a browser-based token provider. The MFA SDK remains an API stub.
+* Add defaulted caller isolation to experimental `handlePushNotification` so actor-isolated callers can pass raw Apple payloads safely. Existing calls are unchanged; requires a Swift 6 compiler (Xcode 16+).
+* Preserve Native Auth claims across asynchronous entry points and flow continuations, and expose underlying SDK errors.
+* Bundle matching dSYMs in SwiftPM integration-test XCFrameworks and validate per-architecture UUIDs before packaging #3211
+
+## [2.19.2]
+* Fix Native Auth V2 to preserve server-returned tenant paths, continuation URLs, and query parameters after the initial authorize-challenge, without injecting the configured test slice into server links. Log authority and test-slice mismatches.
+
+## [2.19.1]
+* Update IdentityCore to fix a OneAuth duplicate-symbol collision.
+
+## [2.19.0]
+* Add request-scoped nested authentication parameters (`nestedAuthBrokerClientId` and `nestedAuthBrokerRedirectUri`) on `MSALTokenParameters`, gated behind the `enable_request_scoped_nested_auth` flight (default OFF).
+* Expose and preserve additionalProperties in individual claim requests; requires the accompanying IdentityCore submodule update.
+
+## [2.18.1]
+* Wait for the app to call `signIn()` before acquiring tokens after Native Auth V2 password-reset MFA verification, consistent with normal reset and strong-auth registration completion.
+* Expose Native Auth V2 non-password attribute validation failures through `MSALNativeAuthFlowError.isInvalidAttributes`, with affected attribute names in `errorDescription`.
+* Remove the unused experimental Native Auth V2 `MSALNativeAuthAttributesInvalidState` and `MSALNativeAuthAttributesInvalidDelegate`.
+* Fix Native Auth V2 authorize-challenge handling of `InsufficientAuthorization` responses carrying a continuation token and the requested flow entry link.
+* Remove `password` from `MSALNativeAuthSignInParametersV2`.
+* Remove `isInvalidCredentials` from `MSALNativeAuthFlowError`; incorrect passwords are reported through `isInvalidPassword`.
+* Add resendChallenge for MFAVerificationRequiredState and StrongAuthVerificationRequiredState
+* Require authentication-method selection when Native Auth V2 sign-up discovers an existing account with multiple email/password methods.
+* Remove `password` from the `MSALNativeAuthSignUpParametersV2` API.
+* Send username on signUpStart for Native Auth V2
+* Scopes and Claims are now sent at the start of the Native Auth v2 flows
+* Add SMS and email just-in-time authentication method enrollment to Native Auth V2, preserving sign-in, sign-up, and password-reset continuations.
+* Update Native Auth V2 error handling to match the API contract
+
+## [2.17.1]
+* Update IdentityCore to 2.17.1 to use tenant-scoped SFRT flights in Broker builds while preserving the shared flight provider for non-Broker clients.
+
+## [2.17.0]
+* Skip unsupported Native Auth V2 authentication methods with warning logs while preserving supported choices in the server-provided order.
+* Require explicit app selection when Native Auth V2 sign-in offers multiple supported primary authentication methods. After selecting password, apps must supply it through the password-required callback; upfront passwords are not retained across selection.
+
+## [2.16.0]
+* Add Native Auth V2 SSPR SMS authentication method selection support.
 * Add Native Auth V2 email OTP + email password sign-up #3093
 * Add Native Auth V2 email OTP sign-in #3085
 * Add SignIn v2 #3079

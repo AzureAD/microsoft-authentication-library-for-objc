@@ -28,14 +28,11 @@ import MSAL
 
 final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAuthEndToEndPasswordTestCase {
 
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        throw XCTSkip("SignIn V2 requires a test slice. Disable this test until api is in prod.")
-    }
-
     // Hero Scenario 1.2.1. Sign in - Use email and password to get token
     @MainActor
     func test_signInUsingPasswordWithKnownUsernameResultsInSuccess() async throws {
+        throw XCTSkip("Skipping test as currently prod API doesn't have latest changes")
+
         guard let sut = initialisePublicClientApplication(customAuthorityURLFormat: .tenantSubdomainTenantId),
               let username = retrieveUsernameForSignInUsernameAndPassword(),
               let password = await retrievePasswordForSignInUsername()
@@ -45,14 +42,14 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
         }
 
         let flowCompletedExp = expectation(description: "sign in flow completed")
-        let delegate = SignInV2DelegateSpy(expectation: flowCompletedExp)
+        let delegate = SignInV2DelegateSpy(expectation: flowCompletedExp, selectionChallengeType: "password")
 
-        let parameters = MSALNativeAuthSignInParameters(username: username)
-        parameters.password = password
+        let parameters = MSALNativeAuthSignInParametersV2(username: username)
         parameters.correlationId = correlationId
         sut.signInV2(parameters: parameters, delegate: delegate)
 
         await fulfillment(of: [flowCompletedExp])
+        await submitRequiredPassword(password, delegate: delegate)
 
         XCTAssertTrue(delegate.onFlowCompletedCalled)
         XCTAssertEqual(delegate.scenario, .signIn)
@@ -63,16 +60,17 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
     // Hero Scenario 1.2.2. Sign in - User is not registered with given email
     @MainActor
     func test_signInUsingPasswordWithUnknownUsernameResultsInError() async throws {
+        throw XCTSkip("Skipping test as currently prod API doesn't have latest changes")
+
         guard let sut = initialisePublicClientApplication(customAuthorityURLFormat: .tenantSubdomainTenantId) else {
             XCTFail("Missing information")
             return
         }
 
         let flowErrorExp = expectation(description: "sign in flow error")
-        let delegate = SignInV2DelegateSpy(expectation: flowErrorExp)
+        let delegate = SignInV2DelegateSpy(expectation: flowErrorExp, selectionChallengeType: "password")
 
-        let parameters = MSALNativeAuthSignInParameters(username: UUID().uuidString + "@contoso.com")
-        parameters.password = "testpass"
+        let parameters = MSALNativeAuthSignInParametersV2(username: UUID().uuidString + "@contoso.com")
         parameters.correlationId = correlationId
         sut.signInV2(parameters: parameters, delegate: delegate)
 
@@ -86,6 +84,8 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
     // Hero Scenario 1.2.3. Sign in - Password is incorrect
     @MainActor
     func test_signInWithKnownUsernameInvalidPasswordResultsInError() async throws {
+        throw XCTSkip("Skipping test as currently prod API doesn't have latest changes")
+
         guard let sut = initialisePublicClientApplication(customAuthorityURLFormat: .tenantSubdomainTenantId),
               let username = retrieveUsernameForSignInUsernameAndPassword()
         else {
@@ -94,23 +94,25 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
         }
 
         let flowErrorExp = expectation(description: "sign in flow error")
-        let delegate = SignInV2DelegateSpy(expectation: flowErrorExp)
+        let delegate = SignInV2DelegateSpy(expectation: flowErrorExp, selectionChallengeType: "password")
 
-        let parameters = MSALNativeAuthSignInParameters(username: username)
-        parameters.password = "An Invalid Password"
+        let parameters = MSALNativeAuthSignInParametersV2(username: username)
         parameters.correlationId = correlationId
         sut.signInV2(parameters: parameters, delegate: delegate)
 
         await fulfillment(of: [flowErrorExp])
+        await submitRequiredPassword("An Invalid Password", delegate: delegate)
 
         XCTAssertTrue(delegate.onFlowErrorCalled)
         XCTAssertEqual(delegate.scenario, .signIn)
-        XCTAssertEqual(delegate.error?.isInvalidCredentials, true)
+        XCTAssertEqual(delegate.error?.isInvalidPassword, true)
     }
 
     // User Case 1.2.4. Sign In - User signs in with account A, while data for account A already exists in SDK persistence
     @MainActor
     func test_signInWithSameAccountSigned() async throws {
+        throw XCTSkip("Skipping test as currently prod API doesn't have latest changes")
+
         guard let sut = initialisePublicClientApplication(customAuthorityURLFormat: .tenantSubdomainTenantId),
               let username = retrieveUsernameForSignInUsernameAndPassword(),
               let password = await retrievePasswordForSignInUsername()
@@ -120,14 +122,14 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
         }
 
         let firstFlowCompletedExp = expectation(description: "first sign in flow completed")
-        let firstDelegate = SignInV2DelegateSpy(expectation: firstFlowCompletedExp)
+        let firstDelegate = SignInV2DelegateSpy(expectation: firstFlowCompletedExp, selectionChallengeType: "password")
 
-        let firstParameters = MSALNativeAuthSignInParameters(username: username)
-        firstParameters.password = password
+        let firstParameters = MSALNativeAuthSignInParametersV2(username: username)
         firstParameters.correlationId = correlationId
         sut.signInV2(parameters: firstParameters, delegate: firstDelegate)
 
         await fulfillment(of: [firstFlowCompletedExp])
+        await submitRequiredPassword(password, delegate: firstDelegate)
 
         XCTAssertTrue(firstDelegate.onFlowCompletedCalled)
         XCTAssertEqual(firstDelegate.scenario, .signIn)
@@ -135,14 +137,14 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
 //        XCTAssertEqual(firstDelegate.result?.account.username, username) // TODO: preferred_username is wrong in v2 id token. Work item: https://identitydivision.visualstudio.com/Engineering/_workitems/edit/3733810
 
         let secondFlowCompletedExp = expectation(description: "second sign in flow completed")
-        let secondDelegate = SignInV2DelegateSpy(expectation: secondFlowCompletedExp)
+        let secondDelegate = SignInV2DelegateSpy(expectation: secondFlowCompletedExp, selectionChallengeType: "password")
 
-        let secondParameters = MSALNativeAuthSignInParameters(username: username)
-        secondParameters.password = password
+        let secondParameters = MSALNativeAuthSignInParametersV2(username: username)
         secondParameters.correlationId = correlationId
         sut.signInV2(parameters: secondParameters, delegate: secondDelegate)
 
         await fulfillment(of: [secondFlowCompletedExp])
+        await submitRequiredPassword(password, delegate: secondDelegate)
 
         XCTAssertTrue(secondDelegate.onFlowCompletedCalled)
         XCTAssertEqual(secondDelegate.scenario, .signIn)
@@ -153,6 +155,8 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
     // User Case 1.2.5. Sign In - User signs in with account B, while data for account A already exists in SDK persistence
     @MainActor
     func test_signInWithDifferentAccountSigned() async throws {
+        throw XCTSkip("Skipping test as currently prod API doesn't have latest changes")
+
         guard let sut = initialisePublicClientApplication(customAuthorityURLFormat: .tenantSubdomainTenantId),
               let firstUsername = retrieveUsernameForSignInUsernameAndPassword(),
               let secondUsername = retrieveUsername2ForSignInUsernameAndPassword(),
@@ -163,14 +167,14 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
         }
 
         let firstFlowCompletedExp = expectation(description: "first sign in flow completed")
-        let firstDelegate = SignInV2DelegateSpy(expectation: firstFlowCompletedExp)
+        let firstDelegate = SignInV2DelegateSpy(expectation: firstFlowCompletedExp, selectionChallengeType: "password")
 
-        let firstParameters = MSALNativeAuthSignInParameters(username: firstUsername)
-        firstParameters.password = password
+        let firstParameters = MSALNativeAuthSignInParametersV2(username: firstUsername)
         firstParameters.correlationId = correlationId
         sut.signInV2(parameters: firstParameters, delegate: firstDelegate)
 
         await fulfillment(of: [firstFlowCompletedExp])
+        await submitRequiredPassword(password, delegate: firstDelegate)
 
         XCTAssertTrue(firstDelegate.onFlowCompletedCalled)
         XCTAssertEqual(firstDelegate.scenario, .signIn)
@@ -178,40 +182,40 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
 //        XCTAssertEqual(firstDelegate.result?.account.username, firstUsername) // TODO: preferred_username is wrong in v2 id token
 
         let secondFlowCompletedExp = expectation(description: "second sign in flow completed")
-        let secondDelegate = SignInV2DelegateSpy(expectation: secondFlowCompletedExp)
+        let secondDelegate = SignInV2DelegateSpy(expectation: secondFlowCompletedExp, selectionChallengeType: "password")
 
-        let secondParameters = MSALNativeAuthSignInParameters(username: secondUsername)
-        secondParameters.password = password
+        let secondParameters = MSALNativeAuthSignInParametersV2(username: secondUsername)
         secondParameters.correlationId = correlationId
         sut.signInV2(parameters: secondParameters, delegate: secondDelegate)
 
         await fulfillment(of: [secondFlowCompletedExp])
+        await submitRequiredPassword(password, delegate: secondDelegate)
 
         XCTAssertTrue(secondDelegate.onFlowCompletedCalled)
         XCTAssertEqual(secondDelegate.scenario, .signIn)
         XCTAssertNotNil(secondDelegate.result?.idToken)
-        XCTAssertEqual(secondDelegate.result?.account.username, secondUsername)
+//        XCTAssertEqual(secondDelegate.result?.account.username, secondUsername) // TODO: preferred_username is wrong in v2 id token. ADO: https://identitydivision.visualstudio.com/Engineering/_workitems/edit/3776257
     }
 
     // User Case 1.2.7. Sign In - User email is registered with email OTP auth method, which is supported by the developer
     @MainActor
     func test_signInWithOTPSufficientChallengeResultsInSuccess() async throws {
+        throw XCTSkip("Skipping test as currently prod API doesn't have latest changes")
+
         let username = try emailOTPUsernameForCurrentTest()
 
-        guard let sut = initialisePublicClientApplication(customAuthorityURLFormat: .tenantSubdomainTenantId),
-              let password = await retrievePasswordForSignInUsername()
+        guard let sut = initialisePublicClientApplication(customAuthorityURLFormat: .tenantSubdomainTenantId)
         else {
             XCTFail("Missing information")
             return
         }
 
         let codeRequiredExp = expectation(description: "code required")
-        let delegate = SignInV2DelegateSpy(expectation: codeRequiredExp)
+        let delegate = SignInV2DelegateSpy(expectation: codeRequiredExp, selectionChallengeType: "email")
 
         markEmailCheckpoint()
 
-        let parameters = MSALNativeAuthSignInParameters(username: username)
-        parameters.password = password
+        let parameters = MSALNativeAuthSignInParametersV2(username: username)
         parameters.correlationId = correlationId
         sut.signInV2(parameters: parameters, delegate: delegate)
 
@@ -251,6 +255,8 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
     // Sign in - Password is incorrect (sent over MSALNativeAuthPasswordRequiredState)
     @MainActor
     func test_signInAndSendingIncorrectPasswordResultsInError() async throws {
+        throw XCTSkip("Skipping test as currently prod API doesn't have latest changes")
+
         guard let sut = initialisePublicClientApplication(customAuthorityURLFormat: .tenantSubdomainTenantId),
               let username = retrieveUsernameForSignInUsernameAndPassword()
         else {
@@ -259,9 +265,9 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
         }
 
         let passwordRequiredExp = expectation(description: "password required")
-        let delegate = SignInV2DelegateSpy(expectation: passwordRequiredExp)
+        let delegate = SignInV2DelegateSpy(expectation: passwordRequiredExp, selectionChallengeType: "password")
 
-        let parameters = MSALNativeAuthSignInParameters(username: username)
+        let parameters = MSALNativeAuthSignInParametersV2(username: username)
         parameters.correlationId = correlationId
         sut.signInV2(parameters: parameters, delegate: delegate)
 
@@ -286,19 +292,35 @@ final class MSALNativeAuthSignInUsernameAndPasswordV2EndToEndTests: MSALNativeAu
         XCTAssertEqual(delegate.scenario, .signIn)
         XCTAssertEqual(delegate.error?.isInvalidPassword, true)
     }
+
+    @MainActor
+    private func submitRequiredPassword(_ password: String, delegate: SignInV2DelegateSpy) async {
+        guard let state = delegate.passwordRequiredState else {
+            XCTFail("onPasswordRequired not called")
+            return
+        }
+        XCTAssertEqual(delegate.scenario, .signIn)
+        let responseExp = expectation(description: "password submission response")
+        delegate.reset(expectation: responseExp)
+        state.submitPassword(password, delegate: delegate)
+        await fulfillment(of: [responseExp])
+    }
 }
 
 @MainActor
 final class SignInV2DelegateSpy: NSObject,
     MSALNativeAuthCodeRequiredDelegate,
-    MSALNativeAuthPasswordRequiredDelegate {
+    MSALNativeAuthPasswordRequiredDelegate,
+    MSALNativeAuthAuthMethodSelectionRequiredDelegate {
 
     private var expectation: XCTestExpectation
+    private let selectionChallengeType: String?
 
     private(set) var onCodeRequiredCalled = false
     private(set) var onPasswordRequiredCalled = false
     private(set) var onFlowCompletedCalled = false
     private(set) var onFlowErrorCalled = false
+    private(set) var onAuthMethodSelectionRequiredCalled = false
 
     private(set) var codeRequiredState: MSALNativeAuthCodeRequiredState?
     private(set) var passwordRequiredState: MSALNativeAuthPasswordRequiredState?
@@ -309,8 +331,9 @@ final class SignInV2DelegateSpy: NSObject,
     private(set) var channelTargetType: MSALNativeAuthChannelType?
     private(set) var codeLength = 0
 
-    init(expectation: XCTestExpectation) {
+    init(expectation: XCTestExpectation, selectionChallengeType: String? = nil) {
         self.expectation = expectation
+        self.selectionChallengeType = selectionChallengeType
         super.init()
     }
 
@@ -320,6 +343,7 @@ final class SignInV2DelegateSpy: NSObject,
         onPasswordRequiredCalled = false
         onFlowCompletedCalled = false
         onFlowErrorCalled = false
+        onAuthMethodSelectionRequiredCalled = false
         codeRequiredState = nil
         passwordRequiredState = nil
         result = nil
@@ -345,6 +369,20 @@ final class SignInV2DelegateSpy: NSObject,
         passwordRequiredState = state
         self.scenario = scenario
         expectation.fulfill()
+    }
+
+    func onAuthMethodSelectionRequired(
+        state: MSALNativeAuthAuthMethodSelectionRequiredState,
+        scenario: MSALNativeAuthFlowScenario
+    ) {
+        onAuthMethodSelectionRequiredCalled = true
+        self.scenario = scenario
+        guard let selectionChallengeType,
+              let method = state.authMethods.first(where: { $0.challengeType == selectionChallengeType }) else {
+            expectation.fulfill()
+            return
+        }
+        state.selectAuthMethod(method, delegate: self)
     }
 
     func onFlowCompleted(result: MSALNativeAuthUserAccountResult, scenario: MSALNativeAuthFlowScenario) {

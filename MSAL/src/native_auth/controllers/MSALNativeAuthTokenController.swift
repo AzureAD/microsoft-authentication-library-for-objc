@@ -54,7 +54,11 @@ class MSALNativeAuthTokenController: MSALNativeAuthBaseController, MSALNativeAut
     func performAndValidateTokenRequest(
         _ request: MSIDHttpRequest,
         context: MSALNativeAuthRequestContext) async -> MSALNativeAuthTokenValidatedResponse {
-            let ciamTokenResponse: Result<MSALNativeAuthCIAMTokenResponse, Error> = await performTokenRequest(request, context: context)
+            let ciamTokenResponse: Result<MSALNativeAuthCIAMTokenResponse, Error> = await performTokenRequest(
+                request,
+                requestCorrelationId: request.context?.correlationId().uuidString,
+                context: context
+            )
             return responseValidator.validate(
                 context: context,
                 result: ciamTokenResponse
@@ -120,12 +124,14 @@ class MSALNativeAuthTokenController: MSALNativeAuthBaseController, MSALNativeAut
     func cacheTokenResponse(
         _ tokenResponse: MSIDTokenResponse,
         context: MSIDRequestContext,
-        msidConfiguration: MSIDConfiguration
+        msidConfiguration: MSIDConfiguration,
+        claimsRequestJson: String?
     ) throws -> MSIDTokenResult {
         return try cacheAccessor.cache(
             tokenResponse,
             context: context,
-            msidConfiguration: msidConfiguration
+            msidConfiguration: msidConfiguration,
+            claimsRequestJson: claimsRequestJson
         ) { [responseValidator] tokenResult, accountIdentifier in
             try responseValidator.validateAccount(with: tokenResult, context: context, accountIdentifier: accountIdentifier)
         }

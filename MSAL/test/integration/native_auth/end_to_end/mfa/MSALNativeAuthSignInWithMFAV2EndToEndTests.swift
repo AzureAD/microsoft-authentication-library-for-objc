@@ -29,10 +29,10 @@ import MSAL
 final class MSALNativeAuthSignInWithMFAV2EndToEndTests: MSALNativeAuthEndToEndPasswordTestCase {
 
     override func setUpWithError() throws {
-        try super.setUpWithError()
-        throw XCTSkip("SignIn V2 requires a test slice. Disable this test until api is in prod.")
-    }
-
+           try super.setUpWithError()
+           throw XCTSkip("MFA doesn't work in prod.") // ADO: https://identitydivision.visualstudio.com/Engineering/_workitems/edit/3776268
+       }
+    
     @MainActor
     func test_signInUsingPasswordWithMFASubmitWrongChallengeResendChallengeThen_completeSuccessfully() async throws {
         guard let username = retrieveUsernameForSignInUsernamePasswordAndMFA(),
@@ -44,12 +44,11 @@ final class MSALNativeAuthSignInWithMFAV2EndToEndTests: MSALNativeAuthEndToEndPa
         }
 
         let mfaRequiredExp = expectation(description: "MFA required")
-        let delegate = SignInWithMFAV2DelegateSpy(expectation: mfaRequiredExp)
+        let delegate = SignInWithMFAV2DelegateSpy(expectation: mfaRequiredExp, password: password)
 
         guard let mfaRequiredState = await signInUsingPassword(
             application: application,
             username: username,
-            password: password,
             delegate: delegate,
             expectation: mfaRequiredExp
         ) else {
@@ -98,12 +97,11 @@ final class MSALNativeAuthSignInWithMFAV2EndToEndTests: MSALNativeAuthEndToEndPa
         }
 
         let mfaRequiredExp = expectation(description: "MFA required")
-        let delegate = SignInWithMFAV2DelegateSpy(expectation: mfaRequiredExp)
+        let delegate = SignInWithMFAV2DelegateSpy(expectation: mfaRequiredExp, password: password)
 
         guard let mfaRequiredState = await signInUsingPassword(
             application: application,
             username: username,
-            password: password,
             delegate: delegate,
             expectation: mfaRequiredExp
         ) else {
@@ -141,10 +139,9 @@ final class MSALNativeAuthSignInWithMFAV2EndToEndTests: MSALNativeAuthEndToEndPa
         let authenticationContextATClaimJson = "\"acrs\":[\"\(authenticationContextId)"
 
         let mfaRequiredExp = expectation(description: "MFA required")
-        let delegate = SignInWithMFAV2DelegateSpy(expectation: mfaRequiredExp)
+        let delegate = SignInWithMFAV2DelegateSpy(expectation: mfaRequiredExp, password: password)
 
-        let parameters = MSALNativeAuthSignInParameters(username: username)
-        parameters.password = password
+        let parameters = MSALNativeAuthSignInParametersV2(username: username)
         parameters.claimsRequest = MSALClaimsRequest(
             jsonString: authenticationContextRequestClaimJson,
             error: nil
@@ -154,10 +151,10 @@ final class MSALNativeAuthSignInWithMFAV2EndToEndTests: MSALNativeAuthEndToEndPa
 
         await fulfillment(of: [mfaRequiredExp])
 
-        guard delegate.onMFARequiredCalled,
+        guard delegate.onAuthMethodSelectionRequiredCalled,
               let mfaRequiredState = delegate.mfaRequiredState
         else {
-            XCTFail("onMFARequired not called")
+            XCTFail("onAuthMethodSelectionRequired not called")
             return
         }
 
@@ -203,21 +200,19 @@ final class MSALNativeAuthSignInWithMFAV2EndToEndTests: MSALNativeAuthEndToEndPa
     private func signInUsingPassword(
         application: MSALNativeAuthPublicClientApplication,
         username: String,
-        password: String,
         delegate: SignInWithMFAV2DelegateSpy,
         expectation: XCTestExpectation
-    ) async -> MSALNativeAuthMFARequiredState? {
-        let parameters = MSALNativeAuthSignInParameters(username: username)
-        parameters.password = password
+    ) async -> MSALNativeAuthAuthMethodSelectionRequiredState? {
+        let parameters = MSALNativeAuthSignInParametersV2(username: username)
         parameters.correlationId = correlationId
         application.signInV2(parameters: parameters, delegate: delegate)
 
         await fulfillment(of: [expectation])
 
-        guard delegate.onMFARequiredCalled,
+        guard delegate.onAuthMethodSelectionRequiredCalled,
               let mfaRequiredState = delegate.mfaRequiredState
         else {
-            XCTFail("onMFARequired not called")
+            XCTFail("onAuthMethodSelectionRequired not called")
             return nil
         }
 
@@ -229,7 +224,7 @@ final class MSALNativeAuthSignInWithMFAV2EndToEndTests: MSALNativeAuthEndToEndPa
 
     @MainActor
     private func selectEmailAuthMethod(
-        state: MSALNativeAuthMFARequiredState,
+        state: MSALNativeAuthAuthMethodSelectionRequiredState,
         delegate: SignInWithMFAV2DelegateSpy
     ) async throws -> MSALNativeAuthMFAVerificationRequiredState? {
         guard let emailAuthMethod = state.authMethods.first(where: { $0.channelTargetType.isEmailType }) else {
@@ -311,30 +306,34 @@ final class MSALNativeAuthSignInWithMFAV2EndToEndTests: MSALNativeAuthEndToEndPa
 
 @MainActor
 private final class SignInWithMFAV2DelegateSpy: NSObject,
-    MSALNativeAuthMFARequiredDelegate,
+    MSALNativeAuthPasswordRequiredDelegate,
+    MSALNativeAuthAuthMethodSelectionRequiredDelegate,
     MSALNativeAuthMFAVerificationRequiredDelegate {
 
     private var expectation: XCTestExpectation
+    private let password: String
+    private var hasSubmittedPassword = false
 
-    private(set) var onMFARequiredCalled = false
+    private(set) var onAuthMethodSelectionRequiredCalled = false
     private(set) var onMFAVerificationRequiredCalled = false
     private(set) var onFlowCompletedCalled = false
     private(set) var onFlowErrorCalled = false
 
-    private(set) var mfaRequiredState: MSALNativeAuthMFARequiredState?
+    private(set) var mfaRequiredState: MSALNativeAuthAuthMethodSelectionRequiredState?
     private(set) var mfaVerificationRequiredState: MSALNativeAuthMFAVerificationRequiredState?
     private(set) var result: MSALNativeAuthUserAccountResult?
     private(set) var error: MSALNativeAuthFlowError?
     private(set) var scenario: MSALNativeAuthFlowScenario?
 
-    init(expectation: XCTestExpectation) {
+    init(expectation: XCTestExpectation, password: String) {
         self.expectation = expectation
+        self.password = password
         super.init()
     }
 
     func reset(expectation: XCTestExpectation) {
         self.expectation = expectation
-        onMFARequiredCalled = false
+        onAuthMethodSelectionRequiredCalled = false
         onMFAVerificationRequiredCalled = false
         onFlowCompletedCalled = false
         onFlowErrorCalled = false
@@ -345,8 +344,23 @@ private final class SignInWithMFAV2DelegateSpy: NSObject,
         scenario = nil
     }
 
-    func onMFARequired(state: MSALNativeAuthMFARequiredState, scenario: MSALNativeAuthFlowScenario) {
-        onMFARequiredCalled = true
+    func onPasswordRequired(state: MSALNativeAuthPasswordRequiredState, scenario: MSALNativeAuthFlowScenario) {
+        XCTAssertEqual(scenario, .signIn)
+        hasSubmittedPassword = true
+        state.submitPassword(password, delegate: self)
+    }
+
+    func onAuthMethodSelectionRequired(state: MSALNativeAuthAuthMethodSelectionRequiredState, scenario: MSALNativeAuthFlowScenario) {
+        if !hasSubmittedPassword {
+            guard let method = state.authMethods.first(where: { $0.challengeType == "password" }) else {
+                XCTFail("No primary password authentication method found")
+                expectation.fulfill()
+                return
+            }
+            state.selectAuthMethod(method, delegate: self)
+            return
+        }
+        onAuthMethodSelectionRequiredCalled = true
         mfaRequiredState = state
         self.scenario = scenario
 
