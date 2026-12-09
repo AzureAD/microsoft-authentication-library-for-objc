@@ -22,6 +22,7 @@
 // THE SOFTWARE.
 
 #import <XCTest/XCTest.h>
+#import <math.h>
 #import "MSALTestAppDPoPScheme.h"
 #import "MSALResult+Internal.h"
 #import "MSALAADAuthority.h"
@@ -36,6 +37,16 @@
 #import "MSIDTestURLResponse.h"
 #import "MSIDTestURLSession.h"
 #import "MSIDTestURLSessionDataTask.h"
+#import "MSIDSilentController.h"
+#import "MSIDRequestParameters.h"
+#import "MSIDTestTokenRequestProvider.h"
+#import "MSALErrorConverter.h"
+#import "MSALError.h"
+#import "MSIDAADAuthority.h"
+#import "MSIDDefaultTokenCacheAccessor.h"
+#import "MSIDTestCacheDataSource.h"
+#import "MSIDAccountIdentifier.h"
+#import "MSIDConfiguration.h"
 
 @interface MSALTestAppDPoPScheme (ResourceTests)
 - (instancetype)initWithRequestURL:(NSURL *)url
@@ -94,6 +105,75 @@
 {
     self.issuedAt = self.issuedAt ?: (NSInteger)[NSDate date].timeIntervalSince1970;
     return @(self.issuedAt++);
+}
+
+@end
+
+@interface MSALTestAppDPoPEnforcingResourceScheme : MSALTestAppDPoPFixtureScheme
+// The synthetic resource's trusted token-to-key registration is independent of request headers.
+@property (nonatomic) MSIDAssymetricKeyPair *boundKeyPair;
+@property (nonatomic, copy) NSString *acceptedAccessToken;
+@property (nonatomic) NSMutableSet<NSString *> *acceptedProofIdentifiers;
+@property (nonatomic) NSMutableArray<NSNumber *> *statuses;
+@end
+
+@implementation MSALTestAppDPoPEnforcingResourceScheme
+
+- (void)sendResourceRequest:(NSURLRequest *)request
+                completion:(void (^)(NSURLResponse *, NSError *))completion
+{
+    self.requests = self.requests ?: [NSMutableArray new];
+    self.statuses = self.statuses ?: [NSMutableArray new];
+    self.acceptedProofIdentifiers = self.acceptedProofIdentifiers ?: [NSMutableSet new];
+    [self.requests addObject:request];
+    NSString *proof = [request valueForHTTPHeaderField:@"DPoP"];
+    NSArray<NSString *> *parts = [proof componentsSeparatedByString:@"."];
+    BOOL accepted = [[request valueForHTTPHeaderField:@"Authorization"]
+                     isEqualToString:[@"DPoP " stringByAppendingString:self.acceptedAccessToken]] && parts.count == 3;
+    if (accepted)
+    {
+        NSData *headerData = [NSData msidDataFromBase64UrlEncodedString:parts[0]];
+        NSData *payloadData = [NSData msidDataFromBase64UrlEncodedString:parts[1]];
+        id header = headerData ? [NSJSONSerialization JSONObjectWithData:headerData options:0 error:nil] : nil;
+        id payload = payloadData ? [NSJSONSerialization JSONObjectWithData:payloadData options:0 error:nil] : nil;
+        accepted = [header isKindOfClass:NSDictionary.class] && [payload isKindOfClass:NSDictionary.class];
+        if (accepted)
+        {
+            id jwk = header[@"jwk"];
+            id identifier = payload[@"jti"];
+            id issuedAt = payload[@"iat"];
+            NSString *expectedHash = [[[self.acceptedAccessToken dataUsingEncoding:NSUTF8StringEncoding] msidSHA256]
+                                      msidBase64UrlEncodedString];
+            accepted = [header[@"typ"] isEqual:@"dpop+jwt"] && [header[@"alg"] isEqual:@"RS256"] &&
+                [jwk isKindOfClass:NSDictionary.class] && [jwk[@"kty"] isEqual:@"RSA"] &&
+                [jwk[@"n"] isEqual:self.boundKeyPair.keyModulus] && [jwk[@"e"] isEqual:self.boundKeyPair.keyExponent] &&
+                !jwk[@"d"] && [payload[@"ath"] isEqual:expectedHash] &&
+                [payload[@"htm"] isEqual:request.HTTPMethod] && [payload[@"htu"] isEqual:@"https://example.invalid/api"] &&
+                [identifier isKindOfClass:NSString.class] && [identifier length] > 0 &&
+                ![self.acceptedProofIdentifiers containsObject:identifier] &&
+                [issuedAt isKindOfClass:NSNumber.class] &&
+                fabs([issuedAt doubleValue] - [NSDate date].timeIntervalSince1970) <= 60;
+            if (accepted)
+            {
+                NSData *input = [[NSString stringWithFormat:@"%@.%@", parts[0], parts[1]] dataUsingEncoding:NSUTF8StringEncoding];
+                NSData *signature = [NSData msidDataFromBase64UrlEncodedString:parts[2]];
+                accepted = signature && SecKeyVerifySignature(self.boundKeyPair.publicKeyRef,
+                                                              kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256,
+                                                              (__bridge CFDataRef)input,
+                                                              (__bridge CFDataRef)signature, NULL);
+                if (accepted)
+                {
+                    [self.acceptedProofIdentifiers addObject:identifier];
+                }
+            }
+        }
+    }
+    NSInteger status = accepted ? 204 : 401;
+    [self.statuses addObject:@(status)];
+    NSDictionary *headers = accepted ? @{} : @{@"WWW-Authenticate": @"DPoP error=\"invalid_dpop_proof\""};
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:status HTTPVersion:@"HTTP/1.1"
+                                                         headerFields:headers];
+    completion(response, nil);
 }
 
 @end
@@ -157,6 +237,38 @@
                                  (__bridge CFDataRef)input, (__bridge CFDataRef)signature, NULL);
 }
 
+- (void)testSilentDPoP_whenNoBrokerFallback_shouldExposeInteractionRequiredExactlyOnce
+{
+    MSIDRequestParameters *parameters = [MSIDRequestParameters new];
+    parameters.authority = [[MSIDAADAuthority alloc] initWithURL:[NSURL URLWithString:@"https://login.microsoftonline.com/test-tenant"]
+                                                    rawTenant:nil context:nil error:nil];
+    parameters.clientId = @"test-client";
+    parameters.target = @"scope.one";
+    parameters.redirectUri = @"test-app://auth";
+    parameters.authScheme = [self.scheme createMSIDAuthenticationSchemeWithParams:[self.scheme getSchemeParameters:self.popManager]];
+    parameters.correlationId = [NSUUID UUID];
+    parameters.telemetryRequestId = [NSUUID UUID].UUIDString;
+    MSIDTestTokenRequestProvider *provider = [[MSIDTestTokenRequestProvider alloc] initWithTestResponse:nil
+                                                                                           testError:nil
+                                                                               testWebMSAuthResponse:nil];
+    MSIDSilentController *controller = [[MSIDSilentController alloc] initWithRequestParameters:parameters
+                                                                               forceRefresh:YES
+                                                                       tokenRequestProvider:provider
+                                                                                      error:nil];
+    XCTAssertNotNil(controller);
+    controller.skipLocalRt = YES;
+    __block NSUInteger completions = 0;
+    [controller acquireToken:^(MSIDTokenResult *result, NSError *error)
+    {
+        completions++;
+        XCTAssertNil(result);
+        NSError *publicError = [MSALErrorConverter msalErrorFromMsidError:error];
+        XCTAssertEqualObjects(publicError.domain, MSALErrorDomain);
+        XCTAssertEqual(publicError.code, MSALErrorInteractionRequired);
+    }];
+    XCTAssertEqual(completions, 1U);
+}
+
 - (void)testGetClientAccessToken_whenBindingMatches_shouldKeepRawTokenAndSignSeparateHeaders
 {
     NSDictionary *parameters = [self.scheme getSchemeParameters:self.popManager];
@@ -188,6 +300,69 @@
     XCTAssertEqualObjects(request.URL.query, @"query=value");
     XCTAssertEqualObjects([request valueForHTTPHeaderField:@"DPoP"], proof);
     XCTAssertEqualObjects(self.scheme.authorizationHeaders, headers);
+}
+
+- (void)testBindingIntegration_whenFreshAndReopenedCachedTokens_shouldEnforceTheTrustedProofKey
+{
+    MSIDAccessTokenWithAuthScheme *fresh = [self accessToken];
+    fresh.environment = @"login.microsoftonline.com";
+    fresh.realm = @"test-tenant";
+    fresh.clientId = @"test-client";
+    fresh.accountIdentifier = [[MSIDAccountIdentifier alloc] initWithDisplayableId:nil homeAccountId:@"test-account.test-tenant"];
+    fresh.scopes = [NSOrderedSet orderedSetWithObject:@"scope.one"];
+    fresh.expiresOn = [NSDate dateWithTimeIntervalSinceNow:3600];
+    XCTAssertFalse(fresh.createdFromCacheItem);
+    MSIDTestCacheDataSource *dataSource = [MSIDTestCacheDataSource new];
+    MSIDDefaultTokenCacheAccessor *cache = [[MSIDDefaultTokenCacheAccessor alloc] initWithDataSource:dataSource otherCacheAccessors:nil];
+    NSError *error = nil;
+    XCTAssertTrue([cache saveToken:fresh context:nil error:&error]);
+    XCTAssertNil(error);
+    cache = [[MSIDDefaultTokenCacheAccessor alloc] initWithDataSource:dataSource otherCacheAccessors:nil];
+    MSIDAADAuthority *nativeAuthority = [[MSIDAADAuthority alloc] initWithURL:[NSURL URLWithString:@"https://login.microsoftonline.com/test-tenant"]
+                                                                 rawTenant:nil context:nil error:nil];
+    MSIDConfiguration *configuration = [[MSIDConfiguration alloc] initWithAuthority:nativeAuthority
+                                                                       redirectUri:@"test-app://auth"
+                                                                          clientId:@"test-client"
+                                                                            target:@"scope.one"];
+    configuration.authScheme = [self.scheme createMSIDAuthenticationSchemeWithParams:[self.scheme getSchemeParameters:self.popManager]];
+    MSIDAccessToken *cached = [cache getAccessTokenForAccount:fresh.accountIdentifier configuration:configuration context:nil error:&error];
+    XCTAssertNotNil(cached);
+    XCTAssertNil(error);
+    XCTAssertTrue(cached.createdFromCacheItem);
+    MSALAADAuthority *authority = [[MSALAADAuthority alloc] initWithURL:nativeAuthority.url error:nil];
+    for (MSIDAccessToken *token in @[fresh, cached])
+    {
+        MSALTestAppDPoPEnforcingResourceScheme *requestScheme = [[MSALTestAppDPoPEnforcingResourceScheme alloc]
+            initWithRequestURL:[NSURL URLWithString:@"https://example.invalid/api?query=value"]
+                    httpMethod:@"POST" keyPair:self.keyPair error:&error];
+        [requestScheme setBindingValidationEnabled:YES];
+        MSIDTokenResult *nativeResult = [self tokenResult];
+        nativeResult.accessToken = token;
+        MSALResult *result = [MSALResult resultWithMSIDTokenResult:nativeResult authority:authority authScheme:requestScheme
+                                                     popManager:self.popManager error:&error];
+        XCTAssertNotNil(result);
+        XCTAssertNil(error);
+        XCTAssertEqualObjects(result.accessToken, token.accessToken);
+        MSALTestAppDPoPEnforcingResourceScheme *scheme = (MSALTestAppDPoPEnforcingResourceScheme *)result.authScheme;
+        scheme.boundKeyPair = self.keyPair;
+        scheme.acceptedAccessToken = token.accessToken;
+        __block NSUInteger completions = 0;
+        [scheme validateResourceBindingWithCompletion:^(NSArray<MSALTestAppDPoPResourceResult *> *results)
+        {
+            completions++;
+            XCTAssertEqual(results.count, 3U);
+            XCTAssertEqual(results[0].verdict, MSALTestAppDPoPResourceAccepted);
+            XCTAssertEqual(results[1].verdict, MSALTestAppDPoPResourceRejected);
+            XCTAssertEqual(results[2].verdict, MSALTestAppDPoPResourceRejected);
+        }];
+        XCTAssertEqual(completions, 1U);
+        XCTAssertEqualObjects(scheme.statuses, (@[@204, @401, @401]));
+        XCTAssertEqual(scheme.requests.count, 3U);
+        NSString *wrongProof = [scheme.requests[1] valueForHTTPHeaderField:@"DPoP"];
+        XCTAssertTrue([self verifyProof:wrongProof publicKey:scheme.negativeKeyPair.publicKeyRef]);
+        XCTAssertFalse([self verifyProof:wrongProof publicKey:self.keyPair.publicKeyRef]);
+        XCTAssertNil([scheme.requests[2] valueForHTTPHeaderField:@"DPoP"]);
+    }
 }
 
 - (void)testGetClientAccessToken_whenAcquiredAgain_shouldCreateFreshProofWithoutMutatingPriorHeaders
