@@ -31,7 +31,7 @@ import Foundation
 // swiftlint:disable file_length
 /// Experimental MFA manager foundation with local registration reads.
 ///
-/// `registeredAuthMethods` projects and caches the injected storage snapshot, ignoring legacy enrollment checkpoints.
+/// `registeredAuthMethods` projects and caches the injected storage snapshot.
 /// Use `shared` instead of public construction. Its concrete storage and SAS dependencies remain fail-closed placeholders.
 /// All other operations still throw `MSALNativeAuthMFAError` with `isGeneralError == true`
 /// and "MFA API is not implemented." Their documentation describes intended contracts, not implemented behavior.
@@ -267,15 +267,13 @@ public actor MSALNativeAuthMFAManager {
     /// Await `updatePushRegistration` with the latest token before starting enrollment.
     /// Validates and normalizes activation input, rejecting unsupported or unsafe input.
     /// Forward validation pushes through `handlePushNotification`, even while activation is in flight.
-    /// This legacy POC persists pending enrollment context while activation and push validation complete.
+    /// Pending enrollment context stays in memory while activation and push validation complete.
     /// Validates the expected account, then confirms with the service before saving the registration locally.
     /// Returns only after confirmation and local persistence succeed.
     /// A lost confirmation response or local save failure throws without returning a registration;
     /// the service may already have activated the method. Cancellation does not undo service calls.
     /// No automatic retry, status reconciliation or compensating deletion is provided.
-    /// Retrying the same activation input can resume a saved activation/validation; an unresolved activation or
-    /// confirmation outcome blocks replay. A fresh activation input is not recovery of the previous attempt.
-    /// A different activation input cannot replace a pending enrollment.
+    /// Enrollment does not resume a saved activation or validation after restart.
     public func registerAuthMethod(
         registrationParameters: MSALNativeAuthMFARegistrationParameters
     ) async throws -> MSALNativeAuthMFARegistrationResult {
@@ -423,8 +421,7 @@ public actor MSALNativeAuthMFAManager {
             return cachedState
         }
 
-        var storedState = try storage.load()
-        storedState.pendingEnrollment = nil
+        let storedState = try storage.load()
         cachedState = storedState
         return storedState
     }
@@ -432,11 +429,8 @@ public actor MSALNativeAuthMFAManager {
     /// Persists a complete state snapshot and replaces the in-memory cache only after the save succeeds.
     /// - Throws: The storage write error; the cached state is unchanged on failure.
     private func saveState(_ newState: MSALNativeAuthMFAStoredState) throws {
-        var persistedState = newState
-        // Retire legacy enrollment checkpoints on the next write without resuming their server operations.
-        persistedState.pendingEnrollment = nil
-        try storage.save(persistedState)
-        cachedState = persistedState
+        try storage.save(newState)
+        cachedState = newState
     }
 
     /// Rejects an identifier whose remote deletion is confirmed or whose deletion request is being submitted.

@@ -17,13 +17,13 @@ sequenceDiagram
     else First state read
         SDK->>Storage: Load stored snapshot
         Storage-->>SDK: Accounts and token state
-        SDK->>SDK: Ignore legacy pending enrollment and cache snapshot
+        SDK->>SDK: Cache snapshot
     end
     SDK->>SDK: Project registration ID, account name and username
     SDK-->>App: Registration results, or [] when no accounts exist
 ```
 
-Cancellation is checked even on a cache hit. A storage failure throws through the manager's error boundary rather than returning an empty list. Reading does not write a migration or include pending enrollments, secrets, device tokens or active sign-in sessions.
+Cancellation is checked even on a cache hit. A storage failure throws through the manager's error boundary rather than returning an empty list. Reading does not write storage or include pending enrollments, secrets, device tokens or active sign-in sessions.
 
 The snapshot is process-local once loaded. A result is not proof of server-side registration or successful sign-in; this API does not refresh other processes' changes.
 

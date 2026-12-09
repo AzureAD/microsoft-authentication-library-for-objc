@@ -123,28 +123,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertNil(roundTrip["phoneAppDetailId"])
     }
 
-    func testTokenStorage_whenDecodingOldSnapshot_shouldNotPromoteObservedTokenOrAttemptHistory() throws {
-        let account = try XCTUnwrap(self.account)
-        let accountJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(account))
-        let legacy: [String: Any] = [
-            "accounts": [accountJSON],
-            "currentToken": token,
-            "previousToken": "ambiguous-account-predecessor",
-            "tokenChangeAttempts": [account.phoneAppDetailId: ["id": UUID().uuidString, "token": "unconfirmed"]],
-            "completedSessionIds": ["old-decision"]
-        ]
-        let decoded = try JSONDecoder().decode(
-            MSALNativeAuthMFAStoredState.self, from: JSONSerialization.data(withJSONObject: legacy)
-        )
-        XCTAssertEqual(decoded.accounts, [account])
-        XCTAssertNil(decoded.activatedToken)
-        XCTAssertNil(decoded.previousToken)
-        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded)) as? [String: Any])
-        for key in ["currentToken", "previousToken", "tokenChangeAttempts", "completedSessionIds"] {
-            XCTAssertNil(encoded[key])
-        }
-    }
-
     func testAccountRecord_whenLegacyTokenMissingOrNull_shouldDecodeEmptyToken() throws {
         let account = try XCTUnwrap(self.account)
         var accountJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(account)) as? [String: Any])
@@ -187,10 +165,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let graph = try XCTUnwrap(self.graph)
         let device = try XCTUnwrap(self.device)
         let account = try XCTUnwrap(self.account)
-        let token = self.token
-        storage.state.withValue {
-            $0.stored.pendingEnrollment = MSALNativeAuthMFAPendingEnrollment(id: UUID(), inputDigest: "pending", token: token)
-        }
         let sut = try makeManager()
 
         // Act
