@@ -5697,6 +5697,145 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         return notification
     }
 
+    func testLegacyValidationXML_whenGroupKeyPresentAbsentOrEmpty_shouldPreserveServerValue() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        for (element, expected) in [("<groupKey>server-group</groupKey>", "server-group"), ("", ""), ("<groupKey/>", "")] {
+            let response = legacyValidationXMLFixture(groupElement: element)
+            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in response })
+            let result = try await client.validateDeviceToken(guid: guid, token: token, endpoint: endpoint)
+            XCTAssertEqual(result.groupKey, expected)
+            XCTAssertEqual(result.accountName, "Server account")
+            XCTAssertEqual(result.username, "")
+            XCTAssertEqual(result.dosPreventer, "server-dos")
+        }
+    }
+
+    func testLegacyValidationXML_whenAccountNameMissingOrEmpty_shouldRejectResponse() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        for nameElement in ["", "<accountName/>"] {
+            let response = legacyValidationXMLFixture(groupElement: "", nameElement: nameElement)
+            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in response })
+            do {
+                _ = try await client.validateDeviceToken(guid: guid, token: token, endpoint: endpoint)
+                XCTFail("Enrollment requires a nonempty server account name")
+            } catch {
+                XCTAssertEqual(error as? Failure, .invalidResponse)
+            }
+        }
+    }
+
+    func testLegacyActivationXML_whenRoutingAbsentEmptyOrPresent_shouldPreserveOptionalMetadata() throws {
+        for routing in ["", "<ReplicationScope/><RoutingHint/><CountryCode/>",
+                        "<ReplicationScope>scope</ReplicationScope><RoutingHint>hint</RoutingHint><CountryCode>US</CountryCode>"] {
+            let xml = try MSALNativeAuthMFAXml.parse(Data("""
+            <activationInfo><Username>user@example.test</Username><OathTokenSecretKey>test-secret</OathTokenSecretKey>
+            <ConfirmationCode>confirmation</ConfirmationCode><TenantId>tenant</TenantId><AzureObjectId>object</AzureObjectId>
+            \(routing)</activationInfo>
+            """.utf8))
+            let result = try MSALNativeAuthSASActivationResult(xml: xml)
+            XCTAssertEqual(result.username, "user@example.test")
+            XCTAssertEqual(result.secret, "test-secret")
+            XCTAssertEqual(result.confirmationCode, "confirmation")
+            XCTAssertEqual(result.tenantId, "tenant")
+            XCTAssertEqual(result.objectId, "object")
+            let hasRouting = routing.contains(">scope<")
+            XCTAssertEqual(result.replicationScope, hasRouting ? "scope" : nil)
+            XCTAssertEqual(result.routingHint, hasRouting ? "hint" : nil)
+            XCTAssertEqual(result.countryCode, hasRouting ? "US" : nil)
+        }
+    }
+
+    func testLegacyActivationXML_whenRequiredFieldMissingOrEmpty_shouldRejectResponse() throws {
+        let fields = ["Username", "OathTokenSecretKey", "ConfirmationCode", "TenantId", "AzureObjectId"]
+        for missing in fields {
+            for omit in [false, true] {
+                let children = fields.compactMap { field -> MSALNativeAuthMFAXml? in
+                    if field == missing && omit { return nil }
+                    return MSALNativeAuthMFAXml(name: field, text: field == missing ? "" : "value")
+                }
+                let xml = MSALNativeAuthMFAXml(name: "activationInfo", children: children)
+                XCTAssertThrowsError(try MSALNativeAuthSASActivationResult(xml: xml)) {
+                    XCTAssertEqual($0 as? Failure, .invalidResponse)
+                }
+            }
+        }
+    }
+
+    // swiftlint:disable:next function_body_length
+    func testLegacyEnrollment_whenGroupKeyMissingOrEmpty_shouldPersistAndAllowPendingDiscovery() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let activation = MSALNativeAuthMFAActivation(code: "test-activation", endpoint: endpoint)
+        let activationXML = try MSALNativeAuthMFAXml.parse(Data("""
+        <activationInfo><Username>\(account.username)</Username><OathTokenSecretKey>\(account.secret)</OathTokenSecretKey>
+        <ConfirmationCode>confirmation</ConfirmationCode><TenantId>\(account.tenantId)</TenantId>
+        <AzureObjectId>\(account.objectId)</AzureObjectId></activationInfo>
+        """.utf8))
+        let activationResult = try MSALNativeAuthSASActivationResult(xml: activationXML)
+        let notification = MSALNativeAuthSASNotification.validation(MSALNativeAuthSASValidationNotification(
+            guid: guid, endpoint: endpoint, scenario: .enrollment, counter: 7, tenantId: account.tenantId
+        ))
+        for groupElement in ["", "<groupKey/>"] {
+            let validationXML = legacyValidationXMLFixture(groupElement: groupElement)
+            let pendingXML = Data("""
+            <pfpMessage><response><status disposition="success"/><phoneAppCheckForAuthenticationResponse>
+            <checkForAuthenticationResult>1</checkForAuthenticationResult><padUrl>https://sas.microsoft.com/pad</padUrl>
+            <phoneAppDetailId>\(account.phoneAppDetailId)</phoneAppDetailId>
+            <username>\(account.username)</username><oathCounter>7</oathCounter>
+            </phoneAppCheckForAuthenticationResponse></response></pfpMessage>
+            """.utf8)
+            let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+                requests.withValue { $0.append(request) }
+                switch request.value(forHTTPHeaderField: "x-ms-mac-action") {
+                case "PhoneAppValidateDeviceToken": return validationXML
+                case "PhoneAppCheckForAuthentication": return pendingXML
+                default: throw Failure.invalidResponse
+                }
+            })
+            let validation = try await client.validateDeviceToken(guid: guid, token: token, endpoint: endpoint)
+            storage.state.withValue { $0.stored.accounts = [] }
+            let sut = try makeManager()
+            sas.state.withValue {
+                $0.input = .success(activation)
+                $0.activation = .success(activationResult)
+                $0.validation = .success(validation)
+                $0.confirmation = .success(account.phoneAppDetailId)
+                $0.notification = .success(notification)
+                $0.onActivate = { _ = try await sut.handlePushNotification(payload: [:]) }
+            }
+            _ = try await sut.registerAuthMethod(registrationParameters: MSALNativeAuthMFARegistrationParameters(qrCode: "test-qr"))
+            let stored = try XCTUnwrap(storage.state.snapshot.stored.accounts.first)
+            XCTAssertEqual(stored.groupKey, "")
+            XCTAssertEqual(stored.username, account.username)
+            XCTAssertEqual(stored.name, "Server account")
+            XCTAssertEqual(stored.dosPreventer, "server-dos")
+            let pending = try await client.checkForAuthentication(account: stored, previousToken: nil, endpoint: endpoint)
+            XCTAssertEqual(pending?.groupKey, stored.groupKey)
+            XCTAssertEqual(pending?.registrationId, stored.phoneAppDetailId)
+            XCTAssertEqual(pending?.username, stored.username)
+            XCTAssertEqual(requests.snapshot.map { $0.value(forHTTPHeaderField: "x-ms-mac-action") },
+                           ["PhoneAppValidateDeviceToken", "PhoneAppCheckForAuthentication"])
+            let request = try XCTUnwrap(requests.snapshot.last)
+            let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let fields = try xml.child("request").child("phoneAppCheckForAuthenticationRequest")
+            XCTAssertEqual(try fields.value("dosPreventer"), stored.dosPreventer)
+            XCTAssertEqual(try fields.value("deviceToken"), stored.activatedToken)
+        }
+    }
+
+    private func legacyValidationXMLFixture(
+        groupElement: String, nameElement: String = "<accountName>Server account</accountName>"
+    ) -> Data {
+        Data("""
+        <pfpMessage><response><status disposition="success"/><phoneAppValidateDeviceTokenResponse>
+        <username/>\(nameElement)\(groupElement)<dosPreventer>server-dos</dosPreventer>
+        </phoneAppValidateDeviceTokenResponse></response></pfpMessage>
+        """.utf8)
+    }
+
     private func enhancedPushFields() -> [String: String] {
         [
             "type": "auth", "guid": guid, "url": "https://sas.microsoft.com/pad",
@@ -5761,6 +5900,46 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
         XCTAssertEqual((decisionError as? MSALNativeAuthMFAError)?.reason, .invalidSession)
         XCTAssertEqual(transport.sendCount.snapshot, 1)
+    }
+
+    func testDeleteAuthMethod_whenReenrolledDuringTokenAcquisition_shouldRejectWithoutDeletingReplacement() async throws {
+        // Arrange
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let graph = try XCTUnwrap(self.graph)
+        let provider = try XCTUnwrap(self.provider)
+        let account = try XCTUnwrap(self.account)
+        let parameters = graph.state.snapshot.parameters
+        let tokenResult = MSALTokenProviderResult(
+            accessToken: "unit-test-access-token", expiresOn: Date(timeIntervalSince1970: 4_000_000_000),
+            scopes: parameters.scopes, tenantId: account.tenantId, objectId: account.objectId,
+            authorityURL: parameters.authorityURL, authenticationScheme: "Bearer"
+        )
+        let sut = try makeManager()
+        try configureReplacementEnrollment(sut, account: account)
+        provider.state.withValue {
+            $0.result = .success(tokenResult)
+            $0.onAcquire = {
+                _ = try await sut.registerAuthMethod(
+                    registrationParameters: MSALNativeAuthMFARegistrationParameters(qrCode: "replacement")
+                )
+            }
+        }
+        graph.state.withValue { $0.result = .success(()) }
+
+        // Act
+        let error = await captureMFAOperationError {
+            try await sut.deleteAuthMethod(registrationId: account.phoneAppDetailId, tokenProvider: provider)
+        }
+
+        // Assert
+        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .unknownAccount)
+        XCTAssertEqual(provider.state.snapshot.requests.count, 1)
+        XCTAssertTrue(graph.state.snapshot.tokens.isEmpty)
+        XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
+        XCTAssertEqual(storage.state.snapshot.stored.accounts.first?.secret, "replacement-secret")
+        XCTAssertEqual(storage.state.snapshot.saveAttempts.count, 1)
+        XCTAssertTrue(sas.state.snapshot.invalidatedEndpoints.isEmpty)
     }
 
     func testEnhancedPush_whenComplete_shouldReuseSessionAndRespondWithoutFetchingDetails() async throws {
