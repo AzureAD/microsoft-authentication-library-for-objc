@@ -198,7 +198,10 @@ public actor MSALNativeAuthMFAManager {
     /// Active sessions keyed by challenge GUID. Reuses issued objects and tracks in-flight decisions.
     private var sessionContexts: [UUID: SessionContext] = [:]
 
-    /// Authenticator-style five-entry memory cache. Completion does not refresh order or reinsert evicted entries.
+    /// Authenticator-parity cap for the in-memory recent challenge-ID duplicate-delivery guard.
+    private static let recentAuthSessionCapacity = 5
+
+    /// Completion does not refresh order or reinsert evicted entries.
     /// This is not durable replay protection; SAS owns terminal challenge validation.
     private var recentAuthSessions: [(id: UUID, state: AuthSessionState)] = []
 
@@ -929,7 +932,7 @@ public actor MSALNativeAuthMFAManager {
             return
         }
         recentAuthSessions.removeAll { $0.id == guid }
-        if recentAuthSessions.count == 5 {
+        if recentAuthSessions.count == Self.recentAuthSessionCapacity {
             recentAuthSessions.removeFirst()
         }
         recentAuthSessions.append((guid, .inProgress))
