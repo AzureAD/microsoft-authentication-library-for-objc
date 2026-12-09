@@ -218,7 +218,7 @@ final class MSALMfaSampleModel: ObservableObject
     var canDeleteRegistration: Bool
     {
         deletingRegistrationId == nil && !isRegistering && !isLoadingChallenge
-            && !isRespondingToChallenge && challengePrompt == nil
+            && !isRespondingToChallenge && challengePrompt == nil && challengeStatus != .incorrectNumber
     }
 
     func deleteRegistration(id: String) async
@@ -233,15 +233,14 @@ final class MSALMfaSampleModel: ObservableObject
             deletingRegistrationId = nil
             registrationRevision += 1
             deletionRevision += 1
-            // Even a failed save can follow remote success. Refresh rather than presenting stale queued sessions.
-            queuedSessions.removeAll()
-            receivedSessions.removeAll()
+            // Even a failed save can follow remote success. Clear this registration's stale prompts and keys only.
+            invalidateRegistrationChallenges(id)
         }
         do
         {
             try await deleteRegistrationRequest(id)
             registrations.removeAll { $0.id == id }
-            challengeStatus = nil
+            if challengeStatus != .incorrectNumber { challengeStatus = nil }
         }
         catch is CancellationError
         {
@@ -314,8 +313,7 @@ final class MSALMfaSampleModel: ObservableObject
         // The token response can arrive before the approval HTTP response. Do not start deletion until both finish.
         if let response = challengeResponse { await response.task.value }
         cancelChallengeFlow()
-        queuedSessions.removeAll()
-        receivedSessions.removeAll()
+        if let deletingRegistrationId { invalidateRegistrationChallenges(deletingRegistrationId) }
     }
 
     private func startDeletionChallengeRefresh()
