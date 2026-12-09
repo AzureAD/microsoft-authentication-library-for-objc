@@ -156,7 +156,8 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
                 XML(name: "Version", text: version)
             ])
         ])
-        return try MSALNativeAuthSASActivationResult(legacyXML: result)
+        let info = try result.child("activationInfo")
+        return try MSALNativeAuthSASActivationResult(xml: info)
     }
 
     func confirmActivation(code: String, endpoint: URL) async throws -> String {
@@ -173,7 +174,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             context(guid: guid, token: token, proof: "", needsDos: true),
             XML(name: "validationResult", text: "yes"), XML(name: "accounts")
         ])
-        return try MSALNativeAuthSASValidationResult(legacyXML: result)
+        return try MSALNativeAuthSASValidationResult(xml: result)
     }
 
     func startDeviceTokenChange(
@@ -233,7 +234,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         guard !registrationId.isEmpty else { throw Failure.invalidResponse }
         guard let counter = UInt64(try result.value("oathCounter")) else { throw Failure.invalidResponse }
         return try MSALNativeAuthSASPendingAuthentication(
-            guid: "", registrationId: registrationId, groupKey: result.value("groupKey"),
+            guid: "", registrationId: registrationId, groupKey: result.optionalValue("groupKey") ?? "",
             endpoint: MSALNativeAuthMFAEndpoint.notification(host), username: result.value("username"), counter: counter
         )
     }
