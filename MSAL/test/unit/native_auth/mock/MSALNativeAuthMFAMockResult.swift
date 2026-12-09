@@ -1,4 +1,3 @@
-// ------------------------------------------------------------------------------
 //
 // Copyright (c) Microsoft Corporation.
 // All rights reserved.
@@ -10,7 +9,7 @@
 // in the Software without restriction, including without limitation the rights
 // to use, copy, modify, merge, publish, distribute, sublicense, and / or sell
 // copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions :
+// furnished to do so, subject to the following conditions:
 //
 // The above copyright notice and this permission notice shall be included in
 // all copies or substantial portions of the Software.
@@ -22,21 +21,17 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
-//
-// ------------------------------------------------------------------------------
 
-import Foundation
+import XCTest
 
-/// Durable marker written before starting an APNs token change for one registration.
-///
-/// The containing state's dictionary supplies the registration ID. The manager checks this marker before
-/// accepting completion and removes it when saving the validated token. After restart, a fresh update replaces
-/// an abandoned marker before contacting SAS. The ID is local bookkeeping, not a push correlation field.
-/// Never log its device token.
-internal struct MSALNativeAuthMFATokenChangeAttempt: Codable, Sendable {
-    /// Locally generated operation ID used to reject completion from a different attempt.
-    let id: UUID
+enum MSALNativeAuthMFAMockError: Error {
+    case unexpectedCall
+}
 
-    /// Target APNs token awaiting validation, not an OAuth access token.
-    let token: String
+func mfaMockResult<Value>(_ result: Result<Value, Error>?, operation: String) throws -> Value {
+    guard let result else {
+        XCTFail("Unconfigured mock operation: \(operation)")
+        throw MSALNativeAuthMFAMockError.unexpectedCall
+    }
+    return try result.get()
 }

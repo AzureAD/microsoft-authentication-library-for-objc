@@ -27,30 +27,35 @@
 
 import Foundation
 
-/// Complete persisted snapshot of MFA registrations and durable operation markers.
+/// Persisted MFA registrations and the global activated/previous APNs token pair.
 ///
-/// The manager saves this snapshot before operations requiring durable completion tracking or replay protection.
-/// Active authentication sessions and endpoint-discovery caches remain in memory and are not serialized here.
+/// Latest observations, token-change attempts, authentication sessions and decision history stay in memory.
 /// Contains credentials and personal data through its nested records; never log the snapshot or its encoded form.
 internal struct MSALNativeAuthMFAStoredState: Codable, Sendable {
     /// Server-confirmed registrations, each retaining its own validated APNs token.
     var accounts: [MSALNativeAuthMFAAccountRecord] = []
 
-    /// Latest APNs token supplied to the manager, which may not yet be validated for every registration.
-    var currentToken: String?
+    /// Device-level publication checkpoint, advanced even after reported V2 account failures.
+    /// This does not imply every registration was updated successfully.
+    var activatedToken: String?
 
-    /// Prior APNs token captured from the most recently completed registration token change, used during polling.
+    /// Predecessor of the global activated token, not the last account's previous token.
     var previousToken: String?
 
-    /// Enrollment checkpoint retained until confirmation is persisted or activation is definitively rejected.
-    var pendingEnrollment: MSALNativeAuthMFAPendingEnrollment?
+    enum CodingKeys: String, CodingKey {
+        case accounts, activatedToken, previousToken
+    }
+}
 
-    /// Replay-blocked challenge IDs, recorded before decision submission.
-    /// Membership does not prove server success: uncertain outcomes remain blocked to prevent duplicate decisions.
-    var completedSessionIds: Set<String> = []
-
-    /// Outstanding token-change attempts keyed by registration ID; retained across uncertain remote outcomes.
-    /// A fresh update replaces an abandoned attempt; completion must match the replacement ID and token.
-    /// Optional so older stored state without this field decodes without a migration.
-    var tokenChangeAttempts: [String: MSALNativeAuthMFATokenChangeAttempt]?
+internal extension MSALNativeAuthMFAStoredState {
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        accounts = try values.decode([MSALNativeAuthMFAAccountRecord].self, forKey: .accounts)
+        activatedToken = try values.decodeIfPresent(String.self, forKey: .activatedToken)
+        if activatedToken?.isEmpty == true { activatedToken = nil }
+        // A predecessor is meaningful only when a nonempty global token has been published.
+        if activatedToken != nil {
+            previousToken = try values.decodeIfPresent(String.self, forKey: .previousToken)
+        }
+    }
 }
