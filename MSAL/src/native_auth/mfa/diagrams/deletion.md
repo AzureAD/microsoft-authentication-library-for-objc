@@ -2,7 +2,7 @@
 
 `deleteAuthMethod(registrationId:tokenProvider:)` orchestrates remote deletion before removing SDK-owned local account state. The host supplies an `MSALTokenProvider`; the manager does not store its returned OAuth token with MFA credentials.
 
-This layer implements the manager workflow, not concrete Graph networking or Keychain persistence. The default `MSALNativeAuthMFAGraphDeletionRequest(account:)` and its send methods throw `networkUnavailable`; default storage also fails closed. The sequences below require injected storage and a Graph request implementation, as used by the manager tests. With usable storage but the default Graph factory, deletion throws before invoking the host token provider.
+This layer implements the manager workflow and concrete Keychain persistence, not Graph networking. The default `MSALNativeAuthMFAGraphDeletionRequest(account:)` and its send methods throw `networkUnavailable`. The sequences below require an injected Graph request implementation, as used by the manager tests. With usable storage but the default Graph factory, deletion throws before invoking the host token provider.
 
 ```mermaid
 sequenceDiagram
@@ -10,7 +10,7 @@ sequenceDiagram
     participant SDK as MFA Manager
     participant Provider as Host token provider
     participant Request as Injected Graph deletion request
-    participant Storage as Injected snapshot storage
+    participant Storage as SDK Keychain storage
 
     App->>SDK: deleteAuthMethod(registrationId, tokenProvider)
     SDK->>Storage: Load snapshot if not cached
@@ -57,7 +57,7 @@ The decision reservation is independent of the session context: re-enrollment, c
 sequenceDiagram
     participant App
     participant SDK as Same MFA Manager
-    participant Storage as Injected snapshot storage
+    participant Storage as SDK Keychain storage
 
     Note over App,SDK: Request returned successfully but the local save failed
     App->>SDK: deleteAuthMethod(same registrationId, tokenProvider)

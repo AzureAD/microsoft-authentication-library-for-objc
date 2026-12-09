@@ -133,7 +133,7 @@ The latest observation is memory-only. The shared `currentDeviceToken` helper la
 
 The persisted predecessor is meaningful only alongside a nonempty global activated token.
 
-The manager keeps encoded tokens distinct, including environment-qualified values (`sb-apns2-` versus `apns2-`), and uses singleton process ownership, sequential single-account V2 and no automatic retries. Concrete Keychain and SAS implementations remain fail-closed placeholders in this layer.
+The manager keeps encoded tokens distinct, including environment-qualified values (`sb-apns2-` versus `apns2-`), and uses singleton process ownership, sequential single-account V2 and no automatic retries. Keychain snapshot storage is implemented in this layer; concrete SAS remains a fail-closed placeholder.
 
 ## Source references
 

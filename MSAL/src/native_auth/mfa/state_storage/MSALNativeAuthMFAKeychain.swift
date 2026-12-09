@@ -26,20 +26,82 @@
 // ------------------------------------------------------------------------------
 
 import Foundation
+import Security
 
-/// Fail-closed storage placeholder used until the concrete Keychain implementation is included.
-///
-/// Performs no Keychain access and retains no state. Both operations throw rather than allowing workflows
-/// to proceed without durable registrations and global activated/previous token history.
 internal struct MSALNativeAuthMFAKeychain: MSALNativeAuthMFAStoring {
-    /// Always throws `storageUnavailable`; no persisted state is read.
-    func load() throws -> MSALNativeAuthMFAStoredState {
-        throw MSALNativeAuthMFAError.Reason.storageUnavailable
+    internal struct Operations: Sendable {
+        let copyMatching: @Sendable ([String: Any]) -> (status: OSStatus, value: Any?)
+        let update: @Sendable ([String: Any], [String: Any]) -> OSStatus
+        let add: @Sendable ([String: Any]) -> OSStatus
+
+        static let live = Operations(
+            copyMatching: { query in
+                var value: CFTypeRef?
+                let status = SecItemCopyMatching(query as CFDictionary, &value)
+                return (status, value)
+            },
+            update: { query, attributes in
+                SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+            },
+            add: { attributes in
+                SecItemAdd(attributes as CFDictionary, nil)
+            }
+        )
     }
 
-    /// Always throws `storageUnavailable`; the supplied snapshot is not persisted.
-    /// - Parameter state: The snapshot that would be saved by the concrete storage implementation.
+    private let operations: Operations
+
+    init(operations: Operations = .live) {
+        self.operations = operations
+    }
+
+    private var query: [String: Any] {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.microsoft.msal.mfa.v1",
+            kSecAttrAccount as String: "registration-state",
+            kSecAttrSynchronizable as String: false
+        ]
+        #if os(macOS)
+        query[kSecUseDataProtectionKeychain as String] = true
+        #endif
+        return query
+    }
+
+    func load() throws -> MSALNativeAuthMFAStoredState {
+        var query = query
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        let result = operations.copyMatching(query)
+        if result.status == errSecItemNotFound { return MSALNativeAuthMFAStoredState() }
+        guard result.status == errSecSuccess else {
+            throw MSALNativeAuthMFAError.Reason.storageFailure(status: result.status)
+        }
+        guard let data = result.value as? Data else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+        do {
+            return try JSONDecoder().decode(MSALNativeAuthMFAStoredState.self, from: data)
+        } catch {
+            throw MSALNativeAuthMFAError.Reason.storageFailure(status: errSecDecode)
+        }
+    }
+
     func save(_ state: MSALNativeAuthMFAStoredState) throws {
-        throw MSALNativeAuthMFAError.Reason.storageUnavailable
+        let data: Data
+        do {
+            data = try JSONEncoder().encode(state)
+        } catch {
+            throw MSALNativeAuthMFAError.Reason.storageFailure(status: errSecParam)
+        }
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        var status = operations.update(query, attributes)
+        if status == errSecItemNotFound {
+            status = operations.add(query.merging(attributes) { _, new in new })
+        }
+        guard status == errSecSuccess else {
+            throw MSALNativeAuthMFAError.Reason.storageFailure(status: status)
+        }
     }
 }
