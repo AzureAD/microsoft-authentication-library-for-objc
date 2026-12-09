@@ -29,12 +29,12 @@ import Foundation
 @_implementationOnly import MSAL_Private
 
 // swiftlint:disable file_length
-/// Experimental MFA manager with local registration reads and APNs token-update orchestration.
+/// Experimental MFA manager with local registration reads, APNs token updates, and enrollment orchestration.
 ///
 /// `registeredAuthMethods` projects and caches the injected storage snapshot.
 /// Use `shared` instead of public construction. Its concrete storage and SAS dependencies remain fail-closed placeholders.
-/// `updatePushRegistration` and token-change validation through `handlePushNotification` use the injected dependencies.
-/// Enrollment, discovery, decisions, deletion, and authentication/enrollment notification processing remain fail-closed.
+/// `updatePushRegistration`, `registerAuthMethod`, and validation through `handlePushNotification` use the injected dependencies.
+/// Discovery, decisions, deletion, and authentication notification processing remain fail-closed.
 /// Their documentation describes intended contracts, not implemented behavior.
 ///
 /// SDK-originated failures use `MSALNativeAuthMFAError` and its six action-oriented classifiers.
@@ -54,9 +54,9 @@ public actor MSALNativeAuthMFAManager {
     /// not merely when the push arrives. This is not a user's sign-in approval or denial.
     /// `ValidationCompletion` delivers this value, or a failure, to the initiating operation.
     private enum ValidationResult: Sendable {
-        /// Enrollment push validation succeeded and returned metadata plus its SAS endpoint.
+        /// Enrollment push validation succeeded and returned metadata, its SAS endpoint, and any supplied tenant ID.
         /// The waiting enrollment operation must still reconcile this metadata and confirm activation.
-        case enrollment(MSALNativeAuthSASValidationResult, URL)
+        case enrollment(MSALNativeAuthSASValidationResult, URL, tenantId: String?)
 
         /// SAS confirmed the device-token change; the in-memory account was updated and persistence attempted.
         case tokenUpdated
@@ -275,23 +275,29 @@ public actor MSALNativeAuthMFAManager {
 
     /// Registers an account using decoded QR text or a manually entered activation code and URL.
     /// Throws if registration cannot be completed. QR payloads, secret keys, and device tokens are not included in the result.
-    /// Both input forms require a persisted APNs token; its absence produces `isPushTokenMissing`.
+    /// Both input forms require a current APNs observation or global activated token; absence produces `isPushTokenMissing`.
     /// Await `updatePushRegistration` with the latest token before starting enrollment.
     /// Validates and normalizes activation input, rejecting unsupported or unsafe input.
     /// Forward validation pushes through `handlePushNotification`, even while activation is in flight.
-    /// Pending enrollment context stays in memory while activation and push validation complete.
+    /// Pending enrollment lives only in memory; only the confirmed registration is persisted.
+    /// Accepts new enrollment validation pushes only while activation is in flight, not after its response or failure.
+    /// On activation success, gives already accepted validation up to one second to finish; otherwise enrollment fails.
+    /// A late push cannot reopen enrollment, including after a process restart.
     /// Validates the expected account, then confirms with the service before saving the registration locally.
     /// Returns only after confirmation and local persistence succeed.
     /// A lost confirmation response or local save failure throws without returning a registration;
     /// the service may already have activated the method. Cancellation does not undo service calls.
     /// No automatic retry, status reconciliation or compensating deletion is provided.
-    /// Enrollment does not resume a saved activation or validation after restart.
+    /// After failure or restart, another call starts a fresh activation rather than resuming the previous attempt.
+    /// Already-accepted validation may finish after the caller stops waiting; its result is discarded, not saved or confirmed.
+    /// Overlapping enrollment is rejected until the current flow and any accepted validation request finish.
+    /// Fresh enrollment does not reconcile an earlier server outcome or guarantee that an activation code can be reused.
     public func registerAuthMethod(
         registrationParameters: MSALNativeAuthMFARegistrationParameters
     ) async throws -> MSALNativeAuthMFARegistrationResult {
-        throw MSALNativeAuthMFAError(
-            type: .generalError, errorDescription: "MFA API is not implemented.", correlationId: UUID()
-        )
+        try await withErrorMapping { manager in
+            try await manager.enrollAccount(registrationParameters)
+        }
     }
 
     /// Retrieves pending sign-in requests. An empty array means there are no pending requests.
@@ -570,13 +576,129 @@ public actor MSALNativeAuthMFAManager {
         }
     }
 
-    /// Handles a normalized SAS push by settling token-change validation.
+    /// Activates, validates, confirms, and persists an MFA registration using flow-local pending state.
     ///
-    /// Validates callback identity and routing before changing the pending operation.
-    /// Token-change callbacks can persist success even without a waiter.
-    /// Authentication and enrollment notification processing remain fail-closed in this extraction layer.
+    /// Requires a current observation or global activated fallback. Each call starts a new activation.
+    /// An in-flight validation callback may outlive its waiter, but cannot confirm or persist an abandoned enrollment.
+    /// Server-confirmed enrollment is persisted even if cancellation occurs while confirmation is in flight.
+    /// - Parameter parameters: Activation input interpreted by the configured SAS client.
+    /// - Returns: The confirmed registration projected for the caller.
+    /// - Throws: Invalid input, missing push registration, conflicting work, validation, network, storage, or cancellation errors.
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    private func enrollAccount(
+        _ parameters: MSALNativeAuthMFARegistrationParameters
+    ) async throws -> MSALNativeAuthMFARegistrationResult {
+        let activationInput = try sasClient.activationInput(parameters)
+        let storedState = try loadState()
+        guard let deviceToken = currentDeviceToken(in: storedState) else {
+            throw Failure.missingPushRegistration
+        }
+
+        guard deviceTokenValidationState == nil, !isUpdatingDeviceToken, !isSubmittingDeletion else {
+            throw Failure.operationInProgress
+        }
+
+        guard let deviceName = deviceNameProvider(),
+              !deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw Failure.invalidResponse
+        }
+
+        let enrollmentId = UUID()
+        deviceTokenValidationState = DeviceTokenValidationState(
+            id: enrollmentId,
+            token: deviceToken,
+            scenario: .enrollment,
+            account: nil,
+            requestEndpoint: nil,
+            completion: .pending,
+            acceptsEnrollmentNotifications: true
+        )
+        defer {
+            if deviceTokenValidationState?.id == enrollmentId {
+                deviceTokenValidationState?.completion = nil
+                if deviceTokenValidationState?.isProcessingNotification != true {
+                    deviceTokenValidationState = nil
+                }
+            }
+        }
+
+        let activation: MSALNativeAuthSASActivationResult
+        do {
+            defer { deviceTokenValidationState?.acceptsEnrollmentNotifications = false }
+            activation = try await sasClient.activate(
+                input: activationInput,
+                token: deviceToken,
+                deviceName: deviceName
+            )
+        }
+
+        guard case .enrollment(let validationResponse, let validationEndpoint, let validationTenantId) =
+                try await waitForValidation(enrollmentId) else {
+            throw Failure.unexpectedNotification
+        }
+
+        if let validationTenantId, validationTenantId != activation.tenantId {
+            throw Failure.invalidResponse
+        }
+
+        // SAS can leave the validation username empty; activation remains the identity source.
+        guard validationResponse.username.isEmpty ||
+              validationResponse.username.caseInsensitiveCompare(activation.username) == .orderedSame else {
+            throw Failure.invalidResponse
+        }
+
+        try Task.checkCancellation()
+        let registrationId = try await sasClient.confirmActivation(
+            code: activation.confirmationCode,
+            endpoint: activationInput.endpoint
+        )
+
+        let account = MSALNativeAuthMFAAccountRecord(
+            phoneAppDetailId: registrationId,
+            name: validationResponse.accountName,
+            username: activation.username,
+            secret: activation.secret,
+            groupKey: validationResponse.groupKey,
+            tenantId: activation.tenantId,
+            objectId: activation.objectId,
+            endpoint: validationEndpoint,
+            replicationScope: "",
+            routingHint: "",
+            countryCode: "",
+            activatedToken: deviceToken,
+            dosPreventer: validationResponse.dosPreventer
+        )
+
+        // Persist a server-confirmed enrollment even if the UI was cancelled while the response arrived.
+        var updatedState = try (cachedState ?? storage.load())
+        updatedState.accounts.removeAll { $0.phoneAppDetailId == account.phoneAppDetailId }
+        updatedState.accounts.append(account)
+        // Keep failed empty-token accounts ineligible for local migration on the next token update.
+        if updatedState.activatedToken == nil,
+           !updatedState.accounts.contains(where: { $0.activatedToken.isEmpty }) {
+            updatedState.activatedToken = deviceToken
+        }
+        try saveState(updatedState)
+
+        remotelyDeletedRegistrationIds.remove(account.phoneAppDetailId)
+        registrationGenerations[account.phoneAppDetailId] = UUID()
+        sessionContexts = sessionContexts.filter { $0.value.account.phoneAppDetailId != account.phoneAppDetailId }
+
+        return MSALNativeAuthMFARegistrationResult(
+            registrationId: account.phoneAppDetailId,
+            accountName: account.name,
+            username: account.username
+        )
+    }
+
+    /// Handles a normalized SAS push by settling enrollment/token-change validation.
+    ///
+    /// Validates callback identity and routing before changing the pending operation. New enrollment validation
+    /// requires an active activation request. Token-change callbacks can persist success even without a waiter;
+    /// enrollment validation results are retained only for the current flow.
+    /// Authentication notification processing remains fail-closed in this extraction layer.
     /// - Parameter notification: Parsed push content, or `nil` for an unrelated notification.
-    /// - Returns: An empty array for unrelated pushes or successful token-change validation.
+    /// - Returns: An empty array for unrelated pushes or successful enrollment/token-change validation.
     /// - Throws: Unexpected or untrusted callbacks, unavailable operations, validation, network, storage, or cancellation errors.
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func processNotification(
@@ -668,7 +790,16 @@ public actor MSALNativeAuthMFAManager {
                 )
                 validationResult = .tokenUpdated
             } else {
-                throw Failure.sasClientUnavailable
+                guard scenario == .enrollment, pendingValidation.account == nil else {
+                    throw Failure.unexpectedNotification
+                }
+
+                let validationResponse = try await sasClient.validateDeviceToken(
+                    guid: validationNotification.guid,
+                    token: pendingValidation.token,
+                    endpoint: validationEndpoint
+                )
+                validationResult = .enrollment(validationResponse, validationEndpoint, tenantId: validationNotification.tenantId)
             }
 
             guard deviceTokenValidationState?.id == pendingValidation.id else {
