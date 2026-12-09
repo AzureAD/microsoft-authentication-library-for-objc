@@ -934,10 +934,11 @@ public actor MSALNativeAuthMFAManager {
     private func fetchPendingSessions() async throws -> [MSALNativeAuthMFAAuthSession] {
         defer { pruneExpiredSessionContexts() }
         let storedState = try loadState()
+        let activeAccounts = storedState.accounts.filter { !remotelyDeletedRegistrationIds.contains($0.phoneAppDetailId) }
         let requestedGenerations = registrationGenerations
         var checkedQueries: [(account: MSALNativeAuthMFAAccountRecord, endpoint: URL)] = []
 
-        for account in storedState.accounts {
+        for account in activeAccounts {
             try Task.checkCancellation()
             try ensureRegistrationAvailable(account.phoneAppDetailId)
             let registrationGeneration = requestedGenerations[account.phoneAppDetailId]
@@ -974,7 +975,7 @@ public actor MSALNativeAuthMFAManager {
             let matchingAccounts = try loadState().accounts.filter { $0.phoneAppDetailId == pendingAuthentication.registrationId }
             guard matchingAccounts.count == 1,
                   let matchingAccount = matchingAccounts.first,
-                  storedState.accounts.contains(where: { $0.phoneAppDetailId == matchingAccount.phoneAppDetailId }),
+                  activeAccounts.contains(where: { $0.phoneAppDetailId == matchingAccount.phoneAppDetailId }),
                   requestedGenerations[matchingAccount.phoneAppDetailId] == registrationGenerations[matchingAccount.phoneAppDetailId],
                   matchingAccount.username.caseInsensitiveCompare(pendingAuthentication.username) == .orderedSame,
                   matchingAccount.groupKey == pendingAuthentication.groupKey else {
