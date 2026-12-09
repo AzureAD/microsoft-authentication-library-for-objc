@@ -27,12 +27,12 @@
 
 import Foundation
 
-/// Authoritative challenge details used to bind an authentication session and submit its decision.
+/// Validated SAS response or enhanced-push details used to bind a session and submit its decision.
 ///
 /// The manager checks identity and policy before exposing a session, persists account routing metadata,
 /// and retains client-owned context only for the lifetime of the in-memory session.
 internal struct MSALNativeAuthSASAuthenticationResult: Sendable {
-    /// Server challenge identifier used for session lookup and replay protection.
+    /// Server challenge identifier used for session lookup and in-memory duplicate suppression.
     let guid: String
     /// Registration identifier to bind to a locally stored account.
     let registrationId: String
@@ -54,4 +54,8 @@ internal struct MSALNativeAuthSASAuthenticationResult: Sendable {
     let policySupported: Bool
     /// Client-owned challenge metadata, held only in memory and passed back unchanged for decisions.
     let serverContext: Data?
+    /// Server-provided enhanced-push deadline. Nil means unknown, not unlimited validity.
+    var expiresAt: Date? = nil
+    /// Optional display-name refresh; absent or blank values preserve the stored name.
+    var accountName: String? = nil
 }
