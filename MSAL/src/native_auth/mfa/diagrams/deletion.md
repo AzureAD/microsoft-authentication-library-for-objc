@@ -77,7 +77,7 @@ sequenceDiagram
 
 The shared HTTP operation arbitrates its serialized callback and cancellation under one lock, delivering at most one completion. If an accepted response wins, later cancellation does not replace it, and local cleanup deliberately bypasses cancellation checks. If cancellation wins first, a later response cannot become success and the remote outcome may be unknown; there is no automatic retry or rollback. Sending DELETE alone is not confirmation. A host-initiated retry may reconcile HTTP 404. The local-cleanup-only retry requires the same manager and a still-stored account; remote-deletion markers are not durable.
 
-Other registrations, recent-session decision history, and the host OAuth cache remain untouched. Removing the last account clears global activated/previous tokens but retains the current in-memory observation; removing one of several accounts preserves the global pair. No token-change attempt marker is persisted. The concrete legacy client invalidates its endpoint-map entry keyed by the removed account's exact endpoint URL and prevents older in-flight discovery from repopulating that entry.
+Other registrations, recent-session decision history, and the host OAuth cache remain untouched. Removing the last account clears global activated/previous tokens but retains the current in-memory observation; removing one of several accounts preserves the global pair. The concrete legacy client invalidates its endpoint-map entry keyed by the removed account's exact endpoint URL and prevents older in-flight discovery from repopulating that entry.
 
 ## Source references
 
