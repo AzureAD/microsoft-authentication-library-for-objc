@@ -33,13 +33,69 @@
 #import "MSIDError.h"
 #import "MSIDOAuth2Constants.h"
 #import "NSData+MSIDExtensions.h"
+#import "MSIDTestURLResponse.h"
+#import "MSIDTestURLSession.h"
+#import "MSIDTestURLSessionDataTask.h"
 
-@interface MSALTestAppDPoPScheme (BrokerOnlyTests)
+@interface MSALTestAppDPoPScheme (ResourceTests)
 - (instancetype)initWithRequestURL:(NSURL *)url
                         httpMethod:(NSString *)method
                            keyPair:(MSIDAssymetricKeyPair *)keyPair
          resourceValidationEnabled:(BOOL)resourceValidationEnabled
                              error:(NSError **)error;
+- (void)setBindingValidationEnabled:(BOOL)enabled;
+- (void)sendResourceRequest:(NSURLRequest *)request
+                completion:(void (^)(NSURLResponse *, NSError *))completion;
+- (MSIDAssymetricKeyPair *)ephemeralProofKeyPairWithError:(NSError **)error;
+- (NSNumber *)proofIssuedAt;
+@end
+
+@interface MSALTestAppDPoPFixtureScheme : MSALTestAppDPoPScheme
+@property (nonatomic) NSMutableArray<MSIDTestURLResponse *> *responses;
+@property (nonatomic) NSMutableArray<NSURLRequest *> *requests;
+@property (nonatomic) MSIDAssymetricKeyPair *negativeKeyPair;
+@property (nonatomic) BOOL duplicateResponses;
+@property (nonatomic) BOOL failKeyGeneration;
+@property (nonatomic) NSInteger issuedAt;
+@end
+
+@implementation MSALTestAppDPoPFixtureScheme
+
+- (void)sendResourceRequest:(NSURLRequest *)request
+                completion:(void (^)(NSURLResponse *, NSError *))completion
+{
+    self.requests = self.requests ?: [NSMutableArray new];
+    [self.requests addObject:request];
+    MSIDTestURLResponse *fixture = self.responses.firstObject;
+    if (!fixture)
+    {
+        completion(nil, nil);
+        return;
+    }
+    [self.responses removeObjectAtIndex:0];
+    completion(fixture->_response, fixture->_error);
+    if (self.duplicateResponses)
+    {
+        completion(fixture->_response, fixture->_error);
+    }
+}
+
+- (MSIDAssymetricKeyPair *)ephemeralProofKeyPairWithError:(NSError **)error
+{
+    if (self.failKeyGeneration)
+    {
+        return nil;
+    }
+    self.negativeKeyPair = [super ephemeralProofKeyPairWithError:error];
+    return self.negativeKeyPair;
+}
+
+- (NSNumber *)proofIssuedAt
+{
+    self.issuedAt = self.issuedAt ?: (NSInteger)[NSDate date].timeIntervalSince1970;
+    return @(self.issuedAt++);
+}
+
 @end
 
 @interface MSALTestAppDPoPSchemeTests : XCTestCase
@@ -65,8 +121,8 @@
     CFRelease(publicKey);
     self.popManager = [MSIDDevicePopManager new];
     NSError *error = nil;
-    self.scheme = [[MSALTestAppDPoPScheme alloc] initWithRequestURL:[NSURL URLWithString:@"https://EXAMPLE.invalid:443/api?query=value#fragment"]
-                                                       httpMethod:@"post" keyPair:self.keyPair error:&error];
+    self.scheme = [[MSALTestAppDPoPFixtureScheme alloc] initWithRequestURL:[NSURL URLWithString:@"https://EXAMPLE.invalid:443/api?query=value#fragment"]
+                                                              httpMethod:@"post" keyPair:self.keyPair error:&error];
     XCTAssertNotNil(self.scheme);
     XCTAssertNil(error);
 }
@@ -303,6 +359,331 @@
         NSError *error = nil;
         XCTAssertNil([MSALTestAppDPoPScheme schemeWithProfile:profile error:&error]);
         XCTAssertEqual(error.code, MSIDErrorInvalidInternalParameter);
+    }
+}
+
+- (MSIDTestURLResponse *)responseWithStatus:(NSInteger)status headers:(NSDictionary *)headers
+{
+    MSIDTestURLResponse *response = [MSIDTestURLResponse new];
+    [response setResponseURL:@"https://example.invalid/api?query=value" code:status headerFields:headers];
+    return response;
+}
+
+- (MSALTestAppDPoPFixtureScheme *)preparedSchemeForBinding:(BOOL)binding
+{
+    MSALTestAppDPoPFixtureScheme *scheme = [self.scheme copy];
+    [scheme setBindingValidationEnabled:binding];
+    NSError *error = nil;
+    XCTAssertNotNil([scheme getClientAccessToken:[self accessToken] popManager:self.popManager error:&error]);
+    XCTAssertNil(error);
+    return scheme;
+}
+
+- (MSIDTestURLResponse *)nonceResponse:(NSString *)nonce
+{
+    return [self responseWithStatus:401 headers:@{@"www-authenticate": @"dPoP realm=\"fixture\", error=\"use_dpop_nonce\", algs=\"RS256\"",
+                                                  @"dpop-nonce": nonce}];
+}
+
+- (MSIDTestURLResponse *)proofRejection
+{
+    return [self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"DPoP realm=\"fixture\", error=\"invalid_dpop_proof\", algs=\"RS256\""}];
+}
+
+- (void)testSchemeWithProfile_whenBindingIsOptedIn_shouldValidateConfigurationAndCopyMode
+{
+    NSError *error = nil;
+    NSDictionary *profile = @{@"dpopRequestUrl": @"https://example.invalid/api", @"dpopValidateBinding": @YES};
+    MSALTestAppDPoPScheme *scheme = [MSALTestAppDPoPScheme schemeWithProfile:profile error:&error];
+    XCTAssertNotNil(scheme);
+    XCTAssertNil(error);
+    XCTAssertTrue(scheme.bindingValidationEnabled);
+    XCTAssertTrue(((MSALTestAppDPoPScheme *)[scheme copy]).bindingValidationEnabled);
+    XCTAssertFalse(self.scheme.bindingValidationEnabled);
+    for (NSDictionary *invalid in @[@{@"dpopValidateResource": @NO, @"dpopValidateBinding": @YES},
+                                     @{@"dpopRequestUrl": @"https://example.invalid", @"dpopValidateBinding": @"YES"}])
+    {
+        error = nil;
+        XCTAssertNil([MSALTestAppDPoPScheme schemeWithProfile:invalid error:&error]);
+        XCTAssertEqual(error.code, MSIDErrorInvalidInternalParameter);
+    }
+}
+
+- (void)testValidateResource_whenNonceIsRequired_shouldRetryOnceWithFreshProofAndSameToken
+{
+    MSALTestAppDPoPFixtureScheme *scheme = [self preparedSchemeForBinding:NO];
+    scheme.proofSigningKeyPair = [scheme ephemeralProofKeyPairWithError:nil];
+    scheme.duplicateResponses = YES;
+    scheme.responses = [@[[self nonceResponse:@"resource-nonce"], [self responseWithStatus:200 headers:@{}]] mutableCopy];
+    __block NSUInteger completionCount = 0;
+    [scheme validateResourceWithCompletion:^(NSInteger status, NSError *error)
+    {
+        completionCount++;
+        XCTAssertEqual(status, 200);
+        XCTAssertNil(error);
+    }];
+    XCTAssertEqual(completionCount, 1U);
+    XCTAssertEqual(scheme.requests.count, 2U);
+    NSDictionary *first = [self decodePart:1 proof:[scheme.requests[0] valueForHTTPHeaderField:@"DPoP"]];
+    NSDictionary *retry = [self decodePart:1 proof:[scheme.requests[1] valueForHTTPHeaderField:@"DPoP"]];
+    XCTAssertNil(first[@"nonce"]);
+    XCTAssertEqualObjects(retry[@"nonce"], @"resource-nonce");
+    XCTAssertNotEqualObjects(first[@"jti"], retry[@"jti"]);
+    XCTAssertGreaterThan([retry[@"iat"] integerValue], [first[@"iat"] integerValue]);
+    for (NSURLRequest *request in scheme.requests)
+    {
+        NSDictionary *payload = [self decodePart:1 proof:[request valueForHTTPHeaderField:@"DPoP"]];
+        XCTAssertEqualObjects([request valueForHTTPHeaderField:@"Authorization"], @"DPoP synthetic-dpop-test-value");
+        XCTAssertEqualObjects(request.HTTPMethod, @"POST");
+        XCTAssertEqualObjects(payload[@"htm"], @"POST");
+        XCTAssertEqualObjects(payload[@"htu"], @"https://example.invalid/api");
+        XCTAssertEqualObjects(payload[@"ath"], first[@"ath"]);
+        XCTAssertTrue([self verifyProof:[request valueForHTTPHeaderField:@"DPoP"] publicKey:self.keyPair.publicKeyRef]);
+    }
+    XCTAssertNil([scheme resourceRequestWithError:nil]);
+    XCTAssertNotNil([scheme getClientAccessToken:[self accessToken] popManager:self.popManager error:nil]);
+    scheme.responses = [@[[self responseWithStatus:200 headers:@{}]] mutableCopy];
+    [scheme validateResourceWithCompletion:^(NSInteger status, NSError *error)
+    {
+        completionCount++;
+        XCTAssertEqual(status, 200);
+        XCTAssertNil(error);
+    }];
+    XCTAssertEqual(completionCount, 2U);
+    NSDictionary *nextAcquisition = [self decodePart:1 proof:[scheme.requests.lastObject valueForHTTPHeaderField:@"DPoP"]];
+    XCTAssertNil(nextAcquisition[@"nonce"]);
+}
+
+- (void)testValidateBinding_whenEndpointEnforcesProof_shouldKeepBindingAndScopeNonceToEachSignerAttempt
+{
+    MSALTestAppDPoPFixtureScheme *scheme = [self preparedSchemeForBinding:YES];
+    NSDictionary *binding = [scheme getSchemeParameters:self.popManager];
+    scheme.duplicateResponses = YES;
+    scheme.responses = [@[[self nonceResponse:@"matching-nonce"], [self responseWithStatus:204 headers:@{}],
+                          [self nonceResponse:@"wrong-key-nonce"], [self proofRejection], [self proofRejection]] mutableCopy];
+    __block NSUInteger completionCount = 0;
+    [scheme validateResourceBindingWithCompletion:^(NSArray<MSALTestAppDPoPResourceResult *> *results)
+    {
+        completionCount++;
+        XCTAssertEqual(results.count, 3U);
+        XCTAssertEqualObjects(results[0].caseName, @"matching-key");
+        XCTAssertEqual(results[0].verdict, MSALTestAppDPoPResourceAccepted);
+        XCTAssertEqual(results[0].statusCode, 204);
+        XCTAssertEqual(results[0].attempts, 2U);
+        XCTAssertEqual(results[1].verdict, MSALTestAppDPoPResourceRejected);
+        XCTAssertEqual(results[1].attempts, 2U);
+        XCTAssertEqual(results[2].verdict, MSALTestAppDPoPResourceRejected);
+        XCTAssertEqual(results[2].attempts, 1U);
+        NSString *summary = [MSALTestAppDPoPScheme bindingSummaryForResults:results];
+        XCTAssertTrue([summary containsString:@"PASS"]);
+        XCTAssertTrue([summary containsString:@"issuer binding is not verified"]);
+        XCTAssertFalse([summary containsString:[self accessToken].accessToken]);
+        XCTAssertFalse([summary containsString:@"wrong-key-nonce"]);
+        XCTAssertFalse([summary containsString:self.keyPair.kid]);
+        XCTAssertFalse([summary containsString:scheme.authorizationHeaders[@"DPoP"]]);
+    }];
+    XCTAssertEqual(completionCount, 1U);
+    XCTAssertEqual(scheme.requests.count, 5U);
+    XCTAssertEqualObjects(binding, [scheme getSchemeParameters:self.popManager]);
+    XCTAssertNotEqualObjects(scheme.negativeKeyPair.kid, self.keyPair.kid);
+    NSMutableSet *identifiers = [NSMutableSet new];
+    for (NSUInteger index = 0; index < scheme.requests.count; index++)
+    {
+        NSURLRequest *request = scheme.requests[index];
+        XCTAssertEqualObjects([request valueForHTTPHeaderField:@"Authorization"], @"DPoP synthetic-dpop-test-value");
+        NSString *proof = [request valueForHTTPHeaderField:@"DPoP"];
+        if (index == 4)
+        {
+            XCTAssertNil(proof);
+            continue;
+        }
+        NSDictionary *payload = [self decodePart:1 proof:proof];
+        [identifiers addObject:payload[@"jti"]];
+        NSArray *nonces = @[[NSNull null], @"matching-nonce", [NSNull null], @"wrong-key-nonce"];
+        NSString *expectedNonce = nonces[index] == NSNull.null ? nil : nonces[index];
+        XCTAssertEqualObjects(payload[@"nonce"], expectedNonce);
+        XCTAssertEqualObjects(payload[@"ath"], [[[[self accessToken].accessToken dataUsingEncoding:NSUTF8StringEncoding] msidSHA256]
+                                                msidBase64UrlEncodedString]);
+        XCTAssertEqualObjects(payload[@"htm"], @"POST");
+        XCTAssertEqualObjects(payload[@"htu"], @"https://example.invalid/api");
+        MSIDAssymetricKeyPair *signer = index < 2 ? self.keyPair : scheme.negativeKeyPair;
+        NSDictionary *jwk = [self decodePart:0 proof:proof][@"jwk"];
+        XCTAssertEqualObjects(jwk[@"n"], signer.keyModulus);
+        XCTAssertEqualObjects(jwk[@"e"], signer.keyExponent);
+        XCTAssertNil(jwk[@"d"]);
+        XCTAssertTrue([self verifyProof:proof publicKey:signer.publicKeyRef]);
+        if (index >= 2)
+        {
+            XCTAssertFalse([self verifyProof:proof publicKey:self.keyPair.publicKeyRef]);
+        }
+    }
+    XCTAssertEqual(identifiers.count, 4U);
+    [scheme validateResourceBindingWithCompletion:^(NSArray<MSALTestAppDPoPResourceResult *> *results)
+    {
+        completionCount++;
+        XCTAssertEqual(results[0].verdict, MSALTestAppDPoPResourceInconclusive);
+        XCTAssertEqual(results[0].attempts, 0U);
+        XCTAssertEqual(results[1].verdict, MSALTestAppDPoPResourceNotRun);
+    }];
+    XCTAssertEqual(completionCount, 2U);
+    XCTAssertEqual(scheme.requests.count, 5U);
+}
+
+- (void)testValidateBinding_whenNegativeIsAmbiguousOrAccepted_shouldNeverReportBindingPass
+{
+    MSIDTestURLResponse *networkFailure = [self proofRejection];
+    [networkFailure setError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut
+                                            userInfo:@{NSLocalizedDescriptionKey: @"sensitive-network-detail"}]];
+    NSArray *scenarios = @[@[[self responseWithStatus:200 headers:@{}]],
+                           @[[self responseWithStatus:403 headers:@{}]],
+                           @[[self responseWithStatus:500 headers:@{}]],
+                           @[[self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"Bearer error=\"invalid_dpop_proof\""}]],
+                           @[[self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"DPoP error=\"invalid_token\""}]],
+                           @[[self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"DPoP realm=\"fixture\", Bearer error=\"invalid_dpop_proof\""}]],
+                           @[[self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"DPoP error=\"invalid_token\", error_description=\"ignored, error=invalid_dpop_proof\""}]],
+                           @[[self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"DPoP error=\"use_dpop_nonce\", error=\"invalid_dpop_proof\""}]],
+                           @[[self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"DPoP error=\"invalid_dpop_proof\","}]],
+                           @[[self nonceResponse:@"nonce-one"], [self nonceResponse:@"nonce-two"]],
+                           @[networkFailure]];
+    for (NSArray *negativeResponses in scenarios)
+    {
+        MSALTestAppDPoPFixtureScheme *scheme = [self preparedSchemeForBinding:YES];
+        scheme.responses = [NSMutableArray arrayWithObject:[self responseWithStatus:200 headers:@{}]];
+        [scheme.responses addObjectsFromArray:negativeResponses];
+        [scheme.responses addObject:[self proofRejection]];
+        __block NSUInteger completionCount = 0;
+        [scheme validateResourceBindingWithCompletion:^(NSArray<MSALTestAppDPoPResourceResult *> *results)
+        {
+            completionCount++;
+            XCTAssertEqual(results[0].verdict, MSALTestAppDPoPResourceAccepted);
+            XCTAssertNotEqual(results[1].verdict, MSALTestAppDPoPResourceRejected);
+            NSString *summary = [MSALTestAppDPoPScheme bindingSummaryForResults:results];
+            XCTAssertFalse([summary containsString:@"PASS"]);
+            XCTAssertFalse([summary containsString:@"sensitive-network-detail"]);
+            XCTAssertFalse([summary containsString:@"nonce-one"]);
+        }];
+        XCTAssertEqual(completionCount, 1U);
+        XCTAssertEqual(scheme.requests.count, negativeResponses.count + 2U);
+        XCTAssertEqual(scheme.responses.count, 0U);
+    }
+}
+
+- (void)testValidateBinding_withoutPositiveBaseline_shouldNotExecuteNegativeCases
+{
+    MSIDTestURLResponse *empty = [MSIDTestURLResponse new];
+    MSIDTestURLResponse *nonHTTP = [MSIDTestURLResponse new];
+    nonHTTP->_response = [[NSURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://example.invalid/api"]
+                                                MIMEType:nil expectedContentLength:0 textEncodingName:nil];
+    NSArray *scenarios = @[@[[self responseWithStatus:500 headers:@{}]], @[empty], @[nonHTTP],
+                           @[[self nonceResponse:@"first"], [self nonceResponse:@"repeated"]],
+                           @[[self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"DPoP error=\"use_dpop_nonce\""}]]];
+    for (NSArray *responses in scenarios)
+    {
+        MSALTestAppDPoPFixtureScheme *scheme = [self preparedSchemeForBinding:YES];
+        scheme.responses = [responses mutableCopy];
+        scheme.duplicateResponses = YES;
+        __block NSUInteger completionCount = 0;
+        [scheme validateResourceBindingWithCompletion:^(NSArray<MSALTestAppDPoPResourceResult *> *results)
+        {
+            completionCount++;
+            XCTAssertEqual(results.count, 3U);
+            XCTAssertEqual(results[0].verdict, MSALTestAppDPoPResourceInconclusive);
+            XCTAssertEqual(results[1].verdict, MSALTestAppDPoPResourceNotRun);
+            XCTAssertEqual(results[2].verdict, MSALTestAppDPoPResourceNotRun);
+            XCTAssertFalse([[MSALTestAppDPoPScheme bindingSummaryForResults:results] containsString:@"PASS"]);
+        }];
+        XCTAssertEqual(completionCount, 1U);
+        XCTAssertEqual(scheme.requests.count, responses.count);
+        XCTAssertNil(scheme.negativeKeyPair);
+    }
+}
+
+- (void)testValidateBinding_whenMissingProofIsChallengedOrAccepted_shouldNotReportBindingPass
+{
+    NSArray *responses = @[[self nonceResponse:@"missing-proof-nonce"], [self responseWithStatus:200 headers:@{}]];
+    for (MSIDTestURLResponse *response in responses)
+    {
+        MSALTestAppDPoPFixtureScheme *scheme = [self preparedSchemeForBinding:YES];
+        scheme.responses = [@[[self responseWithStatus:200 headers:@{}], [self proofRejection], response] mutableCopy];
+        scheme.duplicateResponses = YES;
+        __block NSUInteger completionCount = 0;
+        [scheme validateResourceBindingWithCompletion:^(NSArray<MSALTestAppDPoPResourceResult *> *results)
+        {
+            completionCount++;
+            MSALTestAppDPoPResourceVerdict expected = response == responses.firstObject
+                ? MSALTestAppDPoPResourceInconclusive : MSALTestAppDPoPResourceAccepted;
+            XCTAssertEqual(results[2].verdict, expected);
+            XCTAssertEqual(results[2].attempts, 1U);
+            NSString *summary = [MSALTestAppDPoPScheme bindingSummaryForResults:results];
+            XCTAssertFalse([summary containsString:@"PASS"]);
+            if (expected == MSALTestAppDPoPResourceAccepted)
+            {
+                XCTAssertTrue([summary containsString:@"FAIL"]);
+            }
+        }];
+        XCTAssertEqual(completionCount, 1U);
+        XCTAssertEqual(scheme.requests.count, 3U);
+        XCTAssertNil([scheme.requests.lastObject valueForHTTPHeaderField:@"DPoP"]);
+    }
+}
+
+- (void)testValidateBinding_whenUnavailable_shouldCompleteOnceWithoutHTTPOrCredentialDetails
+{
+    MSALTestAppDPoPFixtureScheme *unacquired = [self.scheme copy];
+    [unacquired setBindingValidationEnabled:YES];
+    MSALTestAppDPoPFixtureScheme *keyFailure = [self preparedSchemeForBinding:YES];
+    keyFailure.failKeyGeneration = YES;
+    keyFailure.responses = [@[[self responseWithStatus:200 headers:@{}]] mutableCopy];
+    for (MSALTestAppDPoPScheme *scheme in @[unacquired, [self brokerOnlyScheme], keyFailure])
+    {
+        __block NSUInteger completionCount = 0;
+        [scheme validateResourceBindingWithCompletion:^(NSArray<MSALTestAppDPoPResourceResult *> *results)
+        {
+            completionCount++;
+            XCTAssertEqual(results.count, 3U);
+            XCTAssertNotEqual(results[1].verdict, MSALTestAppDPoPResourceRejected);
+            NSString *summary = [MSALTestAppDPoPScheme bindingSummaryForResults:results];
+            XCTAssertFalse([summary containsString:@"PASS"]);
+            XCTAssertFalse([summary containsString:[self accessToken].accessToken]);
+        }];
+        XCTAssertEqual(completionCount, 1U);
+    }
+    XCTAssertEqual(unacquired.requests.count, 0U);
+    XCTAssertEqual(keyFailure.requests.count, 1U);
+}
+
+- (void)testValidateResource_whenRedirectedOrResponseOriginChanges_shouldNeverForwardCredentialsOrNonce
+{
+    MSALTestAppDPoPFixtureScheme *scheme = [self preparedSchemeForBinding:NO];
+    NSURLRequest *redirectRequest = [NSURLRequest requestWithURL:[NSURL URLWithString:@"https://other.invalid"]];
+    MSIDTestURLResponse *redirect = [self responseWithStatus:302 headers:@{@"Location": @"https://other.invalid",
+                                                                         @"DPoP-Nonce": @"redirect-nonce"}];
+    MSIDTestURLSession *session = [[MSIDTestURLSession alloc] initWithDelegate:scheme delegateQueue:nil];
+    MSIDTestURLSessionDataTask *task = [[MSIDTestURLSessionDataTask alloc] initWithRequest:redirectRequest delegate:scheme session:session];
+    __block NSUInteger redirectCompletionCount = 0;
+    [scheme URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+ willPerformHTTPRedirection:(NSHTTPURLResponse *)redirect->_response newRequest:redirectRequest
+     completionHandler:^(NSURLRequest *request)
+    {
+        redirectCompletionCount++;
+        XCTAssertNil(request);
+    }];
+    XCTAssertEqual(redirectCompletionCount, 1U);
+    MSIDTestURLResponse *otherOrigin = [self nonceResponse:@"foreign-nonce"];
+    [otherOrigin setResponseURL:@"https://other.invalid/api" code:401
+                  headerFields:@{@"WWW-Authenticate": @"DPoP error=\"use_dpop_nonce\"", @"DPoP-Nonce": @"foreign-nonce"}];
+    for (MSIDTestURLResponse *response in @[redirect, otherOrigin])
+    {
+        MSALTestAppDPoPFixtureScheme *attempt = [self preparedSchemeForBinding:NO];
+        attempt.responses = [@[response] mutableCopy];
+        __block NSUInteger completionCount = 0;
+        [attempt validateResourceWithCompletion:^(__unused NSInteger status, NSError *error)
+        {
+            completionCount++;
+            XCTAssertNotNil(error);
+        }];
+        XCTAssertEqual(completionCount, 1U);
+        XCTAssertEqual(attempt.requests.count, 1U);
     }
 }
 

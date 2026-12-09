@@ -1,6 +1,7 @@
 #TBD
 * Update IdentityCore to preserve Broker application isolation when selecting cached caller-key DPoP access tokens.
 * Add caller-key DPoP scheme projection and validation in the existing iOS/macOS test apps, including optional Broker-only acquisition without a resource API call, without exposing a public proof-generation API.
+* Add an opt-in test-app DPoP binding-acceptance harness with bounded resource nonce retries and safe per-case results, and remove its SSO-only acquisition preflight.
 * Add Native Auth V2 email OTP + email password sign-up #3093
 * Add Native Auth V2 email OTP sign-in #3085
 * Add SignIn v2 #3079

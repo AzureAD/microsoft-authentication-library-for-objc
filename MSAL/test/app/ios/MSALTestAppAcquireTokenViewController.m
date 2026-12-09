@@ -99,6 +99,7 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
 @property (weak, nonatomic) IBOutlet UISegmentedControl *authSchemeSegmentControl;
 @property (weak, nonatomic) IBOutlet UISegmentedControl *atsThreadStarvationSegment;
 @property (nonatomic) NSString *accountIdentifier;
+@property (nonatomic, weak) MSALTestAppDPoPScheme *displayedDPoPScheme;
 @end
 
 @implementation MSALTestAppAcquireTokenViewController
@@ -455,11 +456,7 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
         });
     };
     
-    [MSALTestAppDPoPScheme performWithApplication:application scheme:params.authenticationScheme operation:^{
-        [application acquireTokenWithParameters:params completionBlock:completionBlock];
-    } failure:^(NSError *supportError) {
-        completionBlock(nil, supportError);
-    }];
+    [application acquireTokenWithParameters:params completionBlock:completionBlock];
 }
 
 - (IBAction)onAcquireTokenSilentButtonTapped:(__unused id)sender
@@ -541,11 +538,7 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
             });
         });
     };
-    [MSALTestAppDPoPScheme performWithApplication:application scheme:parameters.authenticationScheme operation:^{
-        [application acquireTokenSilentWithParameters:parameters completionBlock:completionBlock];
-    } failure:^(NSError *supportError) {
-        completionBlock(nil, supportError);
-    }];
+    [application acquireTokenSilentWithParameters:parameters completionBlock:completionBlock];
 }
 
 - (IBAction)onClearCacheButtonTapped:(id)sender
@@ -754,19 +747,23 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
 
 - (void)updateResultViewError:(NSError *)error executionFlow:(NSString *)executionFlow
 {
+    self.displayedDPoPScheme = nil;
     NSString *resultText = [NSString stringWithFormat:@"%@\n executionFlow: %@", error, executionFlow];
     [self.resultTextView setText:resultText];
 }
 
 - (void)updateResultView:(MSALResult *)result executionFlow:(NSString *)executionFlow
 {
-    NSString *resultText = [NSString stringWithFormat:@"{\n\taccessToken = %@\n\texpiresOn = %@\n\ttenantId = %@\n\tuser = %@\n\tscopes = %@\n\tauthority = %@\n\tcorrelationId = %@\n} executionFlow: %@",
+    MSALTestAppDPoPScheme *scheme = [result.authScheme isKindOfClass:MSALTestAppDPoPScheme.class]
+        ? (MSALTestAppDPoPScheme *)result.authScheme : nil;
+    self.displayedDPoPScheme = scheme;
+    NSString *resultText = scheme ? @"DPoP token acquisition completed. Type/key metadata validated." :
+        [NSString stringWithFormat:@"{\n\taccessToken = %@\n\texpiresOn = %@\n\ttenantId = %@\n\tuser = %@\n\tscopes = %@\n\tauthority = %@\n\tcorrelationId = %@\n} executionFlow: %@",
                             [result.accessToken msidTokenHash], result.expiresOn, result.tenantProfile.tenantId, result.account, result.scopes, result.authority,result.correlationId, executionFlow];
 
     [self.resultTextView setText:resultText];
-    if ([result.authScheme isKindOfClass:MSALTestAppDPoPScheme.class])
+    if (scheme)
     {
-        MSALTestAppDPoPScheme *scheme = (MSALTestAppDPoPScheme *)result.authScheme;
         if (!scheme.resourceValidationEnabled)
         {
             self.resultTextView.text = [self.resultTextView.text stringByAppendingString:
@@ -774,17 +771,33 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
             return;
         }
         __weak typeof(self) weakSelf = self;
-        [scheme validateResourceWithCompletion:^(NSInteger status, NSError *error) {
+        void (^displayValidation)(NSString *) = ^(NSString *message)
+        {
             dispatch_async(dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) strongSelf = weakSelf;
-                if (!strongSelf)
+                if (!strongSelf || strongSelf.displayedDPoPScheme != scheme)
                 {
                     return;
                 }
-                NSString *message = error ? @"DPoP resource validation failed." : [NSString stringWithFormat:@"DPoP resource HTTP status: %ld", (long)status];
                 strongSelf.resultTextView.text = [strongSelf.resultTextView.text stringByAppendingFormat:@"\n%@", message];
             });
-        }];
+        };
+        if (scheme.bindingValidationEnabled)
+        {
+            [scheme validateResourceBindingWithCompletion:^(NSArray<MSALTestAppDPoPResourceResult *> *results)
+            {
+                displayValidation([MSALTestAppDPoPScheme bindingSummaryForResults:results]);
+            }];
+        }
+        else
+        {
+            [scheme validateResourceWithCompletion:^(NSInteger status, NSError *error)
+            {
+                NSString *message = error ? @"DPoP resource validation failed/inconclusive." :
+                    [NSString stringWithFormat:@"DPoP resource HTTP status: %ld", (long)status];
+                displayValidation(message);
+            }];
+        }
     }
 }
 

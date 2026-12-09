@@ -70,6 +70,7 @@ static NSString * const defaultScope = @"User.Read";
 @property (atomic, weak) IBOutlet NSSegmentedControl *xpcModeSegment;
 @property (atomic, weak) IBOutlet NSSegmentedControl *xpcPressureTestSegment;
 @property (nonatomic) NSTimer *timer;
+@property (nonatomic, weak) MSALTestAppDPoPScheme *displayedDPoPScheme;
 
 @end
 
@@ -181,7 +182,11 @@ static NSString * const defaultScope = @"User.Read";
 
 - (void)updateResultView:(MSALResult *)result executionFlow:(NSString *)executionFlow
 {
-    NSString *resultText = [NSString stringWithFormat:@"{\n\taccessToken = %@\n\texpiresOn = %@\n\ttenantId = %@\n\tuser = %@\n\tscopes = %@\n\tauthority = %@\n\tcorrelationId = %@\n}\nexecutionFlow: %@",
+    MSALTestAppDPoPScheme *scheme = [result.authScheme isKindOfClass:MSALTestAppDPoPScheme.class]
+        ? (MSALTestAppDPoPScheme *)result.authScheme : nil;
+    self.displayedDPoPScheme = scheme;
+    NSString *resultText = scheme ? @"DPoP token acquisition completed. Type/key metadata validated." :
+        [NSString stringWithFormat:@"{\n\taccessToken = %@\n\texpiresOn = %@\n\ttenantId = %@\n\tuser = %@\n\tscopes = %@\n\tauthority = %@\n\tcorrelationId = %@\n}\nexecutionFlow: %@",
                             [result.accessToken msidTokenHash], result.expiresOn, result.tenantProfile.tenantId, result.account, result.scopes, result.authority,result.correlationId, executionFlow];
     
     [self.resultTextView setString:resultText];
@@ -190,9 +195,8 @@ static NSString * const defaultScope = @"User.Read";
     {
         NSLog(@"%@", resultText);
     }
-    if ([result.authScheme isKindOfClass:MSALTestAppDPoPScheme.class])
+    if (scheme)
     {
-        MSALTestAppDPoPScheme *scheme = (MSALTestAppDPoPScheme *)result.authScheme;
         if (!scheme.resourceValidationEnabled)
         {
             [self.resultTextView setString:[self.resultTextView.string stringByAppendingString:
@@ -200,22 +204,39 @@ static NSString * const defaultScope = @"User.Read";
             return;
         }
         __weak typeof(self) weakSelf = self;
-        [scheme validateResourceWithCompletion:^(NSInteger status, NSError *error) {
+        void (^displayValidation)(NSString *) = ^(NSString *message)
+        {
             dispatch_async(dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) strongSelf = weakSelf;
-                if (!strongSelf)
+                if (!strongSelf || strongSelf.displayedDPoPScheme != scheme)
                 {
                     return;
                 }
-                NSString *message = error ? @"DPoP resource validation failed." : [NSString stringWithFormat:@"DPoP resource HTTP status: %ld", (long)status];
                 [strongSelf.resultTextView setString:[strongSelf.resultTextView.string stringByAppendingFormat:@"\n%@", message]];
             });
-        }];
+        };
+        if (scheme.bindingValidationEnabled)
+        {
+            [scheme validateResourceBindingWithCompletion:^(NSArray<MSALTestAppDPoPResourceResult *> *results)
+            {
+                displayValidation([MSALTestAppDPoPScheme bindingSummaryForResults:results]);
+            }];
+        }
+        else
+        {
+            [scheme validateResourceWithCompletion:^(NSInteger status, NSError *error)
+            {
+                NSString *message = error ? @"DPoP resource validation failed/inconclusive." :
+                    [NSString stringWithFormat:@"DPoP resource HTTP status: %ld", (long)status];
+                displayValidation(message);
+            }];
+        }
     }
 }
 
 - (void)updateResultViewError:(NSError *)error executionFlow:(NSString *)executionFlow
 {
+    self.displayedDPoPScheme = nil;
     NSString *resultText = [NSString stringWithFormat:@"%@\nexecutionFlow: %@", error, executionFlow];
     [self.resultTextView setString:resultText];
     NSLog(@"%@", resultText);
@@ -526,11 +547,7 @@ static NSString * const defaultScope = @"User.Read";
     parameters.msalXpcMode = [self xpcMode];
     parameters.correlationId = correlationId;
     MSIDExecutionFlowRegister(correlationId);
-    [MSALTestAppDPoPScheme performWithApplication:application scheme:parameters.authenticationScheme operation:^{
-        [application acquireTokenWithParameters:parameters completionBlock:completionBlock];
-    } failure:^(NSError *supportError) {
-        completionBlock(nil, supportError);
-    }];
+    [application acquireTokenWithParameters:parameters completionBlock:completionBlock];
 }
 
 - (void)acquireSSOSeeding
@@ -647,11 +664,7 @@ static NSString * const defaultScope = @"User.Read";
                  });
             });
          };
-        [MSALTestAppDPoPScheme performWithApplication:application scheme:parameters.authenticationScheme operation:^{
-            [application acquireTokenSilentWithParameters:parameters completionBlock:resultCompletion];
-        } failure:^(NSError *supportError) {
-            resultCompletion(nil, supportError);
-        }];
+        [application acquireTokenSilentWithParameters:parameters completionBlock:resultCompletion];
     };
     
     if ([self xpcPressureTest])

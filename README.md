@@ -204,21 +204,42 @@ We enthusiastically welcome contributions and feedback. You can clone the repo a
 
 The existing iOS and macOS test apps include a test-only **DPoP** scheme selector. Set `dpopValidateResource` to `NO` in a profile for Broker-only acquisition: no resource URL is required, the returned token's type/key association is still validated, and no resource proof or additional API request is generated. The result view explicitly identifies this mode.
 
-Resource validation remains enabled by default for existing profiles. For that mode, add `dpopRequestUrl` (an HTTPS API that validates DPoP) and optionally `dpopHttpMethod` (defaults to `GET`). The client requires an SSO Extension advertising `caller_key_dpop_req_cnf_v1` support with the provisional `enable_caller_key_dpop` flight enabled. It keeps the returned access token raw and sends separate `Authorization: DPoP ...` and `DPoP` proof headers; each resource attempt requires a new acquisition. Redirects and automatic nonce retries are not supported by this validation helper. Resource HTTP status is displayed without logging tokens, proofs, or headers.
+Resource validation remains enabled by default for existing profiles. Add `dpopRequestUrl` (an approved HTTPS API that validates DPoP) and optionally `dpopHttpMethod` (defaults to `GET`). The helper keeps the access token opaque and raw in `Authorization: DPoP <AT>` and signs a separate fresh `DPoP` proof JWT with `ath`, method, and normalized target URL. It never wraps the AT in a legacy SHR.
 
-This is not a public MSAL DPoP constructor or proof API. The validation client reuses its existing RSA PoP key; it does not validate OneAuth's OS-user key discovery or recovery policy. Automatic DPoP URL fallback is disabled until URL receiver capability discovery is agreed. The service-specific `req_cnf` issuance profile, deployed receiver versions, and positive/wrong-key/replay service acceptance must be validated before production enablement; it does not implement RFC 9449 token-endpoint proof acquisition.
+The test app calls the normal interactive/silent MSAL acquire APIs without a device-information or SSO-only capability preflight. Transport selection and fail-closed behavior belong to the companion Common/Broker implementation: iOS uses normal Broker SSO/URL selection when that routing change is included; macOS remains SSO-only with XPC disabled. There is no local RT or Bearer downgrade. Use compatible receivers with their normal caller-key DPoP rollout enabled; the helper does not force receiver gates.
 
-#### Manual SSO smoke test
+Each resource-enabled result can run one resource validation or one acceptance batch. A resource attempt may answer a `401` DPoP `use_dpop_nonce` challenge once, using a bounded `DPoP-Nonce` value and a freshly signed proof (`jti` and current `iat`) with the same AT and signer. Nonces stay within that exact target/attempt, never reach Broker/PRT requests, and are not shared across acceptance cases or acquisitions. Redirects and changed response targets are rejected without forwarding credentials. Cookies, credential storage, and response caching are disabled. Repeated/missing/invalid nonce challenges are inconclusive, not success.
 
-Use approved, provisioned debug client/provider builds containing the companion Broker/Common changes, an active SSO configuration, and a test authority/resource that supports the caller-key issuance profile and enforces DPoP. Unsigned local builds and unit-test flight mocks do not install or enable an SSO provider. Keep signing disabled for local build/unit-test checks.
+This is not a public MSAL constructor/proof API, a token-endpoint DPoP retry implementation, or OneAuth OS-user key discovery/recovery validation.
 
-1. Open `MSAL.xcworkspace` and select the existing `MSAL Test App (Mac)` or `MSAL Test App (iOS)` scheme. Extend a valid profile in `MSALTestAppSettings.m`, or its `MSALAdditionalTestAppSettings.h` override, with `dpopValidateResource=NO` for acquisition-only testing, or the actual HTTPS `dpopRequestUrl` and optional `dpopHttpMethod` for resource validation. Select the corresponding scope and test authority.
-2. To force the gate temporarily, attach Xcode to the active debug SSO receiver, not the MSAL client. For the Mac SSO app the extension target is `MicrosoftSingleSignOnForMacSSOExtension`; attach to the receiver actually selected by the test configuration. Add a symbolic breakpoint on `+[ADBrokerSDKCapabilityConfiguration isCallerKeyDPoPEnabled]`, add the debugger-command action `thread return (BOOL)1`, and enable automatic continuation. Verify the breakpoint resolves after attaching. This overrides only the DPoP gate for that debug session; do not bypass OS protections or change unrelated flights.
-3. In the MSAL test app, select the profile and **DPoP**. On macOS, disable XPC and the pressure test. Acquire interactively. Receiver discovery must advertise `caller_key_dpop_req_cnf_v1=sso_extension`; forcing a flag only in the client cannot substitute for an updated receiver.
-4. In Broker-only mode, acquisition ends at the token result with resource validation marked disabled. Otherwise, the app sends one request to the configured API and displays its HTTP status. Repeat with silent acquisition, then restart the client and repeat. Each resource-enabled acquisition creates a fresh resource proof. Use a compatible endpoint without redirects or nonce-retry requirements; the validation helper does not implement those continuations.
-5. Disable the breakpoint and restart the receiver/client to restore normal ECS behavior. With the flight off, acquisition must fail explicitly rather than fall back to Bearer.
+#### Prepared enforcing-endpoint acceptance path
 
-A successful sign-in alone, or a response from an API that does not enforce DPoP, is not binding acceptance. Resource-side wrong-key and replay rejection still require the controlled service/harness; the basic selector does not automate those cases. Do not log or share raw tokens, proofs, or private-key material.
+Keep the personal Broker-only profile unchanged (`dpopValidateResource=NO`). In a **separate local resource profile**, extend an already-approved client/authority/scope configuration with:
+
+```objc
+@"dpopValidateResource": @YES,
+@"dpopValidateBinding": @YES,
+@"dpopRequestUrl": @"https://api.example.invalid/dpop/validate",
+@"dpopHttpMethod": @"GET"
+```
+
+Replace the illustrative `.invalid` URL with the approved enforcing endpoint; no live endpoint, client ID, or tenant is shipped in this example. The endpoint must be safe to call repeatedly, require no redirects, validate the actual issuer token's key binding (not merely the proof signature), and return:
+
+| Case (same acquired AT) | Expected observation |
+| --- | --- |
+| Matching key A | HTTP 2xx, after at most one resource nonce retry |
+| Wrong ephemeral key B | HTTP 401 with `WWW-Authenticate: DPoP error="invalid_dpop_proof"`, after at most one nonce retry using B |
+| No proof | HTTP 401 with the same explicit proof-error challenge; the AT is still sent, but no `DPoP` header |
+
+`req_cnf` remains bound to A throughout; B is an in-memory nonpersistent RSA key used only for the negative attempt. A failed positive baseline skips both negatives. Unexpected negative 2xx responses fail acceptance. Generic `invalid_token`, Bearer challenges, unrelated 4xx/5xx, network errors, and unresolved nonce challenges are inconclusive; they are not counted as binding rejection. A missing-proof request that only gets `use_dpop_nonce` is likewise inconclusive, since adding a proof would invalidate that negative case. This conservative harness expects a single well-formed DPoP challenge; ambiguous/mixed challenges are not proof of enforcement.
+
+1. Use approved, provisioned client/receiver builds containing the companion Common/Broker routing and issuance changes. For an SSO route, verify an active deployed SSO configuration; macOS requires this and XPC/pressure testing disabled. Unsigned build checks and mocked flights do not install or enable a provider.
+2. Open `MSAL.xcworkspace`, select `MSAL Test App (Mac)` or `MSAL Test App (iOS)`, choose the separate resource profile and **DPoP**, and acquire interactively. The existing result view automatically runs the batch and reports only case/verdict, HTTP status, request count, and bounded diagnostics. Repeat via silent acquisition with a fresh result.
+3. Keep production rollout and local validation separate. Do not publish local client/profile values or force-on receiver gates. With support unavailable, acquisition must fail explicitly rather than downgrade.
+
+`MSALTestAppDPoPSchemeTests` uses synthetic tokens, ephemeral keys, and in-memory HTTP fixtures (no network, keychain, or method swizzling added by these tests). Its successful cases prove **harness execution only**, not live eSTS/API acceptance. Run it in the existing Mac/iOS unit-test targets; schedule signing-disabled runs through the repository build/test setup before treating changes as validated. Full suites remain `python3 build.py --no-clean --targets macFramework` and `python3 build.py --no-clean --targets iosFramework` on a coordinated host.
+
+**Live eSTS key binding has NOT been demonstrated by this harness implementation or by the earlier resource 401 nonce challenge.** Actual acceptance requires the approved tenant/client/scopes, a compatible deployed receiver and issuer issuance profile, a successful matching-key baseline, both explicit negative rejections, and service-side confirmation that the API compared the proof key with the issuer-validated token binding. The UI deliberately labels issuer binding as unverified. No AT claims are parsed on the client; no token, proof, nonce, private key, or real identifier is included in acceptance diagnostics. Replay enforcement and OneAuth integration require separate validation.
 
 This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/). For more information see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/) or contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additional questions or comments.
 

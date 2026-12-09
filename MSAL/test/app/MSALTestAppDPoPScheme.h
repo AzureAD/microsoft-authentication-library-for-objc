@@ -25,9 +25,25 @@
 #import "MSALAuthenticationSchemeProtocolInternal.h"
 
 @class MSIDAssymetricKeyPair;
-@class MSALPublicClientApplication;
 
 NS_ASSUME_NONNULL_BEGIN
+
+typedef NS_ENUM(NSInteger, MSALTestAppDPoPResourceVerdict)
+{
+    MSALTestAppDPoPResourceInconclusive,
+    MSALTestAppDPoPResourceAccepted,
+    MSALTestAppDPoPResourceRejected,
+    MSALTestAppDPoPResourceNotRun
+};
+
+// Only bounded, credential-free observations; these do not attest to issuer binding.
+@interface MSALTestAppDPoPResourceResult : NSObject
+@property (nonatomic, readonly, copy) NSString *caseName;
+@property (nonatomic, readonly) MSALTestAppDPoPResourceVerdict verdict;
+@property (nonatomic, readonly) NSInteger statusCode;
+@property (nonatomic, readonly) NSUInteger attempts;
+@property (nonatomic, readonly, copy) NSString *detail;
+@end
 
 // Test-app validation only; not a public MSAL proof-generation API.
 @interface MSALTestAppDPoPScheme : NSObject <MSALAuthenticationSchemeProtocol, MSALAuthenticationSchemeProtocolInternal, NSCopying, NSURLSessionTaskDelegate>
@@ -36,12 +52,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSString *authenticationScheme;
 @property (nonatomic, readonly, nullable, copy) NSDictionary<NSString *, NSString *> *authorizationHeaders;
 @property (nonatomic, readonly) BOOL resourceValidationEnabled;
+@property (nonatomic, readonly) BOOL bindingValidationEnabled;
 
 // Setting a different signer deliberately exercises resource-side wrong-key rejection.
 @property (nonatomic, nullable) MSIDAssymetricKeyPair *proofSigningKeyPair;
 
 // Set dpopValidateResource=NO for acquisition only; otherwise supply an HTTPS
-// dpopRequestUrl and optionally dpopHttpMethod (GET).
+// dpopRequestUrl and optionally dpopHttpMethod (GET). Opt in to the three-case
+// enforcing-endpoint harness with dpopValidateBinding=YES in a separate profile.
 + (nullable instancetype)schemeWithProfile:(NSDictionary *)profile
                                     error:(NSError * _Nullable __autoreleasing * _Nullable)error;
 - (nullable instancetype)initWithRequestURL:(nullable NSURL *)url
@@ -51,11 +69,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (nullable NSURLRequest *)resourceRequestWithError:(NSError * _Nullable __autoreleasing * _Nullable)error;
 - (void)validateResourceWithCompletion:(void (^)(NSInteger statusCode, NSError * _Nullable error))completion;
-
-+ (void)performWithApplication:(MSALPublicClientApplication *)application
-                       scheme:(id<MSALAuthenticationSchemeProtocol>)scheme
-                    operation:(void (^)(void))operation
-                      failure:(void (^)(NSError *error))failure;
+- (void)validateResourceBindingWithCompletion:(void (^)(NSArray<MSALTestAppDPoPResourceResult *> *results))completion;
++ (NSString *)bindingSummaryForResults:(NSArray<MSALTestAppDPoPResourceResult *> *)results;
 
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
