@@ -128,6 +128,7 @@ final class MSALMfaSampleModel: ObservableObject
     private var enrollmentPushes: [(payload: [AnyHashable: Any], registrationIds: Set<String>)] = []
     private var enrollmentPushBufferOwner: UUID?
     private var deletionRevision = 0
+    private var registrationDeletionRevisions: [String: Int] = [:]
     private let handlePush: ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession]
     private let loadRegistrations: () async throws -> [MSALNativeAuthMFARegistrationResult]
     private var activeOperation: UUID?
@@ -228,11 +229,13 @@ final class MSALMfaSampleModel: ObservableObject
         deletionFailure = nil
         registrationRevision += 1
         deletionRevision += 1
+        registrationDeletionRevisions[id] = deletionRevision
         defer
         {
             deletingRegistrationId = nil
             registrationRevision += 1
             deletionRevision += 1
+            registrationDeletionRevisions[id] = deletionRevision
             // Even a failed save can follow remote success. Refresh rather than presenting stale queued sessions.
             queuedSessions.removeAll()
             receivedSessions.removeAll()
@@ -766,7 +769,7 @@ final class MSALMfaSampleModel: ObservableObject
         let operation = UUID()
         registrationRequestSequence += 1
         let requestSequence = registrationRequestSequence
-        let requestedDeletionRevision = deletionRevision
+        let requestedDeletionRevisions = registrationDeletionRevisions
         activeOperation = operation
         isRegistering = true
         enrollmentPushBufferOwner = operation
@@ -788,7 +791,7 @@ final class MSALMfaSampleModel: ObservableObject
         {
             let result = try await request()
             // A newer attempt alone does not supersede confirmed state; it may still fail.
-            guard requestedDeletionRevision == deletionRevision,
+            guard requestedDeletionRevisions[result.registrationId] == registrationDeletionRevisions[result.registrationId],
                   requestSequence > (confirmedRegistrationRequests[result.registrationId] ?? 0) else { return false }
             guard !result.registrationId.isEmpty, !result.accountName.isEmpty else
             {
@@ -809,7 +812,11 @@ final class MSALMfaSampleModel: ObservableObject
             {
                 registrations.append(registration)
             }
-            guard activeOperation == operation, !Task.isCancelled else { return false }
+            guard activeOperation == operation, !Task.isCancelled else
+            {
+                presentNextPush()
+                return false
+            }
             enrollmentPushBufferOwner = nil
             let pushes = enrollmentPushes.filter { $0.registrationIds.contains(result.registrationId) }
             enrollmentPushes.removeAll()

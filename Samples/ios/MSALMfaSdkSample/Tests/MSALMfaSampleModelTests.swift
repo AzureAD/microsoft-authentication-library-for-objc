@@ -39,6 +39,8 @@ final class MSALMfaSampleModelTests: XCTestCase
         let entered = XCTestExpectation(description: "Operation suspended")
         private var continuation: CheckedContinuation<Value, Never>?
 
+        var isWaiting: Bool { continuation != nil }
+
         func wait() async -> Value
         {
             await withCheckedContinuation
@@ -128,7 +130,14 @@ final class MSALMfaSampleModelTests: XCTestCase
             XCTAssertTrue(handled)
         }
         activation.resume(result())
-        await fulfillment(of: [recovery.entered], timeout: 2)
+        guard await XCTWaiter.fulfillment(of: [recovery.entered], timeout: 2) == .completed else
+        {
+            registration.cancel()
+            model.cancelRegistration()
+            if recovery.isWaiting { recovery.resume(()) }
+            XCTFail("Buffered replay did not reach the recovery gate.")
+            return
+        }
         for _ in 0..<17
         {
             let handled = await model.processPush([:])
@@ -270,10 +279,92 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
+    func testLateConfirmation_onlyDeletionOfSameRegistrationSupersedesIt() async throws
+    {
+        for deletesSameRegistration in [false, true]
+        {
+            for deletionFails in [false, true]
+            {
+                let activation = Gate<MSALNativeAuthMFARegistrationResult>()
+                let old = result(name: "Old")
+                let other = result(name: "Other", registrationId: "other")
+                var deletedIds: [String] = []
+                let model = makeModel(
+                    activate: { _ in await activation.wait() },
+                    loadRegistrations: { [old, other] },
+                    deleteRegistration: { id in
+                        deletedIds.append(id)
+                        if deletionFails { throw Failure.detailsLookup }
+                    }
+                )
+                await model.restoreRegistrations()
+                model.receivePushSessions([session()])
+                let oldPrompt = try XCTUnwrap(model.challengePrompt)
+                let decision = try XCTUnwrap(model.respondToChallenge(id: oldPrompt.id, approve: false, number: ""))
+                await decision.value
+                let registration = Task { await model.registerQRCode("replacement") }
+                await fulfillment(of: [activation.entered], timeout: 2)
+                model.cancelRegistration()
+                let deletedId = deletesSameRegistration ? "registration" : "other"
+                await model.deleteRegistration(id: deletedId)
+                XCTAssertEqual(deletedIds, [deletedId])
+                activation.resume(result(name: "Late confirmation"))
+                let navigates = await registration.value
+                XCTAssertFalse(navigates)
+                let saved = model.registrations.first { $0.id == "registration" }
+                if deletesSameRegistration
+                {
+                    XCTAssertEqual(saved?.name, deletionFails ? "Old" : nil)
+                }
+                else
+                {
+                    XCTAssertEqual(saved?.name, "Late confirmation")
+                    let replacement = session()
+                    model.receivePushSessions([replacement])
+                    XCTAssertTrue(model.challengePrompt?.session === replacement)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testLateConfirmation_presentsUnrelatedQueuedPromptThroughVisibilityGuard() async
+    {
+        for accountsVisible in [false, true]
+        {
+            let activation = Gate<MSALNativeAuthMFARegistrationResult>()
+            let old = session()
+            let unrelated = session(registrationId: "other", guid: UUID().uuidString)
+            let model = makeModel(activate: { _ in await activation.wait() })
+            let registration = Task { await model.registerQRCode("replacement") }
+            await fulfillment(of: [activation.entered], timeout: 2)
+            model.cancelRegistration()
+            model.receivePushSessions([old, unrelated])
+            XCTAssertTrue(model.challengePrompt?.session === old)
+            model.setAccountsVisible(accountsVisible)
+            activation.resume(result())
+            let navigates = await registration.value
+            XCTAssertFalse(navigates)
+            if accountsVisible
+            {
+                XCTAssertTrue(model.challengePrompt?.session === unrelated)
+            }
+            else
+            {
+                XCTAssertNil(model.challengePrompt)
+                model.setAccountsVisible(true)
+                XCTAssertTrue(model.challengePrompt?.session === unrelated)
+            }
+        }
+    }
+
+    @MainActor
     private func makeModel(
         loadChallenges: @escaping () async throws -> [MSALNativeAuthMFAAuthSession] = { [] },
         handlePush: @escaping ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },
-        activate: ((MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult)? = nil
+        activate: ((MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult)? = nil,
+        loadRegistrations: @escaping () async throws -> [MSALNativeAuthMFARegistrationResult] = { [] },
+        deleteRegistration: @escaping (String) async throws -> Void = { _ in }
     ) -> MSALMfaSampleModel
     {
         let confirmed = result()
@@ -282,7 +373,9 @@ final class MSALMfaSampleModelTests: XCTestCase
             loadChallenges: loadChallenges,
             handlePush: handlePush,
             respond: { _, _, _ in .denied },
-            activate: activate ?? { _ in confirmed }
+            activate: activate ?? { _ in confirmed },
+            loadRegistrations: loadRegistrations,
+            deleteRegistration: deleteRegistration
         )
         model.setApplicationActive(true)
         return model
@@ -300,10 +393,10 @@ final class MSALMfaSampleModelTests: XCTestCase
         )
     }
 
-    private func result(name: String = "Confirmed") -> MSALNativeAuthMFARegistrationResult
+    private func result(name: String = "Confirmed", registrationId: String = "registration") -> MSALNativeAuthMFARegistrationResult
     {
         MSALNativeAuthMFARegistrationResult(
-            registrationId: "registration", accountName: name, username: "account@example.test"
+            registrationId: registrationId, accountName: name, username: "account@example.test"
         )
     }
 }
