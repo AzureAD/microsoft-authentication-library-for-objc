@@ -29,12 +29,13 @@ import Foundation
 @_implementationOnly import MSAL_Private
 
 // swiftlint:disable file_length
-/// Experimental MFA manager with registration reads, token updates, enrollment, session discovery, and decisions.
+/// Registers MFA accounts and responds to pending sign-in requests using the configured SAS client.
 ///
-/// `registeredAuthMethods` projects and caches the injected storage snapshot.
-/// Use `shared` instead of public construction. Its concrete storage and SAS dependencies remain fail-closed placeholders.
-/// Token updates, enrollment, pending-session discovery, push processing, and decisions use the injected dependencies.
-/// Deletion remains fail-closed; its documentation describes the intended contract, not implemented behavior.
+/// Owns registration state, pending validation, authentication sessions, and duplicate suppression.
+/// Protocol-specific endpoint resolution and routing caches belong to the SAS client.
+/// Actor isolation protects mutable state; operation and identity guards also protect against interleaving across awaits.
+/// Network clients own wire protocols and requests, storage owns persistence, and the host owns UI and notification permissions.
+/// Raw notification parsing stays on the caller's actor; only normalized Sendable values enter this actor's workflow state.
 ///
 /// SDK-originated failures use `MSALNativeAuthMFAError` and its six action-oriented classifiers.
 /// Token-provider errors propagate unchanged for the host to handle; they are not wrapped, classified or logged by MFA.
@@ -387,16 +388,18 @@ public actor MSALNativeAuthMFAManager {
     /// Retrying on the same manager finishes pending local cleanup without another token or Graph request.
     /// Retrieval and decisions remain available while token acquisition is pending. A target decision still submitting
     /// prevents Graph deletion; once DELETE is submitted, decisions for that registration are blocked until deletion finishes.
+    /// A target decision reservation blocks deletion even if re-enrollment invalidated or reissued its session context.
     /// Conflicting enrollment, token reconciliation or deletion is rejected without automatic retry.
-    /// Only the selected method is removed; other registrations, APNs state, replay records and the host OAuth cache remain.
+    /// Only the selected method is removed; other registrations and the host OAuth cache remain.
+    /// Removing the last registration clears global activated/previous tokens but retains the current in-memory observation.
     /// Token acquisition may present UI; the provider must marshal UI work to the main actor. Never log token requests/results.
     public func deleteAuthMethod(
         registrationId: String,
         tokenProvider: any MSALTokenProvider
     ) async throws {
-        throw MSALNativeAuthMFAError(
-            type: .generalError, errorDescription: "MFA API is not implemented.", correlationId: UUID()
-        )
+        try await withErrorMapping { manager in
+            try await manager.deleteRegistration(registrationId: registrationId, tokenProvider: tokenProvider)
+        }
     }
 
     /// Processes Apple's notification `userInfo` unchanged, with no host-side filtering or dictionary conversion.
@@ -466,6 +469,70 @@ public actor MSALNativeAuthMFAManager {
                 username: account.username
             )
         }
+    }
+
+    /// Deletes a registration remotely, then invalidates its sessions and removes its local state.
+    ///
+    /// A previously confirmed remote deletion retries only local cleanup. Provider failures are wrapped for
+    /// the operation boundary to unwrap; a failed local save does not undo a confirmed remote deletion.
+    /// - Parameters:
+    ///   - registrationId: Identifier of the locally registered authentication method.
+    ///   - tokenProvider: Acquires the delegated token required by the Graph deletion request.
+    /// - Throws: Missing or changed registration, conflicting work, token/provider, network, storage, or cancellation errors.
+    // swiftlint:disable:next function_body_length
+    private func deleteRegistration(
+        registrationId: String,
+        tokenProvider: any MSALTokenProvider
+    ) async throws {
+        let storedState = try loadState()
+        guard registrationIdBeingDeleted == nil else {
+            throw Failure.operationInProgress
+        }
+
+        guard let account = storedState.accounts.first(where: { $0.phoneAppDetailId == registrationId }) else {
+            throw Failure.registrationNotFound
+        }
+
+        if remotelyDeletedRegistrationIds.contains(registrationId) {
+            try removeDeletedRegistrationLocally(account)
+            return
+        }
+
+        let request = try graphRequestFactory(account)
+        let registrationGeneration = registrationGenerations[registrationId]
+        registrationIdBeingDeleted = registrationId
+        defer {
+            registrationIdBeingDeleted = nil
+            isSubmittingDeletion = false
+        }
+
+        let tokenResult: MSALTokenProviderResult
+        do {
+            tokenResult = try await tokenProvider.getAccessToken(parameters: request.tokenParameters)
+        } catch {
+            throw MSALNativeAuthMFATokenProviderError(underlying: error)
+        }
+
+        // Token acquisition can present UI and allow other manager operations to run.
+        try Task.checkCancellation()
+        guard deviceTokenValidationState == nil, !isUpdatingDeviceToken,
+              !decisionReservations.values.contains(where: { context in
+                  context.account.phoneAppDetailId == registrationId
+              }) else {
+            throw Failure.operationInProgress
+        }
+
+        guard registrationGeneration == registrationGenerations[registrationId] else {
+            throw Failure.unknownAccount
+        }
+
+        isSubmittingDeletion = true
+        try await request.send(tokenResult: tokenResult)
+
+        // A confirmed remote deletion must invalidate sessions even if the local save fails or the caller cancels.
+        remotelyDeletedRegistrationIds.insert(account.phoneAppDetailId)
+        registrationGenerations[account.phoneAppDetailId] = UUID()
+        try removeDeletedRegistrationLocally(account)
     }
 
     /// Observes an APNs token and updates registrations sequentially using one immutable target.
@@ -870,10 +937,11 @@ public actor MSALNativeAuthMFAManager {
     private func fetchPendingSessions() async throws -> [MSALNativeAuthMFAAuthSession] {
         defer { pruneExpiredSessionContexts() }
         let storedState = try loadState()
+        let activeAccounts = storedState.accounts.filter { !remotelyDeletedRegistrationIds.contains($0.phoneAppDetailId) }
         let requestedGenerations = registrationGenerations
         var checkedQueries: [(account: MSALNativeAuthMFAAccountRecord, endpoint: URL)] = []
 
-        for account in storedState.accounts {
+        for account in activeAccounts {
             try Task.checkCancellation()
             try ensureRegistrationAvailable(account.phoneAppDetailId)
             let registrationGeneration = requestedGenerations[account.phoneAppDetailId]
@@ -910,7 +978,7 @@ public actor MSALNativeAuthMFAManager {
             let matchingAccounts = try loadState().accounts.filter { $0.phoneAppDetailId == pendingAuthentication.registrationId }
             guard matchingAccounts.count == 1,
                   let matchingAccount = matchingAccounts.first,
-                  storedState.accounts.contains(where: { $0.phoneAppDetailId == matchingAccount.phoneAppDetailId }),
+                  activeAccounts.contains(where: { $0.phoneAppDetailId == matchingAccount.phoneAppDetailId }),
                   requestedGenerations[matchingAccount.phoneAppDetailId] == registrationGenerations[matchingAccount.phoneAppDetailId],
                   matchingAccount.username.caseInsensitiveCompare(pendingAuthentication.username) == .orderedSame,
                   matchingAccount.groupKey == pendingAuthentication.groupKey else {
@@ -1102,6 +1170,23 @@ public actor MSALNativeAuthMFAManager {
             cachedState = newState
             MSALNativeAuthLogger.log(level: .warning, context: nil, format: "MFA metadata persistence failed")
         }
+    }
+
+    /// Invalidates sessions/routing, removes the account and clears global tokens after the last removal.
+    /// Like Authenticator's host adapter (not its default store), this retains the current in-memory observation.
+    /// Deliberately bypasses cancellation checks so confirmed remote deletion can be reconciled locally.
+    /// - Throws: Storage errors; sessions and routing cache remain invalidated if persistence fails.
+    private func removeDeletedRegistrationLocally(_ account: MSALNativeAuthMFAAccountRecord) throws {
+        sessionContexts = sessionContexts.filter { $0.value.account.phoneAppDetailId != account.phoneAppDetailId }
+        sasClient.invalidateEndpoints(for: account)
+
+        var updatedState = try (cachedState ?? storage.load())
+        updatedState.accounts.removeAll { $0.phoneAppDetailId == account.phoneAppDetailId }
+        if updatedState.accounts.isEmpty {
+            updatedState.activatedToken = nil
+            updatedState.previousToken = nil
+        }
+        try saveState(updatedState)
     }
 
     /// Rejects an identifier whose remote deletion is confirmed or whose deletion request is being submitted.
