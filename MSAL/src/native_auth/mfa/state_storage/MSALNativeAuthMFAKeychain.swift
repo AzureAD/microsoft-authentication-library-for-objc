@@ -29,26 +29,55 @@ import Foundation
 import Security
 
 internal struct MSALNativeAuthMFAKeychain: MSALNativeAuthMFAStoring {
+    internal struct Operations: Sendable {
+        let copyMatching: @Sendable ([String: Any]) -> (status: OSStatus, value: Any?)
+        let update: @Sendable ([String: Any], [String: Any]) -> OSStatus
+        let add: @Sendable ([String: Any]) -> OSStatus
+
+        static let live = Operations(
+            copyMatching: { query in
+                var value: CFTypeRef?
+                let status = SecItemCopyMatching(query as CFDictionary, &value)
+                return (status, value)
+            },
+            update: { query, attributes in
+                SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+            },
+            add: { attributes in
+                SecItemAdd(attributes as CFDictionary, nil)
+            }
+        )
+    }
+
+    private let operations: Operations
+
+    init(operations: Operations = .live) {
+        self.operations = operations
+    }
+
     private var query: [String: Any] {
-        [
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "com.microsoft.msal.mfa.v1",
             kSecAttrAccount as String: "registration-state",
             kSecAttrSynchronizable as String: false
         ]
+        #if os(macOS)
+        query[kSecUseDataProtectionKeychain as String] = true
+        #endif
+        return query
     }
 
     func load() throws -> MSALNativeAuthMFAStoredState {
         var query = query
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var value: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &value)
-        if status == errSecItemNotFound { return MSALNativeAuthMFAStoredState() }
-        guard status == errSecSuccess else {
-            throw MSALNativeAuthMFAError.Reason.storageFailure(status: status)
+        let result = operations.copyMatching(query)
+        if result.status == errSecItemNotFound { return MSALNativeAuthMFAStoredState() }
+        guard result.status == errSecSuccess else {
+            throw MSALNativeAuthMFAError.Reason.storageFailure(status: result.status)
         }
-        guard let data = value as? Data else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+        guard let data = result.value as? Data else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
         do {
             return try JSONDecoder().decode(MSALNativeAuthMFAStoredState.self, from: data)
         } catch {
@@ -67,9 +96,9 @@ internal struct MSALNativeAuthMFAKeychain: MSALNativeAuthMFAStoring {
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
-        var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        var status = operations.update(query, attributes)
         if status == errSecItemNotFound {
-            status = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
+            status = operations.add(query.merging(attributes) { _, new in new })
         }
         guard status == errSecSuccess else {
             throw MSALNativeAuthMFAError.Reason.storageFailure(status: status)
