@@ -58,4 +58,28 @@ internal struct MSALNativeAuthSASAuthenticationResult: Sendable {
     var expiresAt: Date? = nil
     /// Optional display-name refresh; absent or blank values preserve the stored name.
     var accountName: String? = nil
+    /// Server-required local authentication, independent of app-owned approval protection.
+    var requiresAppLock: Bool = false
+}
+
+/// Ephemeral evidence minted after the manager's session-specific verifier completes.
+/// Never persisted, accepted from public callers, or reused for another session.
+internal enum MSALNativeAuthMFAAppLockEvidence: Equatable, Sendable {
+    case notUsed
+    case verified(guid: String, registrationId: String)
+
+    func validatedUsage(for challenge: MSALNativeAuthSASAuthenticationResult, approving: Bool) throws -> Bool {
+        switch self {
+        case .notUsed:
+            guard !approving || !challenge.requiresAppLock else {
+                throw MSALNativeAuthMFAError.Reason.appLockVerificationRequired
+            }
+            return false
+        case .verified(let guid, let registrationId):
+            guard approving, guid == challenge.guid, registrationId == challenge.registrationId else {
+                throw MSALNativeAuthMFAError.Reason.invalidSession
+            }
+            return true
+        }
+    }
 }

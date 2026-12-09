@@ -26,7 +26,7 @@
 // ------------------------------------------------------------------------------
 
 /// A pending sign-in request and its account display information.
-/// Retain the original object for `respond(authSession:action:)` on the manager that returned it.
+/// Retain the original object for `respond(authSession:action:appLock:)` on the manager that returned it.
 /// Every returned session supports both approval and denial; unsupported policies fail during retrieval.
 /// Both actions remain subject to service validation and session validity, not guaranteed success.
 /// A complete enhanced push can supply this session without an initial details request.
@@ -54,13 +54,20 @@ public final class MSALNativeAuthMFAAuthSession: Sendable {
     /// Missing, invalid or unsupported policy produces an error instead of a partially actionable session.
     public let requiresNumberMatching: Bool
 
+    /// Whether SAS requires fresh App Lock verification before approval.
+    /// Supply a host verifier to `respond`; a local setting cannot override this requirement.
+    /// Denial does not require App Lock. The host may additionally require it for all approvals.
+    public let requiresAppLock: Bool
+
     internal init(
-        guid: String, registrationId: String, accountName: String, username: String, requiresNumberMatching: Bool
+        guid: String, registrationId: String, accountName: String, username: String, requiresNumberMatching: Bool,
+        requiresAppLock: Bool = false
     ) {
         self.guid = guid
         self.registrationId = registrationId
         self.accountName = accountName
         self.username = username
         self.requiresNumberMatching = requiresNumberMatching
+        self.requiresAppLock = requiresAppLock
     }
 }

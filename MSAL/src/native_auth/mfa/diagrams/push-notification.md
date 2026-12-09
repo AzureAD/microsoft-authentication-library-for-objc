@@ -80,7 +80,7 @@ sequenceDiagram
 
 Unsupported policy and binding failures throw; they do not trigger a weaker fallback. Enhanced projection is an opt-in SAS contract whose default returns no projection. The concrete legacy client supports complete Authenticator-shaped enhanced pushes, validates their endpoint and account binding, and leaves device-based pushes disabled. Incomplete or unmatched fields fall back to `PhoneAppAuthentication`. A concurrent response cannot replace an issued context with conflicting identity or policy. Known expiration is checked at issuance and reuse without inventing a deadline or extending it on duplicate delivery.
 
-The handler never presents UI or submits approval/denial. Delivery or tapping a notification is not consent. The host interprets explicit actions and invokes [`respond(authSession:action:)`](decision.md) separately with the original session object. Forwarding/awaiting this call does not extend iOS background execution or system callback deadlines. Active sessions are not persisted.
+The handler never presents UI or submits approval/denial. Delivery or tapping a notification is not consent. The host interprets explicit actions and invokes [`respond(authSession:action:appLock:)`](decision.md) separately with the original session object and a host verifier when local or SAS App Lock is required. Verification is bound to that session during approval, not notification delivery. Forwarding/awaiting this call does not extend iOS background execution or system callback deadlines. Active sessions are not persisted.
 
 ## Source references
 

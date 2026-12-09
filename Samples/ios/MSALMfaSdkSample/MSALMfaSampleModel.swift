@@ -28,6 +28,33 @@
 import Foundation
 import Combine
 import MSAL
+import LocalAuthentication
+import UIKit
+
+@MainActor
+private final class MSALMfaSampleAppLockVerifier: MSALNativeAuthMFAAppLockVerifying
+{
+    private enum Failure: Error
+    {
+        case unavailable
+        case verificationFailed
+    }
+
+    func verifyAppLock(for session: MSALNativeAuthMFAAuthSession) async throws
+    {
+        try Task.checkCancellation()
+        guard UIApplication.shared.applicationState == .active else { throw Failure.unavailable }
+        let context = LAContext()
+        defer { context.invalidate() }
+        let verified = try await context.evaluatePolicy(
+            .deviceOwnerAuthentication,
+            localizedReason: String(localized: "Verify your identity to approve this sign-in.")
+        )
+        try Task.checkCancellation()
+        guard verified else { throw Failure.verificationFailed }
+        guard UIApplication.shared.applicationState == .active else { throw Failure.unavailable }
+    }
+}
 
 struct MSALMfaSampleRegistration: Identifiable
 {
@@ -114,6 +141,7 @@ final class MSALMfaSampleModel: ObservableObject
     @Published private(set) var deletingRegistrationId: String?
     @Published private(set) var deletionFailure: String?
     @Published private(set) var isAcquiringDeletionToken = false
+    @Published var requiresAppLock = false
 
     private(set) var registrationRevision = 0
     private let deleteRegistrationRequest: (String) async throws -> Void
@@ -139,7 +167,7 @@ final class MSALMfaSampleModel: ObservableObject
     private let registerForPush: @MainActor () async throws -> MSALMfaSamplePushRegistration.Registration
     private let loadChallenges: () async throws -> [MSALNativeAuthMFAAuthSession]
     private let respond: (
-        MSALNativeAuthMFAAuthSession, Bool, String
+        MSALNativeAuthMFAAuthSession, Bool, String, Bool
     ) async throws -> MSALNativeAuthMFADecision
     private let activate: (MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult
 
@@ -154,8 +182,13 @@ final class MSALMfaSampleModel: ObservableObject
             registerForPush: registerForPush,
             loadChallenges: { try await sdk.pullPendingNotifications() },
             handlePush: { try await sdk.handlePushNotification(payload: $0) },
-            respond: { session, approve, number in
-                try await sdk.respond(authSession: session, action: approve ? .approve(number: number) : .deny)
+            respond: { session, approve, number, requiresAppLock in
+                try await sdk.respond(
+                    authSession: session, action: approve ? .approve(number: number) : .deny,
+                    appLock: MSALNativeAuthMFAAppLockConfiguration(
+                        requiresAppLock: requiresAppLock, verifier: MSALMfaSampleAppLockVerifier()
+                    )
+                )
             },
             activate: { try await sdk.registerAuthMethod(registrationParameters: $0) },
             loadRegistrations: { try await sdk.registeredAuthMethods() },
@@ -171,7 +204,7 @@ final class MSALMfaSampleModel: ObservableObject
             throw MSALMfaSampleWebTokenProvider.Failure.notConfigured
         },
         respond: @escaping (
-            MSALNativeAuthMFAAuthSession, Bool, String
+            MSALNativeAuthMFAAuthSession, Bool, String, Bool
         ) async throws -> MSALNativeAuthMFADecision,
         activate: @escaping (MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult,
         loadRegistrations: @escaping () async throws -> [MSALNativeAuthMFARegistrationResult] = { [] },
@@ -641,6 +674,7 @@ final class MSALMfaSampleModel: ObservableObject
         challengePrompt = nil
         challengeStatus = nil
         isRespondingToChallenge = true
+        let requiresAppLock = self.requiresAppLock
         let task = Task { @MainActor in
             defer
             {
@@ -656,7 +690,7 @@ final class MSALMfaSampleModel: ObservableObject
             do
             {
                 self.submittedSessions.insert(prompt.key)
-                let result = try await self.respond(prompt.session, approve, submittedNumber)
+                let result = try await self.respond(prompt.session, approve, submittedNumber, requiresAppLock)
                 guard self.challengeOperation == operation else { return }
                 switch result
                 {
