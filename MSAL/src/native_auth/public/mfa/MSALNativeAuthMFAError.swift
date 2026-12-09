@@ -34,11 +34,12 @@ import Foundation
 ///
 /// Recovery does not automatically authorize replay. Failure or cancellation does not imply rollback;
 /// preserve replay protection and confirmed partial outcomes. Swift `CancellationError` propagates separately.
-/// The API-review stubs always report a general not-implemented error.
 ///
 /// - Warning: This API is experimental. It may be changed in the future without notice. Do not use in production applications.
 @objcMembers
 public final class MSALNativeAuthMFAError: NSObject, LocalizedError {
+    /// Mutually exclusive application-facing categories backing the public Boolean classifiers.
+    /// Internal failure reasons may share a category when they do not establish a distinct safe recovery action.
     enum ErrorType: CaseIterable, Sendable {
         case pushTokenMissing
         case registrationNotFound
@@ -51,6 +52,10 @@ public final class MSALNativeAuthMFAError: NSObject, LocalizedError {
     private let type: ErrorType
     private let message: String?
 
+    /// SDK-internal condition retained for diagnostics; absent when the source error has no recognized reason.
+    /// Not a public recovery contract and never a container for the original underlying error.
+    @nonobjc internal let reason: Reason?
+
     /// Optional bounded, sanitized SDK-controlled diagnostics, not necessarily a verbatim service message.
     /// Do not parse this description for control flow.
     public var errorDescription: String? { message }
@@ -59,14 +64,24 @@ public final class MSALNativeAuthMFAError: NSObject, LocalizedError {
     /// Propagated through requests where supported; not a server-generated error field or session GUID.
     public let correlationId: UUID
 
-    init(
+    /// Creates an SDK error from already-classified, sanitized metadata.
+    ///
+    /// This initializer stores the supplied description verbatim; callers must not pass raw service or provider messages.
+    /// - Parameters:
+    ///   - type: The single application-facing recovery category.
+    ///   - errorDescription: Optional SDK-controlled diagnostic text, not intended for programmatic parsing.
+    ///   - correlationId: Identifier of the SDK operation that produced the error.
+    ///   - reason: Optional internal condition associated with the failure.
+    @nonobjc init(
         type: ErrorType,
         errorDescription: String?,
-        correlationId: UUID
+        correlationId: UUID,
+        reason: Reason? = nil
     ) {
         self.type = type
         self.message = errorDescription
         self.correlationId = correlationId
+        self.reason = reason
         super.init()
     }
 

@@ -1,6 +1,24 @@
 #TBD
+* Use the registered lowercase `pop` JOSE `typ` for signed proof-of-possession access-token wrappers; the `Pop` authorization-scheme name remains unchanged.
+* Add experimental MFA authentication-method enrollment with flow-local activation and validation, a one-second grace for already-accepted validation, service confirmation before persistence, and fresh enrollment after failure or restart. Use the current APNs observation or global activated fallback; confirmed enrollment seeds missing global token history only when no stored account still has an empty token, preserving V2 validation on retry. Discovery, decisions, deletion, authentication notification processing, and concrete network/storage dependencies remain fail-closed placeholders.
+* Add experimental MFA APNs registration and sequential V2 token updates with captured callback routing, in-memory attempts, cancellation-aware validation waits, and sanitized callback failures. Retain confirmed account updates in memory with best-effort persistence; advance global activated/previous token history before reporting account failures unless an initially empty account token remains unconfirmed after V2 failure. New observations do not change the active batch target or queue another update.
+* Add the experimental MFA manager foundation and local registration reads with cached storage snapshots, sanitized errors and cancellation propagation; use `MSALNativeAuthMFAManager.shared` instead of public construction.
+* Align Native Auth receipt validation with IdentityCore's single ID-token representation; reject malformed supplied tokens before normalization and preserve validation before cache replacement.
+* Validate Native Auth responses against the original request targets before replacing cached accounts; expose terminal validation failures without retry or browser fallback.
+* Preserve cleared property-only claims and capability-merged additional info through the updated IdentityCore dependency. Receipt mismatches fail closed without automatic reacquisition; recovery guidance remains an SDK-owner release gate.
+* Report ID-token age-assurance receipt failures as MSALInternalErrorAgeAssuranceTargetMismatch, using the accompanying IdentityCore validation update. With no requested ID-token targets, accept only an absent/empty receipt or one +all/-all entry (case-insensitive); operations without an ID token remain valid. Explicit targets require an exact identity set.
+* Add an experimental MFA sample app with camera/manual enrollment UI, APNs handling, challenge presentation and a browser-based token provider. The MFA SDK remains an API stub.
+* Add defaulted caller isolation to experimental `handlePushNotification` so actor-isolated callers can pass raw Apple payloads safely. Existing calls are unchanged; requires a Swift 6 compiler (Xcode 16+).
 * Preserve Native Auth claims across asynchronous entry points and flow continuations, and expose underlying SDK errors.
+* Bundle matching dSYMs in SwiftPM integration-test XCFrameworks and validate per-architecture UUIDs before packaging #3211
+
+## [2.19.2]
 * Fix Native Auth V2 to preserve server-returned tenant paths, continuation URLs, and query parameters after the initial authorize-challenge, without injecting the configured test slice into server links. Log authority and test-slice mismatches.
+
+## [2.19.1]
+* Update IdentityCore to fix a OneAuth duplicate-symbol collision.
+
+## [2.19.0]
 * Add request-scoped nested authentication parameters (`nestedAuthBrokerClientId` and `nestedAuthBrokerRedirectUri`) on `MSALTokenParameters`, gated behind the `enable_request_scoped_nested_auth` flight (default OFF).
 * Expose and preserve additionalProperties in individual claim requests; requires the accompanying IdentityCore submodule update.
 
