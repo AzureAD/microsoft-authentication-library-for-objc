@@ -24,7 +24,7 @@ sequenceDiagram
 
     App->>SDK: MSALNativeAuthMFAManager.shared
     opt First access in this process
-        SDK->>SDK: Initialize legacy SAS and Keychain storage placeholders
+        SDK->>SDK: Initialize legacy SAS placeholder and concrete Keychain storage
     end
     SDK-->>App: Same shared actor instance
     Note over App,SDK: Use this instance for all manager operations and APNs callbacks
@@ -35,16 +35,16 @@ There is no public initializer or public adapter-selection API. This singleton c
 ## Scope and conventions
 
 - `registeredAuthMethods` reads and caches the injected storage snapshot, checks cancellation and maps SDK failures through the operation error boundary. It does not contact a server or write storage.
-- The shared instance's SAS and Keychain dependencies remain fail-closed placeholders. Accessing `shared` does not load storage; a registration read through its default storage throws rather than fabricating an empty result.
+- The shared instance uses concrete Keychain snapshot storage; SAS remains a fail-closed placeholder. Accessing `shared` does not load storage. A missing Keychain item yields an empty snapshot; access or decoding failures throw rather than fabricating an empty result.
 - `updatePushRegistration` remembers the latest observation in memory and updates registrations sequentially through V2 validation before advancing global token history, deferring global publication if an initially empty account token fails V2. Confirmed account updates are retained in memory and saved best-effort; see [token storage boundaries](token-update.md#token-lifetime-and-migration). `handlePushNotification` handles token/enrollment-validation callbacks, authentication notifications, and unrelated notifications.
 - `registerAuthMethod` uses the current APNs observation or global activated fallback and seeds the global activated token only if missing and no stored account still has an empty token after replacing or adding the confirmed registration. This preserves V2 validation on retry for unconfirmed empty-token accounts. It keeps activation and validation in memory, accepts new enrollment validation only while activation is in flight, and gives already-accepted validation a one-second grace period after activation returns. It confirms with the service before persisting the registration; late pushes cannot reopen enrollment.
 - `pullPendingNotifications` discovers sessions through the injected SAS contract. `respond` submits approval or denial for an original session object and keeps completion history only in memory.
-- `deleteAuthMethod` implements remote-first orchestration through an injected Graph request, then invalidates sessions and removes local account state. Confirmed remote deletion permits local-cleanup-only retries on the same manager. The default Graph request and storage remain fail-closed placeholders; concrete token validation, HTTP execution, and persistence arrive in later layers.
+- `deleteAuthMethod` implements remote-first orchestration through an injected Graph request, then invalidates sessions and removes local account state. Confirmed remote deletion permits local-cleanup-only retries on the same manager. The default Graph request remains a fail-closed placeholder; concrete token validation and HTTP execution arrive in later layers. Keychain persistence is implemented here.
 - Removing the last registration clears global activated/previous token history while retaining the current in-memory observation. Removing one of several registrations preserves the global pair; token-change attempt markers are not persisted.
 - Validation callbacks retain their own operation correlation ID and log a link to the initiating operation. Callback cancellation becomes validation interruption for a still-active waiter, not an invented network failure. Unknown callback failures use a bounded internal category; provider errors remain untouched and unlogged.
 - Response delivery and cancellation arbitration belong to the transport contract, not implemented networking in this layer. Once an injected request reports confirmed success, the manager reconciles its effects despite later cancellation; a thrown request does not establish success.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
-- SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). This manager layer contains fail-closed dependency placeholders; concrete clients, networking, and storage are supplied in later implementation layers.
+- SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). Concrete clients and networking are supplied in later implementation layers; this layer supplies Keychain storage.
 - Arrows to `SAS` use exact wire-operation names, not abbreviated SDK method names, including the `Request` suffix on V2 token-change operations.
 - Within Mermaid labels, use words or commas instead of literal semicolons: Mermaid treats semicolons as statement separators.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
@@ -70,7 +70,7 @@ Challenge metadata refresh follows Authenticator: nonempty changed display/routi
 
 The manager asks its SAS client to resolve a destination for each new polling query or token-change start. Discovery, selection and derived routing caches belong to that client, not the manager. Local removal notifies the client to invalidate associated routing state. Active authentication sessions and token-change attempts retain their captured destinations independently.
 
-Concrete SAS routing, networking, and storage remain fail-closed placeholders in this layer. The legacy placeholder has no routing state to invalidate; the manager still invokes the contract on local removal.
+Concrete SAS routing and networking remain fail-closed placeholders in this layer. The legacy placeholder has no routing state to invalidate; the manager still invokes the contract on local removal. Snapshot persistence uses concrete Keychain storage.
 
 ## Enhanced authentication pushes
 

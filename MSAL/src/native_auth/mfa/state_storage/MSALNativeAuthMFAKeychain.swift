@@ -26,20 +26,53 @@
 // ------------------------------------------------------------------------------
 
 import Foundation
+import Security
 
-/// Fail-closed storage placeholder used until the concrete Keychain implementation is included.
-///
-/// Performs no Keychain access and retains no state. Both operations throw rather than allowing workflows
-/// to proceed without durable registrations and global activated/previous token history.
 internal struct MSALNativeAuthMFAKeychain: MSALNativeAuthMFAStoring {
-    /// Always throws `storageUnavailable`; no persisted state is read.
-    func load() throws -> MSALNativeAuthMFAStoredState {
-        throw MSALNativeAuthMFAError.Reason.storageUnavailable
+    private var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.microsoft.msal.mfa.v1",
+            kSecAttrAccount as String: "registration-state",
+            kSecAttrSynchronizable as String: false
+        ]
     }
 
-    /// Always throws `storageUnavailable`; the supplied snapshot is not persisted.
-    /// - Parameter state: The snapshot that would be saved by the concrete storage implementation.
+    func load() throws -> MSALNativeAuthMFAStoredState {
+        var query = query
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var value: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &value)
+        if status == errSecItemNotFound { return MSALNativeAuthMFAStoredState() }
+        guard status == errSecSuccess else {
+            throw MSALNativeAuthMFAError.Reason.storageFailure(status: status)
+        }
+        guard let data = value as? Data else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+        do {
+            return try JSONDecoder().decode(MSALNativeAuthMFAStoredState.self, from: data)
+        } catch {
+            throw MSALNativeAuthMFAError.Reason.storageFailure(status: errSecDecode)
+        }
+    }
+
     func save(_ state: MSALNativeAuthMFAStoredState) throws {
-        throw MSALNativeAuthMFAError.Reason.storageUnavailable
+        let data: Data
+        do {
+            data = try JSONEncoder().encode(state)
+        } catch {
+            throw MSALNativeAuthMFAError.Reason.storageFailure(status: errSecParam)
+        }
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else {
+            throw MSALNativeAuthMFAError.Reason.storageFailure(status: status)
+        }
     }
 }

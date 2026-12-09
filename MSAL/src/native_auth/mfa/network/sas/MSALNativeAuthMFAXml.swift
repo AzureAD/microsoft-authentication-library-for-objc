@@ -27,34 +27,28 @@
 
 import Foundation
 
-/// Legacy enrollment checkpoint retained for decoding snapshots written by earlier POC versions.
-///
-/// The manager no longer creates or resumes these checkpoints. It discards them from loaded state and
-/// omits them on the next successful save; pending enrollment now belongs only to the live flow.
-/// Contains activation credentials and personal data; never log the checkpoint or its encoded representation.
-internal struct MSALNativeAuthMFAPendingEnrollment: Codable, Sendable {
-    /// Former local enrollment operation ID.
-    let id: UUID
+internal struct MSALNativeAuthMFAXml: Codable, Sendable {
+    let name: String
+    var text: String = ""
+    var attributes: [String: String] = [:]
+    var children: [MSALNativeAuthMFAXml] = []
 
-    /// Former input-matching digest of the activation endpoint and code.
-    let inputDigest: String
+    func child(_ name: String) throws -> MSALNativeAuthMFAXml {
+        let matches = children.filter { $0.name == name }
+        guard matches.count == 1, let value = matches.first else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
+        return value
+    }
 
-    /// APNs token captured by the former attempt.
-    let token: String
+    func value(_ name: String) throws -> String {
+        let node = try child(name)
+        guard node.children.isEmpty else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+        return node.text
+    }
 
-    /// Saved activation response, including credentials; nil means activation has no durably recorded result.
-    var activation: MSALNativeAuthSASActivationResult?
-
-    /// Former saved enrollment push-validation response; no longer reused.
-    var validation: MSALNativeAuthSASValidationResult?
-
-    /// SAS endpoint associated with the saved validation response.
-    var validationEndpoint: URL?
-
-    /// Former confirmation-submission marker; no longer blocks a fresh enrollment.
-    var confirming = false
-
-    enum CodingKeys: String, CodingKey {
-        case id, inputDigest, token, activation, validation, validationEndpoint, confirming
+    func optionalValue(_ name: String) throws -> String? {
+        guard children.contains(where: { $0.name == name }) else { return nil }
+        return try value(name)
     }
 }
