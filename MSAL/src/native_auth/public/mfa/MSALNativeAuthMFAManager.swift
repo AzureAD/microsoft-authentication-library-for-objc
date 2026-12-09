@@ -231,7 +231,7 @@ public actor MSALNativeAuthMFAManager {
     /// Enrollment derives device metadata internally; no device name is supplied by the host.
     private init() {
         sasClient = MSALNativeAuthSASLegacyClient()
-        storage = MSALNativeAuthMFAKeychain()
+        storage = MSALNativeAuthMFAKeychain(storageType: .legacy)
         deviceNameProvider = { MSIDDeviceId.deviceHardwareType() }
         appLockEnabled = true
         now = { Date() }
@@ -779,11 +779,12 @@ public actor MSALNativeAuthMFAManager {
             tenantId: activation.tenantId,
             objectId: activation.objectId,
             endpoint: validationEndpoint,
-            replicationScope: "",
-            routingHint: "",
-            countryCode: "",
+            replicationScope: activation.replicationScope ?? "",
+            routingHint: activation.routingHint ?? "",
+            countryCode: activation.countryCode ?? "",
             activatedToken: deviceToken,
-            dosPreventer: validationResponse.dosPreventer
+            dosPreventer: validationResponse.dosPreventer,
+            bundleId: activation.bundleId
         )
 
         // Confirmation supersedes old credentials even if persisting their replacement fails.
@@ -1490,14 +1491,14 @@ public actor MSALNativeAuthMFAManager {
         if let name = challenge.accountName, !name.isEmpty {
             matchingAccount.name = name
         }
-        if !challenge.replicationScope.isEmpty {
-            matchingAccount.replicationScope = challenge.replicationScope
+        if let scope = challenge.replicationScope, !scope.isEmpty {
+            matchingAccount.replicationScope = scope
         }
-        if !challenge.routingHint.isEmpty {
-            matchingAccount.routingHint = challenge.routingHint
+        if let hint = challenge.routingHint, !hint.isEmpty {
+            matchingAccount.routingHint = hint
         }
-        if !challenge.countryCode.isEmpty {
-            matchingAccount.countryCode = challenge.countryCode
+        if let country = challenge.countryCode, !country.isEmpty {
+            matchingAccount.countryCode = country
         }
         matchingAccount.endpoint = endpoint
         if !challenge.dosPreventer.isEmpty {

@@ -36,6 +36,47 @@ private func captureMFAOperationError<Value: Sendable>(
     }
 }
 
+private final class MSALNativeAuthMFAEEIDResponseFixture: MSIDTestURLResponse {
+    var expectedBody = ""
+    var responseBody = ""
+    var correlationPlaceholder = ""
+
+    override func matchesBody(_ body: Data!) -> Bool {
+        guard let body else { return false }
+        do {
+            let xml = try MSALNativeAuthMFAXml.parse(body)
+            let request = try xml.child("request")
+            guard let correlationId = request.attributes["request-id"],
+                  UUID(uuidString: correlationId) != nil else { return false }
+            let placeholder = "request-id=\"\(correlationPlaceholder)\""
+            let correlation = "request-id=\"\(correlationId)\""
+            let expected = expectedBody.replacingOccurrences(of: placeholder, with: correlation)
+            guard body == Data(expected.utf8) else { return false }
+            setResponseData(Data(responseBody.replacingOccurrences(
+                of: placeholder, with: correlation
+            ).utf8))
+            return true
+        } catch {
+            XCTFail("Invalid EEID request fixture: \(error)")
+            return false
+        }
+    }
+}
+
+private actor MSALNativeAuthMFAEEIDAppLockVerifier: MSALNativeAuthMFAAppLockVerifying {
+    private(set) var calls = 0
+    let succeeds: Bool
+
+    init(succeeds: Bool = true) {
+        self.succeeds = succeeds
+    }
+
+    func verifyAppLock(for _: MSALNativeAuthMFAAuthSession) async throws {
+        calls += 1
+        if !succeeds { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+    }
+}
+
 final class MSALNativeAuthMFAManagerTests: XCTestCase {
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
@@ -332,8 +373,939 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let roundTrip = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: String])
 
         XCTAssertEqual(decoded.phoneAppDetailId, "registration-one")
+        XCTAssertNil(decoded.bundleId)
         XCTAssertEqual(roundTrip, legacyRecord)
         XCTAssertNil(roundTrip["phoneAppDetailId"])
+    }
+
+    func testAccountRecord_whenDecodingEEIDStorage_shouldPreserveBundleAndRoutingMetadata() throws {
+        let eeidRecord: [String: String] = [
+            "id": "registration-one", "name": "Test account", "username": "user@example.test",
+            "secret": "unit-test-secret", "groupKey": "unit-test-group",
+            "tenantId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            "objectId": "11111111-aaaa-bbbb-cccc-222222222222",
+            "endpoint": "https://mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc",
+            "replicationScope": "test-scope", "routingHint": "test-route", "countryCode": "US",
+            "activatedToken": "unit-test-apns-token", "dosPreventer": "unit-test-dos",
+            "bundleId": "com.example.mfa-tests"
+        ]
+        let data = try JSONSerialization.data(withJSONObject: eeidRecord)
+
+        let decoded = try JSONDecoder().decode(MSALNativeAuthMFAAccountRecord.self, from: data)
+        let encoded = try JSONEncoder().encode(decoded)
+        let roundTrip = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: String])
+
+        XCTAssertEqual(decoded.phoneAppDetailId, "registration-one")
+        XCTAssertEqual(decoded.bundleId, "com.example.mfa-tests")
+        XCTAssertEqual(decoded.replicationScope, "test-scope")
+        XCTAssertEqual(decoded.routingHint, "test-route")
+        XCTAssertEqual(decoded.countryCode, "US")
+        XCTAssertEqual(roundTrip, eeidRecord)
+        XCTAssertNil(roundTrip["phoneAppDetailId"])
+    }
+
+    func testEEIDTokenChangeNotification_whenRoutingOmitted_shouldAcceptAndNormalizeIdentifiers() throws {
+        let client: any MSALNativeAuthSASClient = MSALNativeAuthSASEEIDClient()
+        let account = try eeidNotificationAccount()
+        let notification = try eeidValidationNotification(eeidTokenChangePayload(), client: client)
+
+        XCTAssertEqual(notification.guid, "abcdefab-2222-3333-4444-555555555555")
+        XCTAssertEqual(notification.tenantId, account.tenantId)
+        XCTAssertEqual(notification.counter, 7)
+        XCTAssertNil(notification.replicationScope)
+        XCTAssertNil(notification.routingHint)
+        XCTAssertNil(notification.countryCode)
+        XCTAssertNoThrow(try client.validateTokenChangeNotification(notification, for: account))
+    }
+
+    func testEEIDTokenChangeNotification_whenRoutingSupplied_shouldRequireEverySuppliedValueToMatch() throws {
+        let client: any MSALNativeAuthSASClient = MSALNativeAuthSASEEIDClient()
+        let account = try eeidNotificationAccount()
+        var payload = eeidTokenChangePayload()
+        payload["replicationScope"] = account.replicationScope
+        payload["routingHint"] = account.routingHint
+        payload["countryCode"] = account.countryCode
+        let matching = try eeidValidationNotification(payload, client: client)
+
+        XCTAssertEqual(matching.replicationScope, account.replicationScope)
+        XCTAssertEqual(matching.routingHint, account.routingHint)
+        XCTAssertEqual(matching.countryCode, account.countryCode)
+        XCTAssertNoThrow(try client.validateTokenChangeNotification(matching, for: account))
+
+        for field in ["replicationScope", "routingHint", "countryCode"] {
+            for value in ["mismatch", ""] {
+                var mismatching = payload
+                mismatching[field] = value
+                let notification = try eeidValidationNotification(mismatching, client: client)
+                XCTAssertThrowsError(try client.validateTokenChangeNotification(notification, for: account)) {
+                    XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+                }
+            }
+        }
+    }
+
+    func testEEIDTokenChangeNotification_whenScenarioTenantOrCounterMissing_shouldReject() throws {
+        let client: any MSALNativeAuthSASClient = MSALNativeAuthSASEEIDClient()
+        let account = try eeidNotificationAccount()
+        for field in ["validationScenario", "tenantId", "oathCounter"] {
+            var payload = eeidTokenChangePayload()
+            payload.removeValue(forKey: field)
+            XCTAssertThrowsError(
+                try client.validateTokenChangeNotification(eeidValidationNotification(payload, client: client), for: account)
+            ) {
+                XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+            }
+        }
+        var payload = eeidTokenChangePayload()
+        payload["tenantId"] = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee"
+        let notification = try eeidValidationNotification(payload, client: client)
+        XCTAssertThrowsError(try client.validateTokenChangeNotification(notification, for: account)) {
+            XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+        }
+    }
+
+    func testEEIDTokenChangeNotification_whenScenarioEmptyOrUnsupported_shouldRejectWithoutMarkerFallback() throws {
+        let client = MSALNativeAuthSASEEIDClient()
+        for scenario in ["", "DeviceTokenChangeV1", "unknown"] {
+            var payload = eeidTokenChangePayload()
+            payload["validationScenario"] = scenario
+            payload["deviceTokenChangeVersion"] = "V2"
+            XCTAssertThrowsError(try client.notification(payload)) {
+                XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+            }
+        }
+    }
+
+    func testEEIDTokenChangeNotification_whenOnlyLegacyMarkerOrEnrollmentScenario_shouldNotBecomeV2() throws {
+        let client: any MSALNativeAuthSASClient = MSALNativeAuthSASEEIDClient()
+        let account = try eeidNotificationAccount()
+        let scenarios: [String?] = [nil, "QrRegistration"]
+        for scenario in scenarios {
+            var payload = eeidTokenChangePayload()
+            if let scenario {
+                payload["validationScenario"] = scenario
+            } else {
+                payload.removeValue(forKey: "validationScenario")
+            }
+            payload["deviceTokenChangeVersion"] = "V2"
+            let notification = try eeidValidationNotification(payload, client: client)
+            XCTAssertEqual(notification.scenario, scenario == nil ? nil : .enrollment)
+            XCTAssertThrowsError(try client.validateTokenChangeNotification(notification, for: account)) {
+                XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+            }
+        }
+    }
+
+    func testEEIDEnhancedPushParser_shouldForwardFieldsAndNormalizeGuidWithoutFetching() throws {
+        let client = MSALNativeAuthSASEEIDClient()
+        let account = try eeidEnhancedAccount()
+        var payload = eeidEnhancedPayload(account)
+        payload["guid"] = "ABCDEFAB-2222-3333-4444-555555555555"
+
+        guard case .authentication(let parsedGuid, let endpoint, let fields)? = try client.notification(payload) else {
+            return XCTFail("Expected an authentication notification")
+        }
+
+        XCTAssertEqual(parsedGuid, "abcdefab-2222-3333-4444-555555555555")
+        XCTAssertEqual(endpoint.absoluteString, payload["url"])
+        XCTAssertEqual(fields["guid"], parsedGuid)
+        for (key, value) in payload where key != "guid" {
+            XCTAssertEqual(fields[key], value)
+        }
+        let challenge = try XCTUnwrap(client.authenticationChallenge(
+            from: fields, guid: parsedGuid, token: account.activatedToken, accounts: [account], endpoint: endpoint
+        ))
+        XCTAssertEqual(challenge.guid, parsedGuid)
+    }
+
+    func testEEIDEnhancedPush_whenIncomplete_shouldRequestFetchFallback() throws {
+        let client = MSALNativeAuthSASEEIDClient()
+        let endpoint = try XCTUnwrap(URL(
+            string: "https://mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc"
+        ))
+
+        XCTAssertNil(try client.authenticationChallenge(
+            from: [:], guid: guid, token: "apns2-0102", accounts: [], endpoint: endpoint
+        ))
+    }
+
+    func testEEIDEnhancedPush_whenComplete_shouldProjectBoundContextExpiryAndRouting() throws {
+        let account = try eeidEnhancedAccount()
+        var payload = eeidEnhancedPayload(account)
+        payload["routingHint"] = "push-route"
+        let result = try XCTUnwrap(MSALNativeAuthSASEEIDClient().authenticationChallenge(
+            from: payload, guid: guid, token: account.activatedToken, accounts: [account], endpoint: account.endpoint
+        ))
+        let context = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: XCTUnwrap(result.serverContext)
+        ) as? [String: Any])
+
+        XCTAssertEqual(result.registrationId, account.phoneAppDetailId)
+        XCTAssertEqual(result.tenantId, account.tenantId)
+        XCTAssertEqual(result.objectId, account.objectId)
+        XCTAssertEqual(result.expiresAt, Date(timeIntervalSince1970: 4_000_000_000))
+        XCTAssertEqual(result.replicationScope, account.replicationScope)
+        XCTAssertEqual(result.routingHint, "push-route")
+        XCTAssertEqual(result.countryCode, account.countryCode)
+        XCTAssertEqual(result.dosPreventer, account.dosPreventer)
+        XCTAssertTrue(result.requiresNumberMatching)
+        XCTAssertEqual(context["guid"] as? String, guid)
+        XCTAssertEqual(context["sasSessionId"] as? String, "unit-test-session")
+        XCTAssertEqual(context["counter"] as? Int, 42)
+        XCTAssertEqual(context["endpoint"] as? String, account.endpoint.absoluteString)
+        XCTAssertEqual(context["tokenDigest"] as? String, "49bf49e9b033068bfa5aad3e5d7c9d1325900d17b2f32faa067ec7708b31f04e")
+    }
+
+    func testEEIDEnhancedPush_whenSessionBindingIncompleteOrAccountUnmatched_shouldFallBack() throws {
+        let account = try eeidEnhancedAccount()
+        let client = MSALNativeAuthSASEEIDClient()
+        let sessionIds: [String?] = [nil, "", "  "]
+        for sessionId in sessionIds {
+            var payload = eeidEnhancedPayload(account)
+            payload["sasSessionId"] = sessionId
+            XCTAssertNil(try client.authenticationChallenge(
+                from: payload, guid: guid, token: account.activatedToken, accounts: [account], endpoint: account.endpoint
+            ))
+        }
+        XCTAssertNil(try client.authenticationChallenge(
+            from: eeidEnhancedPayload(account), guid: guid, token: account.activatedToken, accounts: [], endpoint: account.endpoint
+        ))
+    }
+
+    func testEEIDEnhancedPush_whenPolicyUnsupported_shouldNotCreateContext() throws {
+        let account = try eeidEnhancedAccount()
+        for field in ["userCredentialPolicy", "returnLocationData"] {
+            var payload = eeidEnhancedPayload(account)
+            payload[field] = field == "userCredentialPolicy" ? "not-base64" : "true"
+            XCTAssertThrowsError(try MSALNativeAuthSASEEIDClient().authenticationChallenge(
+                from: payload, guid: guid, token: account.activatedToken, accounts: [account], endpoint: account.endpoint
+            ))
+        }
+        var payload = eeidEnhancedPayload(account)
+        for field in ["firstEntropyChallenge", "secondEntropyChallenge", "thirdEntropyChallenge"] {
+            payload.removeValue(forKey: field)
+        }
+        XCTAssertThrowsError(try MSALNativeAuthSASEEIDClient().authenticationChallenge(
+            from: payload, guid: guid, token: account.activatedToken, accounts: [account], endpoint: account.endpoint
+        )) {
+            XCTAssertEqual($0 as? Failure, .unsupportedPolicy)
+        }
+    }
+
+    func testEEIDEnhancedPush_whenExpired_shouldNotIssueSessionOrFetch() async throws {
+        MSIDTestURLSession.clearResponses()
+        defer { MSIDTestURLSession.clearResponses() }
+        let account = try eeidEnhancedAccount()
+        let storage = MSALNativeAuthMFAStorageMock(MSALNativeAuthMFAStoredState(
+            accounts: [account], activatedToken: account.activatedToken
+        ))
+        let manager = MSALNativeAuthMFAManager(sasClient: MSALNativeAuthSASEEIDClient(), storage: storage)
+        var payload = eeidEnhancedPayload(account)
+        payload["expiration"] = "1"
+
+        do {
+            _ = try await manager.handlePushNotification(payload: payload)
+            XCTFail("Expected an expired push to fail")
+        } catch {
+            XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .completedSession)
+        }
+        XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+        XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
+    }
+
+    func testEEIDEnhancedPush_whenComplete_shouldIssueAndDecideWithoutFetchingAuthentication() async throws {
+        for (code, expected) in [("6", MSALNativeAuthMFADecision.approved), ("7", .denied)] {
+            let decision = try await submitEEIDNumberMatchingFixture(code: code, enhancedPush: true)
+            XCTAssertEqual(decision, expected)
+        }
+        let denied = try await submitEEIDNumberMatchingFixture(code: "1", enhancedPush: true, deny: true)
+        XCTAssertEqual(denied, .denied)
+    }
+
+    func testEEIDEnhancedPush_whenContextIncomplete_shouldFetchAuthentication() async throws {
+        typealias XML = MSALNativeAuthMFAXml
+        for missingField in ["sasSessionId", "expiration"] {
+            MSIDTestURLSession.clearResponses()
+            defer { MSIDTestURLSession.clearResponses() }
+            let account = try eeidEnhancedAccount()
+            let storage = MSALNativeAuthMFAStorageMock(MSALNativeAuthMFAStoredState(
+                accounts: [account], activatedToken: account.activatedToken
+            ))
+            let manager = MSALNativeAuthMFAManager(sasClient: MSALNativeAuthSASEEIDClient(), storage: storage)
+            var payload = eeidEnhancedPayload(account)
+            payload.removeValue(forKey: missingField)
+            let fixture = MSALNativeAuthMFAEEIDResponseFixture()
+            fixture.setRequestURL(account.endpoint)
+            fixture.setResponseURL(account.endpoint.absoluteString, code: 200, headerFields: ["Content-Type": "text/xml"])
+            fixture.correlationPlaceholder = guid
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            fixture.expectedBody = XML(name: "pfpMessage", attributes: ["version": "1.6"], children: [
+                XML(name: "header"),
+                XML(name: "request", attributes: [
+                    "request-id": guid, "language": "en_us", "async": "no", "response-url": "", "synthetic": "no"
+                ], children: [
+                    XML(name: "phoneAppAuthenticationRequest", children: [
+                        XML(name: "phoneAppContext", children: [
+                            XML(name: "guid", text: guid), XML(name: "oathCode"),
+                            XML(name: "needDosPreventer", text: "yes"),
+                            XML(name: "deviceToken", text: account.activatedToken),
+                            XML(name: "version", text: version ?? "0"),
+                            XML(name: "osVersion", text: ProcessInfo.processInfo.operatingSystemVersionString)
+                        ])
+                    ])
+                ])
+            ]).encoded
+            fixture.responseBody = XML(name: "pfpMessage", attributes: ["version": "1.6"], children: [
+                XML(name: "response", attributes: ["request-id": guid], children: [
+                    XML(name: "status", attributes: ["disposition": "success"], children: [XML(name: "error-id", text: "0")]),
+                    XML(name: "phoneAppAuthenticationResponse", children: [
+                        XML(name: "guid", text: guid), XML(name: "oathCounter", text: "42"),
+                        XML(name: "dosPreventer", text: account.dosPreventer),
+                        XML(name: "phoneAppInfo", children: [
+                            XML(name: "tenantId", text: account.tenantId), XML(name: "azureObjectId", text: account.objectId),
+                            XML(name: "phoneAppDetailId", text: account.phoneAppDetailId),
+                            XML(name: "sasSessionId", text: "fetched-session"),
+                            XML(name: "isAppLockRequired", text: "no"),
+                            XML(name: "userCredentialPolicy", text: "EgIoAg==")
+                        ])
+                    ])
+                ])
+            ]).encoded
+            var headers: [String: Any] = [
+                "Content-Type": "text/xml; charset=utf-8", "client-request-id": MSIDTestRequireValueSentinel.sentinel(),
+                "AppName": try XCTUnwrap(account.bundleId), "x-ms-mac-action": "PhoneAppAuthentication"
+            ]
+            headers["AppVersion"] = version
+            fixture.setRequestHeaders(headers)
+            MSIDTestURLSession.add(fixture)
+
+            let sessions = try await manager.handlePushNotification(payload: payload)
+
+            XCTAssertEqual(sessions.count, 1)
+            XCTAssertEqual(sessions.first?.guid, guid)
+            let savedAccount = try XCTUnwrap(storage.state.snapshot.stored.accounts.first)
+            XCTAssertEqual(savedAccount.replicationScope, account.replicationScope)
+            XCTAssertEqual(savedAccount.routingHint, account.routingHint)
+            XCTAssertEqual(savedAccount.countryCode, account.countryCode)
+            XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
+        }
+    }
+
+    func testEEIDEnhancedPushDecision_whenResponseIdentityWrong_shouldStillThrow() async throws {
+        for deny in [false, true] {
+            do {
+                _ = try await submitEEIDNumberMatchingFixture(
+                    code: deny ? "1" : "7", identityField: "tenantId",
+                    identityReplacement: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                    enhancedPush: true, deny: deny
+                )
+                XCTFail("Expected response identity validation")
+            } catch {
+                XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .invalidResponse)
+            }
+        }
+    }
+
+    func testEEIDPendingQueries_shouldCompareWireInputsAndKeepInvalidBindingsUnshared() throws {
+        let client = MSALNativeAuthSASEEIDClient()
+        let account = try eeidEnhancedAccount()
+        var other = account
+        other.phoneAppDetailId = "other-registration"
+        other.objectId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        other.username = "other-user"
+        XCTAssertTrue(client.canSharePendingAuthenticationQuery(account, with: other))
+        for field in [
+            \MSALNativeAuthMFAAccountRecord.tenantId, \.replicationScope, \.routingHint, \.countryCode,
+            \.activatedToken, \.dosPreventer
+        ] {
+            var changed = account
+            changed[keyPath: field] += "changed"
+            XCTAssertFalse(client.canSharePendingAuthenticationQuery(account, with: changed))
+        }
+        other.bundleId = nil
+        XCTAssertFalse(client.canSharePendingAuthenticationQuery(account, with: other))
+    }
+
+    func testEEIDPendingDiscovery_shouldHandleNoSessionCodesAndGuidlessPositiveResponse() async throws {
+        typealias XML = MSALNativeAuthMFAXml
+        let client = MSALNativeAuthSASEEIDClient()
+        let account = try eeidEnhancedAccount()
+        for code in ["100", "101", "1", "2", "invalid"] {
+            MSIDTestURLSession.clearResponses()
+            defer { MSIDTestURLSession.clearResponses() }
+            addEEIDPendingFixture(
+                operation: "PhoneAppCheckForAuthentication", account: account,
+                requestFields: [
+                    XML(name: "dosPreventer", text: account.dosPreventer),
+                    XML(name: "deviceToken", text: account.activatedToken, attributes: ["notificationType": "apns"]),
+                    XML(name: "version", text: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"),
+                    XML(name: "osVersion", text: ProcessInfo.processInfo.operatingSystemVersionString)
+                ],
+                responseFields: [
+                    XML(name: "checkForAuthenticationResult", text: code),
+                    XML(name: "username", text: account.username), XML(name: "phoneAppDetailId", text: account.phoneAppDetailId),
+                    XML(name: "groupKey", text: account.groupKey), XML(name: "padUrl", text: account.endpoint.absoluteString),
+                    XML(name: "oathCounter", text: "42")
+                ]
+            )
+            do {
+                let pending = try await client.checkForAuthentication(account: account, previousToken: nil, endpoint: account.endpoint)
+                if code == "1" {
+                    XCTAssertEqual(pending?.guid, "")
+                    XCTAssertEqual(pending?.registrationId, account.phoneAppDetailId)
+                    XCTAssertEqual(pending?.counter, 42)
+                } else {
+                    XCTAssertTrue(["100", "101"].contains(code))
+                    XCTAssertNil(pending)
+                }
+            } catch {
+                XCTAssertTrue(["2", "invalid"].contains(code))
+                XCTAssertEqual(error as? Failure, code == "2"
+                    ? .serviceFailure(operation: "CheckForAuthentication", code: "2") : .invalidResponse)
+            }
+            XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
+        }
+    }
+
+    func testEEIDPendingDetails_shouldBindServerGuidAndRejectMismatchedOrMissingIdentity() async throws {
+        for mutation in [nil, "tenantId", "azureObjectId", "phoneAppDetailId", "guid"] as [String?] {
+            do {
+                let result = try await fetchEEIDPendingDetailsFixture(mutation: mutation)
+                XCTAssertNil(mutation)
+                XCTAssertEqual(result.guid, guid)
+                let context = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(result.serverContext)) as? [String: Any])
+                XCTAssertEqual(context["guid"] as? String, guid)
+                XCTAssertEqual(context["sasSessionId"] as? String, "pending-session")
+                XCTAssertEqual(context["counter"] as? Int, 42)
+            } catch {
+                XCTAssertNotNil(mutation)
+                XCTAssertEqual(error as? Failure, .invalidResponse)
+            }
+        }
+    }
+
+    func testEEIDPendingDetails_shouldSuppressOnlyExplicitExpiredIdentity() async throws {
+        let client = MSALNativeAuthSASEEIDClient()
+        let expiredCases = ["expired", "expiredEmptyGuid", "expiredBlankIdentity"]
+        for mutation in expiredCases + [
+            "expiredMalformedGuid", "expiredMissingGuid", "expiredMissingIdentity", "expiredMalformedTenant", "expiredMismatchedTenant"
+        ] {
+            do {
+                _ = try await fetchEEIDPendingDetailsFixture(mutation: mutation)
+                XCTFail("Expected explicit empty identity or malformed response to throw")
+            } catch {
+                XCTAssertEqual(client.shouldSuppressPendingAuthenticationError(error), expiredCases.contains(mutation))
+            }
+        }
+        for error in [
+            Failure.invalidResponse, .untrustedEndpoint, .invalidSession,
+            .serviceFailure(operation: "PFPEnvelope", code: "1"),
+            .serviceFailure(operation: "PhoneAppAuthentication", code: "Other"),
+            .serviceFailure(operation: "Other", code: "Expired"),
+            .serviceFailure(operation: "EEIDRegistrationBinding", code: "InvalidBinding")
+        ] {
+            XCTAssertFalse(client.shouldSuppressPendingAuthenticationError(error))
+        }
+        XCTAssertFalse(client.shouldSuppressPendingAuthenticationError(CancellationError()))
+        XCTAssertFalse(client.shouldSuppressPendingAuthenticationError(URLError(.timedOut)))
+    }
+
+    func testEEIDPendingDetails_whenEmptyGuidHasNoDiscoveryBinding_shouldRejectWithoutRequest() async throws {
+        let account = try eeidEnhancedAccount()
+        let counters: [UInt64?] = [nil, 42]
+        for counter in counters {
+            do {
+                _ = try await MSALNativeAuthSASEEIDClient().fetchAuthenticationChallenge(
+                    guid: "", token: account.activatedToken, account: nil, counter: counter, endpoint: account.endpoint
+                )
+                XCTFail("Expected an account-bound discovery lookup")
+            } catch {
+                XCTAssertEqual(error as? Failure, .invalidSession)
+            }
+        }
+    }
+
+    private func fetchEEIDPendingDetailsFixture(
+        mutation: String?, appLockRequirement: String = "no", appLockEnabled: Bool = true
+    ) async throws -> MSALNativeAuthSASAuthenticationResult {
+        typealias XML = MSALNativeAuthMFAXml
+        let account = try eeidEnhancedAccount()
+        MSIDTestURLSession.clearResponses()
+        defer {
+            XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
+            MSIDTestURLSession.clearResponses()
+        }
+        let identity = [
+            "tenantId": account.tenantId, "azureObjectId": account.objectId, "phoneAppDetailId": account.phoneAppDetailId,
+            "sasSessionId": "pending-session", "groupKey": account.groupKey, "username": account.username,
+            "isAppLockRequired": appLockRequirement, "userCredentialPolicy": "EgIoAg=="
+        ]
+        let info = identity.sorted { $0.key < $1.key }.filter {
+            mutation != "expiredMissingIdentity" || $0.key != "username"
+        }.map { key, value in
+            var text = value
+            if mutation == key || mutation == "expiredMismatchedTenant" && key == "tenantId" {
+                text = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+            } else if mutation == "expiredMalformedTenant" && key == "tenantId" {
+                text = "invalid"
+            } else if mutation?.hasPrefix("expired") == true && ["groupKey", "username"].contains(key)
+                        || mutation == "expiredBlankIdentity" && ["tenantId", "azureObjectId", "phoneAppDetailId"].contains(key) {
+                text = ""
+            }
+            return XML(name: key, text: text)
+        }
+        let responseGuid = ["guid", "expiredEmptyGuid", "expiredBlankIdentity"].contains(mutation ?? "") ? ""
+            : mutation == "expiredMalformedGuid" ? "invalid" : guid.uppercased()
+        addEEIDPendingFixture(
+            operation: "PhoneAppAuthentication", account: account,
+            requestFields: [
+                XML(name: "phoneAppContext", children: [
+                    XML(name: "guid"), XML(name: "oathCode", text: try MSALNativeAuthSASProof.validation(secret: account.secret, counter: 42)),
+                    XML(name: "needDosPreventer", text: "yes"), XML(name: "deviceToken", text: account.activatedToken),
+                    XML(name: "version", text: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"),
+                    XML(name: "osVersion", text: ProcessInfo.processInfo.operatingSystemVersionString)
+                ])
+            ],
+            responseFields: [
+                XML(name: "guid", text: responseGuid),
+                XML(name: "oathCounter", text: "42"), XML(name: "dosPreventer", text: account.dosPreventer),
+                XML(name: "phoneAppInfo", children: info)
+            ].filter { mutation != "expiredMissingGuid" || $0.name != "guid" }
+        )
+        return try await MSALNativeAuthSASEEIDClient(appLockEnabled: appLockEnabled).fetchAuthenticationChallenge(
+            guid: "", token: account.activatedToken, account: account, counter: 42, endpoint: account.endpoint
+        )
+    }
+
+    private func addEEIDPendingFixture(
+        operation: String, account: MSALNativeAuthMFAAccountRecord,
+        requestFields: [MSALNativeAuthMFAXml], responseFields: [MSALNativeAuthMFAXml]
+    ) {
+        typealias XML = MSALNativeAuthMFAXml
+        let tag = operation.prefix(1).lowercased() + operation.dropFirst()
+        let fixture = MSALNativeAuthMFAEEIDResponseFixture()
+        fixture.correlationPlaceholder = guid
+        fixture.expectedBody = XML(name: "pfpMessage", attributes: ["version": "1.6"], children: [
+            XML(name: "header"), XML(name: "request", attributes: [
+                "request-id": guid, "language": "en_us", "async": "no", "response-url": "", "synthetic": "no"
+            ], children: [XML(name: tag + "Request", children: requestFields)])
+        ]).encoded
+        fixture.responseBody = XML(name: "pfpMessage", attributes: ["version": "1.6"], children: [
+            XML(name: "response", attributes: ["request-id": guid], children: [
+                XML(name: "status", attributes: ["disposition": "success"], children: [XML(name: "error-id", text: "0")]),
+                XML(name: tag + "Response", children: responseFields)
+            ])
+        ]).encoded
+        fixture.setRequestURL(account.endpoint)
+        fixture.setResponseURL(account.endpoint.absoluteString, code: 200, headerFields: ["Content-Type": "text/xml"])
+        var headers: [String: Any] = [
+            "Content-Type": "text/xml; charset=utf-8", "client-request-id": MSIDTestRequireValueSentinel.sentinel(),
+            "AppName": account.bundleId ?? "", "x-ms-mac-action": operation,
+            "x-ms-client-tenant-id": account.tenantId, "x-ms-client-replication-scope": account.replicationScope,
+            "x-ms-routing-hint": account.routingHint, "x-ms-client-tenant-country-code": account.countryCode
+        ]
+        headers["AppVersion"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        fixture.setRequestHeaders(headers)
+        MSIDTestURLSession.add(fixture)
+    }
+
+    func testEEIDEndpointOwnership_shouldPreserveGatewayQueryWithoutDiscoveryOrCaching() async throws {
+        MSIDTestURLSession.clearResponses()
+        defer { MSIDTestURLSession.clearResponses() }
+        let client = MSALNativeAuthSASEEIDClient()
+        var account = try eeidEnhancedAccount()
+        for query in ["?su=first&ts=true", "?su=second&ts=false"] {
+            account.endpoint = try XCTUnwrap(URL(
+                string: "https://mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc" + query
+            ))
+            let resolved = try await client.resolveEndpoint(for: account)
+            XCTAssertEqual(resolved, account.endpoint)
+            client.invalidateEndpoints(for: account)
+            let afterInvalidation = try await client.resolveEndpoint(for: account)
+            XCTAssertEqual(afterInvalidation, account.endpoint)
+        }
+        XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
+    }
+
+    func testEEIDEndpointOwnership_shouldRejectUntrustedGatewayWithoutFallback() async throws {
+        MSIDTestURLSession.clearResponses()
+        defer { MSIDTestURLSession.clearResponses() }
+        let client = MSALNativeAuthSASEEIDClient()
+        var account = try eeidEnhancedAccount()
+        for endpoint in [
+            "http://mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc",
+            "https://example.com/eeid/mac/MobileAppCommunicator.svc",
+            "https://mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc?unexpected=value"
+        ] {
+            account.endpoint = try XCTUnwrap(URL(string: endpoint))
+            do {
+                _ = try await client.resolveEndpoint(for: account)
+                XCTFail("Expected gateway validation")
+            } catch {
+                XCTAssertEqual(error as? Failure, .untrustedEndpoint)
+            }
+        }
+        XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
+    }
+
+    private func eeidEnhancedAccount() throws -> MSALNativeAuthMFAAccountRecord {
+        var account = try eeidNotificationAccount()
+        account.endpoint = try XCTUnwrap(URL(
+            string: "https://mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc"
+        ))
+        account.activatedToken = "apns2-0102"
+        account.bundleId = try XCTUnwrap(Bundle.main.bundleIdentifier)
+        return account
+    }
+
+    private func eeidEnhancedPayload(_ account: MSALNativeAuthMFAAccountRecord) -> [String: String] {
+        [
+            "type": "auth", "guid": guid, "url": account.endpoint.absoluteString, "expiration": "4000000000",
+            "userObjectId": "a83b6af711edf339cc1aef28ee798c11206babce931921301dd2bd0f9f721426",
+            "phoneAppDetailId": account.phoneAppDetailId, "tenantId": account.tenantId, "mode": "standard",
+            "pinChangeRequired": "false", "userCanChangePin": "false", "pinRetries": "0",
+            "fraudAllowed": "false", "fraudBlock": "false", "oathTokenEnabled": "true", "oathCounter": "42",
+            "userCredentialPolicy": "", "firstEntropyChallenge": "10", "secondEntropyChallenge": "20",
+            "thirdEntropyChallenge": "30", "sasSessionId": "unit-test-session"
+        ]
+    }
+
+    func testEEIDNumberMatching_whenResultIsSixOrSeven_shouldReturnDecisionWithoutFallback() async throws {
+        for (code, expected) in [("6", MSALNativeAuthMFADecision.approved), ("7", .denied)] {
+            let decision = try await submitEEIDNumberMatchingFixture(code: code)
+            XCTAssertEqual(decision, expected)
+        }
+    }
+
+    func testEEIDNumberMatching_whenResultIsCompletedOtherOrMalformed_shouldThrow() async throws {
+        let cases: [(String?, Failure)] = [
+            ("5", .completedSession),
+            ("8", .serviceFailure(operation: "PhoneAppPinValidation", code: "8")),
+            ("invalid", .invalidResponse),
+            (nil, .invalidResponse)
+        ]
+        for (code, expected) in cases {
+            do {
+                _ = try await submitEEIDNumberMatchingFixture(code: code)
+                XCTFail("Expected the EEID result to throw")
+            } catch {
+                XCTAssertEqual(error as? Failure, expected)
+            }
+        }
+    }
+
+    func testEEIDNumberMatching_whenDecisionIdentityMissingOrWrong_shouldThrowInsteadOfDenying() async throws {
+        let replacements: [String?] = [nil, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"]
+        for code in ["6", "7"] {
+            for field in ["azureObjectId", "tenantId", "username"] {
+                for replacement in replacements {
+                    do {
+                        _ = try await submitEEIDNumberMatchingFixture(
+                            code: code, identityField: field, identityReplacement: replacement
+                        )
+                        XCTFail("Expected missing or mismatched identity to throw")
+                    } catch {
+                        XCTAssertEqual(error as? Failure, .invalidResponse)
+                    }
+                }
+            }
+        }
+    }
+
+    func testEEIDNumberMatching_whenEnvelopeOrTransportFails_shouldNotReturnDenial() async throws {
+        do {
+            _ = try await submitEEIDNumberMatchingFixture(code: "7", envelopeSuccess: false)
+            XCTFail("Expected envelope failure")
+        } catch {
+            XCTAssertEqual(error as? Failure, .serviceFailure(operation: "PFPEnvelope", code: "1"))
+        }
+        do {
+            _ = try await submitEEIDNumberMatchingFixture(code: "7", transportError: URLError(.notConnectedToInternet))
+            XCTFail("Expected transport failure")
+        } catch {
+            XCTAssertEqual(error as? Failure, .connectivityFailure)
+        }
+    }
+
+    func testEEIDAppLock_shouldProjectFetchedAndEnhancedRequirementAndFailClosedWhenDisabled() async throws {
+        let fetched = try await fetchEEIDPendingDetailsFixture(mutation: nil, appLockRequirement: "yes")
+        XCTAssertTrue(fetched.requiresAppLock)
+        for requirement in ["yes", "true", "invalid"] {
+            do {
+                _ = try await fetchEEIDPendingDetailsFixture(
+                    mutation: nil, appLockRequirement: requirement, appLockEnabled: requirement != "yes"
+                )
+                XCTFail("Expected disabled or malformed App Lock requirement to fail")
+            } catch {
+                XCTAssertEqual(error as? Failure, .unsupportedPolicy)
+            }
+        }
+        let account = try eeidEnhancedAccount()
+        var payload = eeidEnhancedPayload(account)
+        payload["isAppLockRequired"] = "true"
+        let enhanced = try XCTUnwrap(MSALNativeAuthSASEEIDClient().authenticationChallenge(
+            from: payload, guid: guid, token: account.activatedToken, accounts: [account], endpoint: account.endpoint
+        ))
+        XCTAssertTrue(enhanced.requiresAppLock)
+        XCTAssertThrowsError(try MSALNativeAuthSASEEIDClient(appLockEnabled: false).authenticationChallenge(
+            from: payload, guid: guid, token: account.activatedToken, accounts: [account], endpoint: account.endpoint
+        ))
+    }
+
+    func testEEIDAppLock_whenVerified_shouldPreserveNumberMatchingWireAndResponseIdentity() async throws {
+        let account = try eeidEnhancedAccount()
+        let evidence = MSALNativeAuthMFAAppLockEvidence.verified(guid: guid, registrationId: account.phoneAppDetailId)
+        for code in ["6", "7"] {
+            let decision = try await submitEEIDNumberMatchingFixture(
+                code: code, requiresAppLock: true, appLockEvidence: evidence, expectedAppLockUsed: true
+            )
+            XCTAssertEqual(decision, code == "6" ? .approved : .denied)
+        }
+        do {
+            _ = try await submitEEIDNumberMatchingFixture(
+                code: "7", identityField: "tenantId", identityReplacement: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                requiresAppLock: true, appLockEvidence: evidence, expectedAppLockUsed: true
+            )
+            XCTFail("Verified App Lock must not bypass response identity")
+        } catch {
+            XCTAssertEqual(error as? Failure, .invalidResponse)
+        }
+    }
+
+    func testEEIDAppLock_whenEvidenceMissingOrMismatched_shouldNotSubmitApproval() async throws {
+        let account = try eeidEnhancedAccount()
+        let evidence: [MSALNativeAuthMFAAppLockEvidence] = [
+            .notUsed,
+            .verified(guid: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", registrationId: account.phoneAppDetailId),
+            .verified(guid: guid, registrationId: "other-registration")
+        ]
+        for value in evidence {
+            do {
+                _ = try await submitEEIDNumberMatchingFixture(
+                    code: "6", requiresAppLock: true, appLockEvidence: value, expectsRequest: false
+                )
+                XCTFail("Unbound or absent verification must not submit")
+            } catch {
+                XCTAssertNotNil(error as? Failure)
+            }
+        }
+        do {
+            _ = try await submitEEIDNumberMatchingFixture(
+                code: "1", deny: true, requiresAppLock: true,
+                appLockEvidence: .verified(guid: guid, registrationId: account.phoneAppDetailId), expectsRequest: false
+            )
+            XCTFail("Denial must not carry approval verification evidence")
+        } catch {
+            XCTAssertEqual(error as? Failure, .invalidSession)
+        }
+    }
+
+    func testEEIDAppLock_whenRequired_shouldInvokeHostVerifierAndSkipItForDenial() async throws {
+        let verifier = MSALNativeAuthMFAEEIDAppLockVerifier()
+        let configuration = MSALNativeAuthMFAAppLockConfiguration(verifier: verifier)
+        let approved = try await submitEEIDNumberMatchingFixture(
+            code: "6", enhancedPush: true, requiresAppLock: true,
+            expectedAppLockUsed: true, appLock: configuration
+        )
+        XCTAssertEqual(approved, .approved)
+        let denied = try await submitEEIDNumberMatchingFixture(
+            code: "1", enhancedPush: true, deny: true, requiresAppLock: true, appLock: configuration
+        )
+        XCTAssertEqual(denied, .denied)
+        let calls = await verifier.calls
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testEEIDAppLock_whenLocalRequirementOrFailedVerifier_shouldNotFabricateEvidence() async throws {
+        let verifier = MSALNativeAuthMFAEEIDAppLockVerifier()
+        let approved = try await submitEEIDNumberMatchingFixture(
+            code: "6", enhancedPush: true, expectedAppLockUsed: true,
+            appLock: MSALNativeAuthMFAAppLockConfiguration(requiresAppLock: true, verifier: verifier)
+        )
+        XCTAssertEqual(approved, .approved)
+        let failingVerifier = MSALNativeAuthMFAEEIDAppLockVerifier(succeeds: false)
+        do {
+            _ = try await submitEEIDNumberMatchingFixture(
+                code: "6", enhancedPush: true, requiresAppLock: true, expectsRequest: false,
+                appLock: MSALNativeAuthMFAAppLockConfiguration(verifier: failingVerifier)
+            )
+            XCTFail("Failed verification must not submit approval")
+        } catch {
+            XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .appLockVerificationFailed)
+        }
+        let calls = await failingVerifier.calls
+        XCTAssertEqual(calls, 1)
+    }
+
+    private func submitEEIDNumberMatchingFixture(
+        code: String?,
+        identityField: String? = nil,
+        identityReplacement: String? = nil,
+        envelopeSuccess: Bool = true,
+        transportError: Error? = nil,
+        enhancedPush: Bool = false,
+        deny: Bool = false,
+        requiresAppLock: Bool = false,
+        appLockEvidence: MSALNativeAuthMFAAppLockEvidence = .notUsed,
+        expectedAppLockUsed: Bool = false,
+        expectsRequest: Bool = true,
+        appLock: MSALNativeAuthMFAAppLockConfiguration = .init()
+    ) async throws -> MSALNativeAuthMFADecision {
+        typealias XML = MSALNativeAuthMFAXml
+        MSIDTestURLSession.clearResponses()
+        defer {
+            XCTAssertTrue(MSIDTestURLSession.noResponsesLeft())
+            MSIDTestURLSession.clearResponses()
+        }
+        let correlationId = try XCTUnwrap(UUID(uuidString: guid))
+        let endpoint = try XCTUnwrap(URL(
+            string: "https://mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc"
+        ))
+        let deviceToken = "apns2-0102"
+        var account = try eeidNotificationAccount()
+        account.endpoint = endpoint
+        account.activatedToken = deviceToken
+        account.bundleId = try XCTUnwrap(Bundle.main.bundleIdentifier)
+        let context: [String: Any] = [
+            "guid": guid, "registrationId": account.phoneAppDetailId, "tenantId": account.tenantId,
+            "objectId": account.objectId, "sasSessionId": "unit-test-session", "counter": 42,
+            "endpoint": endpoint.absoluteString,
+            "tokenDigest": "49bf49e9b033068bfa5aad3e5d7c9d1325900d17b2f32faa067ec7708b31f04e"
+        ]
+        let challenge = MSALNativeAuthSASAuthenticationResult(
+            guid: guid, registrationId: account.phoneAppDetailId, tenantId: account.tenantId, objectId: account.objectId,
+            replicationScope: account.replicationScope, routingHint: account.routingHint, countryCode: account.countryCode,
+            dosPreventer: account.dosPreventer, requiresNumberMatching: true, policySupported: true,
+            serverContext: try JSONSerialization.data(withJSONObject: context), requiresAppLock: requiresAppLock
+        )
+        var identity = [
+            "azureObjectId": account.objectId, "tenantId": account.tenantId, "username": account.username
+        ]
+        if let identityField {
+            identity[identityField] = identityReplacement
+        }
+        var responseFields = identity.sorted { $0.key < $1.key }.map { XML(name: $0.key, text: $0.value) }
+        if let code {
+            responseFields.append(XML(name: deny ? "authenticationResultResult" : "validationResult", text: code))
+        }
+        let response = XML(name: "pfpMessage", attributes: ["version": "1.6"], children: [
+            XML(name: "response", attributes: ["request-id": correlationId.uuidString.lowercased()], children: [
+                XML(name: "status", attributes: ["disposition": envelopeSuccess ? "success" : "fail"], children: [
+                    XML(name: "error-id", text: envelopeSuccess ? "0" : "1")
+                ]),
+                XML(name: deny ? "phoneAppAuthenticationResultResponse" : "phoneAppPinValidationResponse", children: responseFields)
+            ])
+        ])
+        let httpResponse = try XCTUnwrap(HTTPURLResponse(
+            url: endpoint, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/xml"]
+        ))
+        let fixture: MSIDTestURLResponse
+        if enhancedPush {
+            let dynamicFixture = MSALNativeAuthMFAEEIDResponseFixture()
+            dynamicFixture.setRequestURL(endpoint)
+            dynamicFixture.setResponseURL(endpoint.absoluteString, code: 200, headerFields: ["Content-Type": "text/xml"])
+            dynamicFixture.correlationPlaceholder = correlationId.uuidString.lowercased()
+            dynamicFixture.responseBody = response.encoded
+            fixture = dynamicFixture
+        } else {
+            fixture = try XCTUnwrap(MSIDTestURLResponse.request(endpoint, reponse: httpResponse))
+        }
+        fixture.setResponseData(Data(response.encoded.utf8))
+        if let transportError {
+            fixture.setError(transportError)
+        }
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let decisionFields = deny
+            ? [XML(name: "authenticationResult", text: "2")]
+            : [XML(name: "authenticate", text: "no"), XML(name: "selectedEntropyNumber", text: "12")]
+        let request = XML(name: "pfpMessage", attributes: ["version": "1.6"], children: [
+            XML(name: "header"),
+            XML(name: "request", attributes: [
+                "request-id": correlationId.uuidString.lowercased(), "language": "en_us",
+                "async": "no", "response-url": "", "synthetic": "no"
+            ], children: [
+                XML(name: deny ? "phoneAppAuthenticationResultRequest" : "phoneAppPinValidationRequest", children: [
+                    XML(name: "phoneAppContext", children: [
+                        XML(name: "guid", text: guid), XML(name: "oathCode"),
+                        XML(name: "needDosPreventer", text: "no"), XML(name: "deviceToken", text: deviceToken),
+                        XML(name: "version", text: version ?? "0"),
+                        XML(name: "osVersion", text: ProcessInfo.processInfo.operatingSystemVersionString)
+                    ]),
+                    XML(name: "oathCounter", text: "42"), XML(name: "completedInteractively", text: "yes"),
+                    XML(name: "isAppLockUsed", text: expectedAppLockUsed ? "yes" : "no")
+                ] + decisionFields)
+            ])
+        ])
+        if let dynamicFixture = fixture as? MSALNativeAuthMFAEEIDResponseFixture {
+            dynamicFixture.expectedBody = request.encoded
+        } else {
+            fixture.setRequestBody(Data(request.encoded.utf8))
+        }
+        var expectedHeaders: [String: Any] = [
+            "Content-Type": "text/xml; charset=utf-8", "client-request-id": correlationId.uuidString,
+            "AppName": try XCTUnwrap(account.bundleId),
+            "x-ms-mac-action": deny ? "PhoneAppAuthenticationResult" : "PhoneAppPinValidation",
+            "x-ms-client-tenant-id": account.tenantId, "x-ms-client-replication-scope": account.replicationScope,
+            "x-ms-routing-hint": account.routingHint, "x-ms-client-tenant-country-code": account.countryCode
+        ]
+        if enhancedPush {
+            expectedHeaders["client-request-id"] = MSIDTestRequireValueSentinel.sentinel()
+        }
+        expectedHeaders["AppVersion"] = version
+        fixture.setRequestHeaders(expectedHeaders)
+        if expectsRequest { MSIDTestURLSession.add(fixture) }
+        if enhancedPush {
+            let storage = MSALNativeAuthMFAStorageMock(MSALNativeAuthMFAStoredState(
+                accounts: [account], activatedToken: deviceToken
+            ))
+            let manager = MSALNativeAuthMFAManager(sasClient: MSALNativeAuthSASEEIDClient(), storage: storage)
+            var payload = eeidEnhancedPayload(account)
+            payload["isAppLockRequired"] = requiresAppLock ? "true" : "false"
+            let sessions = try await manager.handlePushNotification(payload: payload)
+            XCTAssertEqual(sessions.count, 1)
+            let session = try XCTUnwrap(sessions.first)
+            return try await manager.respond(authSession: session, action: deny ? .deny : .approve(number: "12"), appLock: appLock)
+        }
+        return try await MSALNativeAuthMFARequestContext.$correlationId.withValue(correlationId) {
+            if deny {
+                try await MSALNativeAuthSASEEIDClient().authenticationResult(
+                    challenge: challenge, token: deviceToken, account: account, approved: false, endpoint: endpoint,
+                    appLockEvidence: appLockEvidence
+                )
+                return .denied
+            }
+            return try await MSALNativeAuthSASEEIDClient().submitNumberMatchingResponse(
+                challenge: challenge, token: deviceToken, account: account, number: "12", endpoint: endpoint,
+                appLockEvidence: appLockEvidence
+            )
+        }
+    }
+
+    private func eeidNotificationAccount() throws -> MSALNativeAuthMFAAccountRecord {
+        var account = try XCTUnwrap(self.account)
+        account.replicationScope = "test-scope"
+        account.routingHint = "test-route"
+        account.countryCode = "US"
+        return account
+    }
+
+    private func eeidTokenChangePayload() -> [AnyHashable: Any] {
+        [
+            "type": "validate", "guid": "ABCDEFAB-2222-3333-4444-555555555555",
+            "url": "https://mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc",
+            "validationScenario": "DeviceTokenChangeV2", "oathCounter": "7",
+            "tenantId": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+        ]
+    }
+
+    private func eeidValidationNotification(
+        _ payload: [AnyHashable: Any],
+        client: any MSALNativeAuthSASClient
+    ) throws -> MSALNativeAuthSASValidationNotification {
+        guard case .validation(let notification)? = try client.notification(payload) else {
+            throw Failure.unexpectedNotification
+        }
+        return notification
     }
 
     func testAccountRecord_whenLegacyTokenMissingOrNull_shouldDecodeEmptyToken() throws {

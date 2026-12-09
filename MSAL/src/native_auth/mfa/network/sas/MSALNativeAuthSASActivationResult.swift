@@ -42,4 +42,12 @@ internal struct MSALNativeAuthSASActivationResult: Codable, Sendable {
     let tenantId: String
     /// User object identifier within the tenant.
     let objectId: String
+    /// Bundle identity returned by EEID; absent for legacy registrations.
+    var bundleId: String?
+    /// Optional initial routing metadata, retained when later EEID responses omit it.
+    var replicationScope: String?
+    /// Optional initial routing hint.
+    var routingHint: String?
+    /// Optional initial routing country code.
+    var countryCode: String?
 }

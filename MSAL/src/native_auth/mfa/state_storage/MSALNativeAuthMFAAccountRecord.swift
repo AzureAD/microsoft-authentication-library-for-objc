@@ -77,6 +77,9 @@ internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable, Equatable {
     /// Opaque SAS anti-abuse value returned by validation or challenge retrieval and sent when polling for authentication.
     var dosPreventer: String
 
+    // Absent in legacy registrations; never infer an EEID binding from the current app.
+    var bundleId: String?
+
     enum CodingKeys: String, CodingKey {
         case phoneAppDetailId = "id"
         case name
@@ -91,6 +94,7 @@ internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable, Equatable {
         case countryCode
         case activatedToken
         case dosPreventer
+        case bundleId
     }
 }
 
@@ -110,5 +114,6 @@ internal extension MSALNativeAuthMFAAccountRecord {
         countryCode = try values.decode(String.self, forKey: .countryCode)
         activatedToken = try values.decodeIfPresent(String.self, forKey: .activatedToken) ?? ""
         dosPreventer = try values.decode(String.self, forKey: .dosPreventer)
+        bundleId = try values.decodeIfPresent(String.self, forKey: .bundleId)
     }
 }

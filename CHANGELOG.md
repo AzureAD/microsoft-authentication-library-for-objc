@@ -1,4 +1,5 @@
 #TBD
+* Implement the alternative experimental EEID SAS client for enrollment, number matching, denial and V2 push-token rotation. Reuse the existing Keychain service with separate legacy and EEID account entries selected by storage type. Legacy SAS remains selected by default; EEID deployment validation is separate.
 * Add experimental session-bound, host-owned App Lock verification for local and SAS-required approval, truthful legacy SAS evidence, and an opt-in sample biometric/passcode toggle. Defer sample push-token synchronization until active and APNs-registered without cancelling in-flight validation.
 * Implement the concrete legacy SAS client for experimental MFA enrollment, V2 push-token validation, pending-request discovery, enhanced-push challenges, and approval/denial. Validate service endpoints and XML responses, cache endpoint discovery in memory, and use global activated/previous tokens for legacy polling.
 * Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.

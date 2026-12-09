@@ -29,7 +29,7 @@ sequenceDiagram
     App->>SDK: handlePushNotification(payload:)
     SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request
     SAS-->>SDK: Success
-    SDK->>SDK: Update account token A in memory, save best-effort
+    SDK->>SDK: Update account token A in memory and save best-effort
     SDK-->>App: handlePushNotification returns []
     SDK->>SDK: Advance global activated/previous pair
     SDK-->>App: updatePushRegistration succeeds
@@ -44,6 +44,8 @@ Before Start, the manager captures the account's routing metadata and the select
 The default SAS validation follows Authenticator's legacy V2 rules: replication scope, routing hint, and country code must also match, treating absent values as empty strings. The EEID adapter can allow omitted routing echoes because their requiredness is not established, but must reject any supplied mismatch. Parsers are responsible for recognizing protocol-supported V2 markers; unsupported V1 scenarios remain rejected.
 
 The legacy adapter recognizes explicit `QrRegistration` and `DeviceTokenChangeV2` scenarios case-insensitively. Only when the scenario is missing or empty does it consult the deprecated `deviceTokenChangeVersion` marker: a case-insensitive `V2` identifies token change; otherwise the scenario remains unspecified for enrollment-only inference. The marker never overrides an explicit unsupported scenario, including V1 or sign-in scenarios.
+
+The EEID adapter requires the exact `DeviceTokenChangeV2` scenario, a decimal counter, and a matching tenant for V2 correlation. Routing echoes are optional because their requiredness is unconfirmed; every supplied routing value must match the captured account. A supplied empty value does not match a nonempty stored value. EEID never infers V2 from the deprecated `deviceTokenChangeVersion` marker. A missing scenario remains unspecified for enrollment-only inference; an empty or unsupported scenario is rejected.
 
 Callback hosts must match the captured account or Start destination, case-insensitively. Endpoint trust validation remains the adapter's responsibility; legacy `/pad` and MAC service paths are not compared as raw URLs. Mismatched callbacks fail before taking ownership of the pending attempt, so a later matching callback can still complete it. Existing one-in-flight and duplicate guards remain in effect.
 
@@ -63,7 +65,7 @@ sequenceDiagram
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
     SDK->>SDK: Remember latest token A in memory
-    opt Account 1 endpoint cache miss with nonempty replication scope
+    opt Legacy account 1 endpoint cache miss with nonempty replication scope
         SDK->>SAS: PhoneAppGetEndpoints
         SAS-->>SDK: Endpoint map
     end
@@ -79,7 +81,7 @@ sequenceDiagram
         SDK-->>App: handlePushNotification throws
     end
     SDK->>SDK: Record error and release account 1 callback state
-    opt Account 2 endpoint cache miss with nonempty replication scope
+    opt Legacy account 2 endpoint cache miss with nonempty replication scope
         SDK->>SAS: PhoneAppGetEndpoints
         SAS-->>SDK: Endpoint map
     end
@@ -89,7 +91,7 @@ sequenceDiagram
     App->>SDK: Forward validation push
     SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request (account 2)
     SAS-->>SDK: Success
-    SDK->>SDK: Retain confirmed account 2 token A, save best-effort
+    SDK->>SDK: Retain confirmed account 2 token A and save best-effort
     SDK-->>App: handlePushNotification returns []
     SDK->>SDK: Advance global pair and release busy state
     SDK-->>App: updatePushRegistration throws first account error
@@ -129,7 +131,7 @@ sequenceDiagram
     App->>SDK: handlePushNotification(payload:)
     SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request
     SAS-->>SDK: Success
-    SDK->>SDK: Retain confirmed account token A, save best-effort
+    SDK->>SDK: Retain confirmed account token A and save best-effort
     SDK-->>App: handlePushNotification returns []
     Note over App,SDK: The cancelled call does not later report success
 ```
@@ -155,7 +157,7 @@ The latest observation is memory-only. The shared `currentDeviceToken` helper la
 
 The persisted predecessor is meaningful only alongside a nonempty global activated token.
 
-The manager keeps encoded tokens distinct, including environment-qualified values (`sb-apns2-` versus `apns2-`), and uses singleton process ownership, sequential single-account V2 and no automatic retries. Keychain snapshot storage and the concrete legacy SAS client are implemented in this layer. Legacy pending discovery uses the global activated/previous pair through its query-account projection; concrete EEID support remains outside this layer.
+The manager keeps encoded tokens distinct, including environment-qualified values (`sb-apns2-` versus `apns2-`), and uses singleton process ownership, sequential single-account V2 and no automatic retries. The shared instance uses legacy SAS and Keychain snapshot storage. Legacy pending discovery uses the global activated/previous pair through its query-account projection; EEID retains its per-account token and does not add the legacy previous-token wire field.
 
 ## Source references
 

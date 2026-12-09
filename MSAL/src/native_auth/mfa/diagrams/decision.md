@@ -2,8 +2,6 @@
 
 Call `respond(authSession:action:appLock:)` with the exact object returned by [polling](pending-notifications.md) or [push handling](push-notification.md). IDs cannot reconstruct a valid session. The optional App Lock configuration defaults to no additional host requirement; it cannot override a SAS requirement.
 
-The SDK participant includes the concrete legacy SAS client; arrows to SAS show exact wire-operation names. Keychain storage is implemented, while concrete EEID support is outside this layer. These sequences describe manager orchestration, not live-service guarantees.
-
 ```mermaid
 sequenceDiagram
     participant App
@@ -13,7 +11,7 @@ sequenceDiagram
 
     App->>SDK: respond(authSession, action, appLock)
     SDK->>SDK: Load state and reject completed, foreign or already-submitting session
-    SDK->>SDK: Check registration availability, generation and known expiry
+    SDK->>SDK: Check registration generation and known expiry
     opt Approval
         SDK->>SDK: Check supported policy and required number format
     end
@@ -29,7 +27,7 @@ sequenceDiagram
     alt Approval requires number matching
         SDK->>SAS: PhoneAppPinValidation (selectedEntropyNumber)
         SAS-->>SDK: approved or confirmed wrong-number denied
-    else Ordinary approval
+    else Ordinary approval through legacy SAS
         SDK->>SAS: PhoneAppAuthenticationResult (authenticationResult=1)
         SAS-->>SDK: Acknowledged approval
     else Explicit denial
@@ -45,11 +43,9 @@ sequenceDiagram
 
 These are success paths. Any failed prerequisite exits before the next arrow. Missing, failed or cancelled App Lock verification sends no SAS decision, creates no terminal marker and never fabricates denial. Denial does not invoke the verifier. The host owns verification UI and must marshal it appropriately. A separate reservation keyed by challenge ID is acquired before verification and survives re-enrollment and expiry cleanup until the client call settles; concurrent/reentrant responses and replacement objects with the same ID cannot submit while that reservation exists. The original result is returned to its caller, but it cannot complete or remove a replacement context.
 
-The manager retains the challenge, account, token and endpoint captured for the original session; later routing changes do not redirect the decision. Required matching numbers must contain 1-10 ASCII digits. Malformed required numbers fail locally before reservation or verification, permitting correction. Ordinary approval needs no matching number; denial bypasses number validation and sends no number-matching request. Never log the entered number.
+Malformed required numbers fail locally before reservation or verification. A confirmed wrong number returns `.denied` and completes the session without a second denial request. Other service rejections and transport failures throw rather than becoming `.denied`. A decision is not proof that hosted sign-in finished or a token was issued.
 
-A confirmed wrong number returns `.denied` and completes the session without a second denial request. Other service rejections and transport failures throw rather than becoming `.denied`. A decision is not proof that hosted sign-in finished or a token was issued.
-
-The SDK calls `submitNumberMatchingResponse` for `PhoneAppPinValidation` and `authenticationResult` for `PhoneAppAuthenticationResult`, passing captured session context and App Lock evidence. The concrete legacy client sends `authenticate=yes` for number matching. `PhoneAppAuthenticationResult` uses `authenticationResult=1` for ordinary approval and `authenticationResult=2` for explicit denial. Verified approval sends `isAppLockUsed=yes`; unprotected approval and explicit denial send `no`. Denial never invokes the verifier.
+The arrows show exact SAS wire-operation names. The SDK calls `submitNumberMatchingResponse` for `PhoneAppPinValidation` and `authenticationResult` for `PhoneAppAuthenticationResult`, passing captured context and App Lock evidence. EEID rejects ordinary approval before dispatch; its approvals use number matching. Both adapters use `PhoneAppAuthenticationResult` for explicit denial without App Lock verification.
 
 ## Failed submission
 
@@ -62,11 +58,9 @@ sequenceDiagram
     App->>SDK: respond with original session
     SDK->>SDK: Validate and reserve session
     alt Number-matching approval
-        SDK->>SAS: PhoneAppPinValidation (selectedEntropyNumber)
-    else Ordinary approval
-        SDK->>SAS: PhoneAppAuthenticationResult (authenticationResult=1)
-    else Explicit denial
-        SDK->>SAS: PhoneAppAuthenticationResult (authenticationResult=2)
+        SDK->>SAS: PhoneAppPinValidation
+    else Ordinary legacy approval or explicit denial
+        SDK->>SAS: PhoneAppAuthenticationResult
     end
     SAS-->>SDK: Error or cancellation through the adapter
     alt Service reports completedSession and context still owns original object
@@ -79,7 +73,7 @@ sequenceDiagram
     Note over App,SAS: Remote outcome may be unknown
 ```
 
-If the client returns a confirmed decision, the manager returns it even if cancellation occurred while awaiting that response; it does not perform a post-response cancellation check. Local completion updates require the original session object still to own its context. The shared transport preserves a winning response through later cancellation, and the legacy client still validates its envelope and result before returning a decision. A new send checks cancellation before dispatch. A thrown `completedSession` retires only that original context and remains an `isInvalidChallenge` error. Other errors and thrown cancellation release the reservation without completing the session. SDK failures use the public MFA error boundary; Swift `CancellationError` propagates separately.
+If the client returns a confirmed decision, the manager returns it even if cancellation occurred while awaiting that response. Local completion updates require the original session object still to own its context. The shared transport preserves a winning response through later cancellation; each adapter validates the response before returning a decision. A new send checks cancellation before dispatch. A thrown `completedSession` retires only that original context and remains an `isInvalidChallenge` error. Other errors and thrown cancellation release the reservation without completing the session. SDK failures use the public MFA error boundary; Swift `CancellationError` propagates separately.
 
 An uncertain error permits another explicit local submission if the session remains valid, but does not guarantee SAS accepts it or that the earlier decision was unapplied. A known closed or expired session cannot be retried.
 

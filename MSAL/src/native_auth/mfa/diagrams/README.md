@@ -1,17 +1,17 @@
 # MFA manager sequence diagrams
 
-These diagrams cover the `MSALNativeAuthMFAManager` foundation, token-update, enrollment, session discovery, push, decision, and deletion orchestration implemented in this layer:
+These diagrams cover every public `MSALNativeAuthMFAManager` method and access to its shared instance:
 
 | Public API | Sequence diagram |
 |---|---|
 | `shared` | [Shared manager access](#shared-manager-access) |
-| `registeredAuthMethods()` | [Local registration reads](registered-methods.md) |
 | `updatePushRegistration(deviceToken:apnsEnvironment:)` | [V2 push-token updates](token-update.md) |
 | `registerAuthMethod(registrationParameters:)` | [QR/manual enrollment](enrollment.md) |
-| `pullPendingNotifications()` | [Pending-session discovery](pending-notifications.md) |
+| `pullPendingNotifications()` | [Pending sign-in requests](pending-notifications.md) |
+| `respond(authSession:action:appLock:)` | [Approval and denial](decision.md) |
+| `registeredAuthMethods()` | [Local registration reads](registered-methods.md) |
+| `deleteAuthMethod(registrationId:tokenProvider:)` | [Remote-first deletion](deletion.md) |
 | `handlePushNotification(payload:isolation:)` | [Push routing and authentication sessions](push-notification.md) |
-| `respond(authSession:action:appLock:)` | [Approval, denial and session-bound App Lock](decision.md) |
-| `deleteAuthMethod(registrationId:tokenProvider:)` | [Remote-first deletion and local cleanup](deletion.md) |
 
 GitHub renders the Mermaid blocks. Xcode displays the Markdown source under the MFA `diagrams` group; these files have no target membership and are not framework resources.
 
@@ -24,13 +24,13 @@ sequenceDiagram
 
     App->>SDK: MSALNativeAuthMFAManager.shared
     opt First access in this process
-        SDK->>SDK: Initialize concrete legacy SAS client and Keychain storage
+        SDK->>SDK: Initialize legacy SAS and legacy storage dependencies
     end
     SDK-->>App: Same shared actor instance
     Note over App,SDK: Use this instance for all manager operations and APNs callbacks
 ```
 
-There is no public initializer or public adapter-selection API. This singleton coordinates one process, not other apps or extensions. Tests retain internal dependency injection.
+There is no public initializer or public adapter-selection API. The shared instance uses legacy SAS/storage; EEID-specific behavior below describes the internal adapter path, not a different default. This singleton coordinates one process, not other apps or extensions.
 
 ## Scope and conventions
 
@@ -42,11 +42,10 @@ There is no public initializer or public adapter-selection API. This singleton c
 - `deleteAuthMethod` uses the concrete Graph deletion request to validate provider token metadata and accept only HTTP 204 or 404, then invalidates sessions and removes local account state. Confirmed remote deletion permits local-cleanup-only retries on the same manager. Keychain persistence and shared HTTP execution are implemented here; tests retain request injection.
 - Removing the last registration clears global activated/previous token history while retaining the current in-memory observation. Removing one of several registrations preserves the global pair; token-change attempt markers are not persisted.
 - Validation callbacks retain their own operation correlation ID and log a link to the initiating operation. Callback cancellation becomes validation interruption for a still-active waiter, not an invented network failure. Unknown callback failures use a bounded internal category; provider errors remain untouched and unlogged.
-- The shared HTTP transport arbitrates response delivery and cancellation under one lock. A response winner reaches validation and confirmed-effect reconciliation despite later cancellation; each subsequent request checks cancellation before dispatch. Cancellation winning first leaves the remote outcome unknown, and invalid responses never establish success.
+- Use `MSALNativeAuthMFAManager.shared` in production; public direct construction is no longer available. The singleton coordinates only one process. Tests retain internal dependency injection.
+- Response delivery and cancellation are arbitrated in the transport. A response winner is validated and its confirmed effects reconciled despite later cancellation; every subsequent network request still checks cancellation before dispatch. Invalid responses never establish success.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
-- SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). This layer supplies the [concrete legacy SAS client](../network/sas/client/MSALNativeAuthSASLegacyClient.swift), shared HTTP execution, Graph deletion, wire helpers, Keychain storage and [session-bound host App Lock verification](decision.md). Concrete EEID support is outside this layer.
-- Arrows to `SAS` use exact wire-operation names, not abbreviated SDK method names, including the `Request` suffix on V2 token-change operations.
-- Within Mermaid labels, use words or commas instead of literal semicolons: Mermaid treats semicolons as statement separators.
+- Arrows to `SAS` use exact wire-operation names, not abbreviated SDK method names. The `SDK` participant includes the SAS adapter; parsing, enhanced-push projection and cache invalidation are local self-calls.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
 - HTTP timeouts still apply. A validation-wait policy does not extend an individual network request's timeout.
 - Storage failures and unrelated error paths are omitted from the main sequences. Enrollment/deletion and global-token writes remain explicit; confirmed V2 account-token saves are best-effort. Decisions do not write history.
@@ -56,7 +55,7 @@ Keep these documents synchronized with the [manager implementation](../../public
 
 ## SAS operation names
 
-These names come from the [legacy client](../network/sas/client/MSALNativeAuthSASLegacyClient.swift). Activation uses the SOAP operation name; PhoneApp requests use the exact `x-ms-mac-action` value. The SDK participant includes the adapter, so parsing, enhanced-challenge projection, pending-query account projection and endpoint invalidation are local self-calls.
+These names come from the [legacy](../network/sas/client/MSALNativeAuthSASLegacyClient.swift) and [EEID](../network/sas/client/MSALNativeAuthSASEEIDClient.swift) clients. Activation uses the SOAP operation name; PhoneApp requests use the exact `x-ms-mac-action` value, including the `Request` suffix on V2 token-change operations.
 
 | SDK client method | SAS wire operation |
 |---|---|
@@ -65,19 +64,21 @@ These names come from the [legacy client](../network/sas/client/MSALNativeAuthSA
 | `validateDeviceToken` | `PhoneAppValidateDeviceToken` |
 | `startDeviceTokenChange` | `PhoneAppStartDeviceTokenChangeV2Request` |
 | `completeDeviceTokenChange` | `PhoneAppCompleteDeviceTokenChangeV2Request` |
-| `getEndpoints` | `PhoneAppGetEndpoints` |
+| `getEndpoints` | `PhoneAppGetEndpoints` (legacy only) |
 | `checkForAuthentication` | `PhoneAppCheckForAuthentication` |
 | `fetchAuthenticationChallenge` | `PhoneAppAuthentication` |
 | `submitNumberMatchingResponse` | `PhoneAppPinValidation` |
 | `authenticationResult` | `PhoneAppAuthenticationResult` |
 
-Legacy endpoint discovery sends `PhoneAppGetEndpoints` only on a cache miss with a nonempty replication scope. Concrete EEID wire behavior remains outside this layer. App Lock uses the host verifier and session-bound evidence described in [approval and denial](decision.md).
+Legacy endpoint discovery occurs only on a cache miss with a nonempty replication scope; EEID endpoint resolution makes no discovery request. Ordinary approval through `PhoneAppAuthenticationResult` is legacy-only; EEID uses `PhoneAppPinValidation` for approval and `PhoneAppAuthenticationResult` for denial.
+
+Within Mermaid labels, use words or commas instead of literal semicolons: Mermaid treats semicolons as statement separators.
 
 ## Pending-notification polling
 
 An on-demand polling pass checks equivalent wire queries once and finishes after the first positive discovery. It returns at most one session; it does not continue checking other accounts after finding that result. The SAS client determines request equivalence, and the manager also requires exact destination equality.
 
-Before grouping or discovery, `pendingAuthenticationAccount(_:activatedToken:)` projects protocol-specific token inputs. Legacy substitutes a nonempty persisted global activated token, retains the account token when that value is missing or empty, and receives the global predecessor. The default projection leaves the account unchanged; concrete EEID behavior is outside this layer. The stored account remains authoritative for identity, credentials, and details retrieval; polling never writes the projection back.
+Before grouping or discovery, `pendingAuthenticationAccount(_:activatedToken:)` projects protocol-specific token inputs. Legacy substitutes the persisted global activated token (empty when absent) and receives the global predecessor. The default projection leaves the account unchanged for EEID's per-account wire contract. The stored account remains authoritative for identity, credentials, and details retrieval; polling never writes the projection back.
 
 Recognized no-work discovery results continue to the next query. A positive discovery whose details are protocol-classified as expired or use unsupported policy ends the pass with no session. This does not mean every account has no pending request. Other service errors, transport failures, cancellation, malformed responses, account/endpoint mismatches and storage failures remain errors. These polling-only rules do not suppress push or decision failures, add retries, or migrate usernames.
 
@@ -89,11 +90,15 @@ Challenge metadata refresh follows Authenticator: nonempty changed display/routi
 
 The manager asks its SAS client to resolve a destination for each new polling query or token-change start. Discovery, selection and derived routing caches belong to that client, not the manager. Local removal notifies the client to invalidate associated routing state. Active authentication sessions and token-change attempts retain their captured destinations independently.
 
-The concrete legacy client caches endpoint maps by the account endpoint's exact URL string. On a cache miss it discovers endpoints when a replication scope is present; without a map or scope it uses the account endpoint. Local removal invalidates that key and prevents older in-flight discovery from repopulating it. No cache lock spans a request, and no endpoint map is persisted or refreshed by version. Snapshot persistence uses concrete Keychain storage; concrete EEID routing is outside this layer.
+Legacy SAS retains an exact-URL-keyed memory map and discovers on a cache miss when a replication scope is present. Without a map or scope it uses the validated account destination. Discovery failures still propagate; no durable cache, version refresh, new fallback or retry is added by this ownership refactor. EEID validates and returns its gateway directly without network discovery or a map cache.
 
 ## Enhanced authentication pushes
 
 Complete Authenticator-shaped enhanced pushes can provide challenge details without an initial SAS `PhoneAppAuthentication` request. The SAS client validates the route, matches a local registration, checks supported policy and constructs any protocol-specific decision context. Incomplete data or an unmatched account falls back to the existing SAS lookup; unsupported policy does not silently become a weaker challenge. Polling still retrieves details from SAS.
+
+EEID additionally requires a nonblank `sasSessionId` to bind decisions; if it is absent, the client fetches the challenge instead. Complete EEID pushes retain the existing number-matching requirement, registration/bundle/token binding and decision-response identity checks. They do not change `authenticate=no` or infer any additional authentication evidence.
+
+EEID projects the explicit `isAppLockRequired` requirement (`yes`/`no` in fetched XML, `true`/`false` in enhanced pushes). Approval uses the manager's session-bound host verifier evidence to serialize `isAppLockUsed=yes`; absent or mismatched evidence cannot satisfy a required check. Denial skips verification and sends `no`. The default-enabled internal App Lock gate fails closed when disabled. Other unsupported policy restrictions and `authenticate=no` remain unchanged.
 
 Nonempty enhanced-push fields always attempt projection. Clients without enhanced-push support return no projection and use the same SAS retrieval fallback as incomplete data or absent fields.
 
@@ -111,15 +116,23 @@ Confirmed same-ID reenrollment invalidates the old generation and sessions befor
 
 No active session or expiry is stored on disk. After restart, a complete push can create a new session locally; other requests fetch details again. An object issued by another manager remains invalid.
 
+## EEID pending discovery
+
+Endpoint resolution belongs to the SAS adapter. EEID validates and returns the account's gateway, preserving its permitted routing query. It performs no endpoint-discovery request, holds no endpoint cache and treats invalidation as a no-op; no disk cache, version refresh or fallback is introduced.
+
+EEID shares pending queries only when their effective headers, activated token and DOS preventer match, after registration binding validation; the manager also compares resolved endpoints. Discovery results `100` and `101` mean no pending session, with a nonsecret warning for an invalid DOS preventer. Other failures remain errors.
+
+A positive discovery may omit its GUID. Only the subsequent account-and-counter-bound lookup may send an empty GUID; every actionable response must supply a valid GUID and match the selected registration, tenant and object ID before constructing the existing decision context. The manager matches discovery registration/group/username to a local account, without username migration. An explicit empty group/username detail response is classified as expired and may contain an empty GUID; malformed supplied identifiers, missing required elements, mismatched binding/trust and unrelated service errors are not suppressed.
+
 ## Authentication decision lifetime
 
 The shared manager follows Authenticator's five-entry, memory-only recent-session cache. Retrieving a session records it as in progress; duplicate delivery refreshes an in-progress entry's order. A confirmed approval or denial, including a wrong matching number, marks an existing entry complete without refreshing its order. Completed entries retain only a weak reference to the issued object: `respond` recognizes completion for that exact object, while discovery suppresses duplicates by UUID even after the object is released. Reconstructed or superseded objects do not acquire completion identity from a matching UUID. New entries evict the oldest regardless of state, and completing an already-evicted entry does not reinsert it.
 
 Each cache entry records its registration ID. Confirmed re-enrollment clears only that registration's history before saving the replacement, including completions that settled before enrollment confirmation. This prevents the early UUID completion lookup from suppressing a reissued challenge. Unrelated history keeps its order and five-entry bound. Live reservations remain separate: a decision settling after replacement cannot retire the replacement or restore stale history.
 
-See [approval and denial](decision.md) for successful and failed submission sequences.
+See [approval and denial](decision.md) for the full public-API sequence, including App Lock, number matching and failed submission.
 
-The legacy number-matching client returns `.approved` for result `6` and `.denied` for result `7`, preserving `authenticate=yes`. Result `5` reports a completed session; other rejections, malformed responses and transport failures throw. A wrong number never causes a second explicit denial request.
+The number-matching client returns approved for SAS result `6` and denied for the confirmed wrong-number result `7`. Result `5` (no active challenge), other rejections, malformed responses and transport errors still throw. A wrong number never causes a second explicit denial request. EEID keeps `authenticate=no`; legacy keeps `authenticate=yes`.
 
 This intentionally broadens the experimental `.denied` result: it now includes a rejected number-matching approval, not only an acknowledged explicit denial. Hosts must not treat it as proof that the user tapped Deny. The sample shows an incorrect-number denial message and does not reopen that prompt. Local format errors still permit correction before submission.
 
