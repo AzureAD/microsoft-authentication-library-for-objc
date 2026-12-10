@@ -176,7 +176,7 @@ public actor MSALNativeAuthMFAManager {
     private let onValidationWaitStarted: (@Sendable () -> Void)?
 
     /// Creates an account-specific Graph deletion request and its token requirements before invoking the host provider.
-    private let graphRequestFactory: @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest
+    private let graphRequestFactory: @Sendable (MSALNativeAuthMFAAccountRecord) throws -> any MSALNativeAuthMFAGraphDeleting
 
     /// Loaded snapshot plus accepted changes, including best-effort updates whose writes failed.
     private var cachedState: MSALNativeAuthMFAStoredState?
@@ -233,7 +233,7 @@ public actor MSALNativeAuthMFAManager {
         now = { Date() }
         waitForEnrollmentValidationGracePeriod = { try await Task.sleep(for: .seconds(1)) }
         onValidationWaitStarted = nil
-        graphRequestFactory = { try MSALNativeAuthMFAGraphDeletionRequest(account: $0) }
+        graphRequestFactory = { try MSALNativeAuthMFAGraphDeletionOperation(account: $0) }
     }
 
     internal init(
@@ -244,8 +244,8 @@ public actor MSALNativeAuthMFAManager {
             try await Task.sleep(for: .seconds(1))
         },
         onValidationWaitStarted: (@Sendable () -> Void)? = nil,
-        graphRequestFactory: @escaping @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest = {
-            try MSALNativeAuthMFAGraphDeletionRequest(account: $0)
+        graphRequestFactory: @escaping @Sendable (MSALNativeAuthMFAAccountRecord) throws -> any MSALNativeAuthMFAGraphDeleting = {
+            try MSALNativeAuthMFAGraphDeletionOperation(account: $0)
         },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -529,7 +529,7 @@ public actor MSALNativeAuthMFAManager {
         }
 
         isSubmittingDeletion = true
-        try await request.send(tokenResult: tokenResult)
+        try await request.send(tokenResult: tokenResult, isolation: self)
 
         // A confirmed remote deletion must invalidate sessions even if the local save fails or the caller cancels.
         remotelyDeletedRegistrationIds.insert(account.phoneAppDetailId)

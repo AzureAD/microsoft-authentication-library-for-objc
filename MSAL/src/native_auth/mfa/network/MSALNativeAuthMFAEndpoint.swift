@@ -28,43 +28,24 @@
 import Foundation
 
 internal enum MSALNativeAuthMFAEndpoint {
-    enum Policy: Sendable {
-        case activation
-        case phoneApp
-        case graphDeletion
+    enum SASRoute: MSALNativeAuthMFASASRoute {
+        case activation, phoneApp
 
         func validate(_ request: URLRequest) throws {
-            guard let url = request.url else { throw MSALNativeAuthMFAError.Reason.untrustedEndpoint }
-            try validate(url)
-            if case .graphDeletion = self {
-                guard request.httpMethod == "DELETE", request.httpBody == nil else {
-                    throw MSALNativeAuthMFAError.Reason.invalidResponse
-                }
+            guard let url = request.url, request.httpMethod == "POST", request.httpBody != nil else {
+                throw MSALNativeAuthMFAError.Reason.invalidResponse
             }
-        }
-
-        func acceptsEmptyResponse(_ response: HTTPURLResponse) throws -> Bool {
-            let statusCode = response.statusCode
-            if case .graphDeletion = self {
-                guard statusCode == 204 || statusCode == 404 else {
-                    throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: statusCode)
-                }
-                return true
-            }
-            guard statusCode == 200 else {
-                throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: statusCode)
-            }
-            return false
-        }
-
-        func validate(_ url: URL) throws {
             switch self {
             case .activation:
                 _ = try MSALNativeAuthMFAEndpoint.validate(url.absoluteString)
             case .phoneApp:
                 _ = try MSALNativeAuthMFAEndpoint.phoneApp(url.absoluteString)
-            case .graphDeletion:
-                try MSALNativeAuthMFAEndpoint.validateGraphDeletion(url)
+            }
+        }
+
+        func validateSASResponse(_ response: HTTPURLResponse) throws {
+            guard response.statusCode == 200 else {
+                throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: response.statusCode)
             }
         }
     }

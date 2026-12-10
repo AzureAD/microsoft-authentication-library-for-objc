@@ -26,15 +26,16 @@ import Foundation
 @testable import MSAL
 @_implementationOnly import MSAL_Private
 
-final class MSALNativeAuthMFAGraphDeletionRequestMock: MSALNativeAuthMFAGraphDeletionRequest {
+final class MSALNativeAuthMFAGraphDeletionRequestMock: MSALNativeAuthMFAGraphDeleting {
     private let factory: MSALNativeAuthMFAGraphRequestFactoryMock
+    let tokenParameters: MSALTokenProviderParameters
 
     init(factory: MSALNativeAuthMFAGraphRequestFactoryMock) {
         self.factory = factory
-        super.init(tokenParameters: factory.state.snapshot.parameters)
+        tokenParameters = factory.state.snapshot.parameters
     }
 
-    override func send(
+    func send(
         tokenResult: MSALTokenProviderResult,
         isolation: isolated (any Actor)? = #isolation
     ) async throws {
@@ -93,32 +94,33 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
             deliver(nil, transportError)
         } else {
             handler.handleError(
-                transportError, httpResponse: response, data: Data("response".utf8),
+                transportError, httpResponse: response, data: Data("<response/>".utf8),
                 httpRequest: request, responseSerializer: serializer,
                 externalSSOContext: nil, context: request.context, completionBlock: deliver
             )
         }
     }
 
-    func sendSAS(isolation: isolated (any Actor)? = #isolation) async throws -> Data {
+    func sendSAS(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFAXml {
         let request = MSALNativeAuthMFASerializedHttpRequestMock(completion: self)
         guard let url = URL(string: "https://sas.microsoft.com/pad") else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
-        try MSALNativeAuthMFAHttpRequest.configure(
+        try MSALNativeAuthMFARequestConfigurator.configure(
             request, urlRequest: URLRequest(url: url),
-            acceptsEmptyResponse: { try MSALNativeAuthMFAEndpoint.Policy.phoneApp.acceptsEmptyResponse($0) }
+            responseSerializer: MSALNativeAuthMFAXmlResponseSerializer(MSALNativeAuthMFAEndpoint.SASRoute.phoneApp)
         )
-        return try await MSALNativeAuthMFAHttpRequest.send(request, isolation: isolation)
+        return try await MSALNativeAuthMFAHttpRequest.send(request, returning: MSALNativeAuthMFAXml.self, isolation: isolation)
     }
 }
 
 final class MSALNativeAuthMFASerializedGraphRequestMock: MSALNativeAuthMFAGraphDeletionRequest {
     private let completion: MSALNativeAuthMFAHttpCompletionMock
 
-    init(account: MSALNativeAuthMFAAccountRecord, completion: MSALNativeAuthMFAHttpCompletionMock) throws {
+    init(_ wire: URLRequest, endpoint: URL, parameters: MSALTokenProviderParameters, token: MSALTokenProviderResult,
+         completion: MSALNativeAuthMFAHttpCompletionMock) throws {
         self.completion = completion
-        try super.init(account: account)
+        try super.init(wire, endpoint: endpoint, parameters: parameters, token: token)
     }
 
     override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {
@@ -143,6 +145,7 @@ private final class MSALNativeAuthMFASerializedHttpRequestMock: MSIDHttpRequest 
 final class MSALNativeAuthMFAURLSessionMock: URLSession, @unchecked Sendable {
     struct State: Sendable {
         var statusCode = 204
+        var responseBody = Data()
         var cancelBeforeTaskCreation = false
         var requests: [URLRequest] = []
         var events: [String] = []
@@ -175,7 +178,7 @@ final class MSALNativeAuthMFAURLSessionMock: URLSession, @unchecked Sendable {
                 completionHandler(nil, nil, MSALNativeAuthMFAError.Reason.invalidResponse)
                 return
             }
-            completionHandler(Data(), response, nil)
+            completionHandler(snapshot.responseBody, response, nil)
         }
     }
 

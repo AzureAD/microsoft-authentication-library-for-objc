@@ -119,6 +119,65 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     @MainActor
+    func testSASRequest_whenSerializedByCore_shouldPreserveXMLAndActionHeader() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let envelope = MSALNativeAuthMFAXml(name: "request", text: "A&B")
+        let request = try MSALNativeAuthMFASASRequest(
+            endpoint: endpoint, envelope: envelope, headers: ["x-ms-mac-action": "GetDetails"],
+            route: MSALNativeAuthMFAEndpoint.SASRoute.phoneApp
+        )
+        let transport = MSALNativeAuthMFAURLSessionMock()
+        transport.state.withValue {
+            $0.statusCode = 200
+            $0.responseBody = Data("<result>accepted</result>".utf8)
+        }
+        request.sessionManager.session.invalidateAndCancel()
+        request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
+
+        let response = try await request.execute()
+
+        let sent = try XCTUnwrap(transport.state.snapshot.requests.first)
+        XCTAssertEqual(sent.url, endpoint)
+        XCTAssertEqual(sent.httpMethod, "POST")
+        XCTAssertEqual(sent.httpBody, Data("<request>A&amp;B</request>".utf8))
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "Content-Type"), "text/xml; charset=utf-8")
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "x-ms-mac-action"), "GetDetails")
+        XCTAssertNotNil(sent.value(forHTTPHeaderField: "client-request-id"))
+        XCTAssertEqual(response.name, "result")
+        XCTAssertEqual(response.text, "accepted")
+    }
+
+    @MainActor
+    func testSASRequest_whenActivationEnvelopeIsSerialized_shouldKeepSOAPActionAndNamespace() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
+        let namespace = "http://www.phonefactor.com/PfPaWs"
+        let soap = "http://schemas.xmlsoap.org/soap/envelope/"
+        let envelope = MSALNativeAuthMFAXml(name: "soap:Envelope", attributes: ["xmlns:soap": soap], children: [
+            MSALNativeAuthMFAXml(name: "soap:Body", children: [MSALNativeAuthMFAXml(name: "ActivateNew", attributes: ["xmlns": namespace])])
+        ])
+        let request = try MSALNativeAuthMFASASRequest(
+            endpoint: endpoint, envelope: envelope, headers: ["SOAPAction": namespace + "/ActivateNew"],
+            route: MSALNativeAuthMFAEndpoint.SASRoute.activation
+        )
+        let transport = MSALNativeAuthMFAURLSessionMock()
+        transport.state.withValue {
+            $0.statusCode = 200
+            $0.responseBody = Data("<soap:Envelope xmlns:soap=\"\(soap)\"><soap:Body/></soap:Envelope>".utf8)
+        }
+        request.sessionManager.session.invalidateAndCancel()
+        request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
+
+        let response = try await request.execute()
+        let sent = try XCTUnwrap(transport.state.snapshot.requests.first)
+        XCTAssertEqual(sent.url, endpoint)
+        XCTAssertEqual(sent.httpMethod, "POST")
+        XCTAssertEqual(sent.httpBody, Data(envelope.encoded.utf8))
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "SOAPAction"), namespace + "/ActivateNew")
+        XCTAssertNil(sent.value(forHTTPHeaderField: "x-ms-mac-action"))
+        XCTAssertEqual(try response.child("Body").name, "Body")
+    }
+
+    @MainActor
     func testGraphRequest_whenValid_shouldSendDeleteWithHeadersAndRejectReuse() async throws {
         for status in [204, 404] {
             let transport = MSALNativeAuthMFAURLSessionMock()
@@ -175,7 +234,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                 XCTAssertEqual(error as? Failure, expected)
             }
             XCTAssertTrue(transport.state.snapshot.requests.isEmpty)
-            XCTAssertNil(request.urlRequest?.value(forHTTPHeaderField: "Authorization"))
         }
     }
 
@@ -183,16 +241,15 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     func testGraphRequest_whenDestinationOrMethodMutated_shouldRejectBeforeHTTP() async throws {
         for mutation in 0..<4 {
             let transport = MSALNativeAuthMFAURLSessionMock()
-            let request = try makeRealGraphRequest(transport: transport)
-            let token = try graphToken(request.tokenParameters)
-            var urlRequest = try XCTUnwrap(request.urlRequest)
-            switch mutation {
-            case 0: urlRequest.url = try XCTUnwrap(URL(string: "https://untrusted.example/delete"))
-            case 1: urlRequest.url = try XCTUnwrap(URL(string: try XCTUnwrap(urlRequest.url).absoluteString + "?redirect=1"))
-            case 2: urlRequest.httpMethod = "POST"
-            default: urlRequest.httpBody = Data("unexpected".utf8)
+            let request = try makeRealGraphRequest(transport: transport) { urlRequest in
+                switch mutation {
+                case 0: urlRequest.url = try XCTUnwrap(URL(string: "https://untrusted.example/delete"))
+                case 1: urlRequest.url = try XCTUnwrap(URL(string: try XCTUnwrap(urlRequest.url).absoluteString + "?redirect=1"))
+                case 2: urlRequest.httpMethod = "POST"
+                default: urlRequest.httpBody = Data("unexpected".utf8)
+                }
             }
-            request.urlRequest = urlRequest
+            let token = try graphToken(request.tokenParameters)
             do {
                 try await request.send(tokenResult: token)
                 XCTFail("Mutated requests must not reach HTTP")
@@ -245,7 +302,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
         XCTAssertTrue(error is CancellationError)
         XCTAssertTrue(transport.state.snapshot.requests.isEmpty)
-        XCTAssertEqual(transport.state.snapshot.events, ["invalidated"])
+        XCTAssertTrue(transport.state.snapshot.events.isEmpty)
         do {
             try await request.send(tokenResult: token)
             XCTFail("A cancelled request cannot reuse its invalidated session")
@@ -256,13 +313,19 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     @MainActor
-    private func makeRealGraphRequest(transport: MSALNativeAuthMFAURLSessionMock) throws -> MSALNativeAuthMFAGraphDeletionRequest {
+    private func makeRealGraphRequest(
+        transport: MSALNativeAuthMFAURLSessionMock, mutate: @escaping (inout URLRequest) throws -> Void = { _ in }
+    ) throws -> MSALNativeAuthMFAGraphDeletionOperation {
         var account = try XCTUnwrap(self.account)
         account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
-        let request = try MSALNativeAuthMFAGraphDeletionRequest(account: account)
-        request.sessionManager.session.invalidateAndCancel()
-        request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
-        return request
+        return try MSALNativeAuthMFAGraphDeletionOperation(account: account) { wire, endpoint, parameters, token in
+            var wire = wire
+            try mutate(&wire)
+            let request = try MSALNativeAuthMFAGraphDeletionRequest(wire, endpoint: endpoint, parameters: parameters, token: token)
+            request.sessionManager.session.invalidateAndCancel()
+            request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
+            return request
+        }
     }
 
     private func graphToken(
@@ -3902,14 +3965,14 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(transport.sendCount.snapshot, 1)
     }
 
-    func testSASHttpSend_whenResponseWins_shouldPreserveBytesAndPreventNextRequestAfterCancellation() async throws {
+    func testSASHttpSend_whenResponseWins_shouldPreserveXMLAndPreventNextRequestAfterCancellation() async throws {
         let transport = MSALNativeAuthMFAHttpCompletionMock(
             statusCode: 200, cancellationOrder: .afterCompletion, duplicateCompletion: true
         )
         let next = MSALNativeAuthMFAHttpCompletionMock(statusCode: 200, cancellationOrder: .none)
         let operation = Task {
-            let data = try await transport.sendSAS()
-            XCTAssertEqual(data, Data("response".utf8))
+            let response = try await transport.sendSAS()
+            XCTAssertEqual(response.name, "response")
             return await captureMFAOperationError { try await next.sendSAS() }
         }
         let error = try await operation.value

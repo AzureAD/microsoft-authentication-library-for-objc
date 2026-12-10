@@ -42,13 +42,17 @@ final class MSALNativeAuthMFAGraphRequestFactoryMock: Sendable {
         state = MSALNativeAuthMFAMockState(State(parameters: parameters))
     }
 
-    func request(account: MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest {
+    func request(account: MSALNativeAuthMFAAccountRecord) throws -> any MSALNativeAuthMFAGraphDeleting {
         try state.withValue { value in
             value.accounts.append(account)
             if let error = value.creationError { throw error }
         }
         if let completion = state.snapshot.httpCompletion {
-            return try MSALNativeAuthMFASerializedGraphRequestMock(account: account, completion: completion)
+            return try MSALNativeAuthMFAGraphDeletionOperation(account: account) { wire, endpoint, parameters, token in
+                try MSALNativeAuthMFASerializedGraphRequestMock(
+                    wire, endpoint: endpoint, parameters: parameters, token: token, completion: completion
+                )
+            }
         }
         return MSALNativeAuthMFAGraphDeletionRequestMock(factory: self)
     }

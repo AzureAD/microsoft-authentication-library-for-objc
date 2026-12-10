@@ -2,7 +2,7 @@
 
 `deleteAuthMethod(registrationId:tokenProvider:)` orchestrates remote deletion before removing SDK-owned local account state. The host supplies an `MSALTokenProvider`; the manager does not store its returned OAuth token with MFA credentials.
 
-This layer implements the manager workflow, concrete Graph deletion and Keychain persistence. The default `MSALNativeAuthMFAGraphDeletionRequest(account:)` prepares commercial-cloud token requirements and a validated Graph destination. Tests can inject a request implementation; the default path no longer requires one.
+This layer implements the manager workflow, concrete Graph deletion and Keychain persistence. `MSALNativeAuthMFAGraphDeletionOperation` prepares commercial-cloud token requirements and a validated Graph destination. Only after token acquisition and the manager's registration checks does it construct the authorized `MSALNativeAuthMFAGraphDeletionRequest`. CommonCore serializes and sends that request.
 
 ```mermaid
 sequenceDiagram

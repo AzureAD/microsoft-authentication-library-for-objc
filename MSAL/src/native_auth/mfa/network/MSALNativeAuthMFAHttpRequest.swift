@@ -28,48 +28,30 @@
 import Foundation
 @_implementationOnly import MSAL_Private
 
-/// Configures CommonCore HTTP execution for SAS and Graph without automatic retries or redirects.
+/// Bridges an already configured CommonCore request without changing its wire or response policy.
 internal enum MSALNativeAuthMFAHttpRequest {
-    static func send(
-        _ request: URLRequest,
-        validate: (URLRequest) throws -> Void,
-        acceptsEmptyResponse: @escaping @Sendable (HTTPURLResponse) throws -> Bool
-    ) async throws -> Data {
-        try Task.checkCancellation()
-        try validate(request)
-        let httpRequest = MSIDHttpRequest()
-        try configure(
-            httpRequest, urlRequest: request, acceptsEmptyResponse: acceptsEmptyResponse
-        )
-        return try await send(httpRequest)
-    }
-
     /// Executes a configured request without moving a caller-owned mutable request out of its actor.
     /// Preserves the callback that wins completion arbitration before cancellation. SAS callers must still
     /// validate protocol results before reconciling effects; starting another request checks cancellation again.
-    static func send(
+    static func send<Value: Sendable>(
         _ request: MSIDHttpRequest,
-        preserveAcceptedResponseOnCancellation: Bool = true,
+        returning: Value.Type,
         isolation: isolated (any Actor)? = #isolation
-    ) async throws -> Data {
+    ) async throws -> Value {
         let operation = MSALNativeAuthMFAHttpOperation(request: request)
         defer { operation.cancel() }
         do {
             return try await withTaskCancellationHandler {
                 try Task.checkCancellation()
-                let data: Data = try await withCheckedThrowingContinuation { continuation in
+                return try await withCheckedThrowingContinuation { continuation in
                     operation.start { response, error in
-                        guard error == nil, let response = response as? MSALNativeAuthMFAHttpResponse else {
+                        guard error == nil, let response = response as? MSALNativeAuthMFAHttpResponse<Value> else {
                             continuation.resume(throwing: error ?? MSALNativeAuthMFAError.Reason.invalidResponse)
                             return
                         }
-                        continuation.resume(returning: response.data)
+                        continuation.resume(returning: response.value)
                     }
                 }
-                if !preserveAcceptedResponseOnCancellation {
-                    try Task.checkCancellation()
-                }
-                return data
             } onCancel: {
                 operation.cancel()
             }
@@ -95,12 +77,13 @@ internal enum MSALNativeAuthMFAHttpRequest {
             return .transportFailure
         }
     }
+}
 
-    /// Installs the shared serializers, cancellation-compatible session and non-retrying error handler.
+internal enum MSALNativeAuthMFARequestConfigurator {
     static func configure(
         _ request: MSIDHttpRequest,
         urlRequest: URLRequest,
-        acceptsEmptyResponse: @escaping @Sendable (HTTPURLResponse) throws -> Bool
+        responseSerializer: MSIDResponseSerialization
     ) throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
@@ -122,14 +105,14 @@ internal enum MSALNativeAuthMFAHttpRequest {
         request.context = context
         request.urlRequest = urlRequest
         request.parameters = [:]
-        request.headers = [:]
+        // Core's default serializer replaces allHTTPHeaderFields from this dictionary at send time.
+        request.headers = urlRequest.allHTTPHeaderFields ?? [:]
         // OAuth telemetry's URL/query/body extraction is not suitable for SAS activation material.
         request.telemetry = nil
         request.retryCounter = 0
         request.requestTimeoutInterval = 30
         request.requestInterceptor = nil
-        request.requestSerializer = MSALNativeAuthMFARawRequestSerializer()
-        request.responseSerializer = MSALNativeAuthMFARawResponseSerializer(acceptsEmptyResponse: acceptsEmptyResponse)
+        request.responseSerializer = responseSerializer
         request.errorHandler = MSALNativeAuthMFAHttpErrorHandler()
     }
 }
@@ -198,43 +181,15 @@ private final class MSALNativeAuthMFAHttpOperation: @unchecked Sendable {
     }
 }
 
-private final class MSALNativeAuthMFARawRequestSerializer: NSObject, MSIDRequestSerialization {
-    func serialize(
-        with request: URLRequest, parameters: [AnyHashable: Any], headers: [AnyHashable: Any]
-    ) -> URLRequest {
-        // SAS has already encoded its SOAP/PFP body; Graph has already attached its authorization header.
-        request
-    }
-}
+/// Core logs the parsed object. Never interpolate XML, response bytes or credentials here.
+internal final class MSALNativeAuthMFAHttpResponse<Value: Sendable>: NSObject {
+    let value: Value
 
-/// Avoid exposing raw response bytes in CommonCore's parsed-response logging.
-private final class MSALNativeAuthMFAHttpResponse: NSObject {
-    let data: Data
-
-    init(data: Data) {
-        self.data = data
+    init(_ value: Value) {
+        self.value = value
     }
 
     override var description: String { "MFA HTTP response (body redacted)" }
-}
-
-private final class MSALNativeAuthMFARawResponseSerializer: NSObject, MSIDResponseSerialization {
-    private let acceptsEmptyResponse: @Sendable (HTTPURLResponse) throws -> Bool
-
-    init(acceptsEmptyResponse: @escaping @Sendable (HTTPURLResponse) throws -> Bool) {
-        self.acceptsEmptyResponse = acceptsEmptyResponse
-    }
-
-    func responseObject(for response: HTTPURLResponse?, data: Data?, context: MSIDRequestContext?) throws -> Any {
-        guard let response else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
-        if try acceptsEmptyResponse(response) { return MSALNativeAuthMFAHttpResponse(data: Data()) }
-        // CommonCore buffers first: this bounds parsing input, not download-time memory consumption.
-        guard response.expectedContentLength <= 1_048_576, (data?.count ?? 0) <= 1_048_576 else {
-            throw MSALNativeAuthMFAError.Reason.invalidResponse
-        }
-        guard let data else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
-        return MSALNativeAuthMFAHttpResponse(data: data)
-    }
 }
 
 private final class MSALNativeAuthMFAHttpErrorHandler: NSObject, MSIDHttpRequestErrorHandling {
