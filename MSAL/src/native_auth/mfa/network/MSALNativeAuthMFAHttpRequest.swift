@@ -127,6 +127,7 @@ internal enum MSALNativeAuthMFAHttpRequest {
         request.telemetry = nil
         request.retryCounter = 0
         request.requestTimeoutInterval = 30
+        request.requestInterceptor = nil
         request.requestSerializer = MSALNativeAuthMFARawRequestSerializer()
         request.responseSerializer = MSALNativeAuthMFARawResponseSerializer(acceptsEmptyResponse: acceptsEmptyResponse)
         request.errorHandler = MSALNativeAuthMFAHttpErrorHandler()
@@ -141,6 +142,8 @@ private final class MSALNativeAuthMFAHttpOperation: @unchecked Sendable {
     private let lock = NSLock()
     private var isCancelled = false
     private var hasCompleted = false
+    private var isStarting = false
+    private var invalidationRequested = false
 
     init(request: MSIDHttpRequest) {
         self.request = request
@@ -150,6 +153,7 @@ private final class MSALNativeAuthMFAHttpOperation: @unchecked Sendable {
     func start(completion: @escaping MSIDHttpRequestDidCompleteBlock) {
         lock.lock()
         let cancelled = isCancelled
+        if !cancelled { isStarting = true }
         lock.unlock()
         if cancelled {
             finish(response: nil, error: CancellationError(), completion: completion)
@@ -158,6 +162,13 @@ private final class MSALNativeAuthMFAHttpOperation: @unchecked Sendable {
         request.send { [weak self] response, error in
             self?.finish(response: response, error: error, completion: completion)
         }
+        // Without an interceptor, CommonCore creates and resumes the task before send returns.
+        // Cancellation must not invalidate its session during that window, including reentrant callbacks.
+        lock.lock()
+        isStarting = false
+        let invalidate = invalidationRequested
+        lock.unlock()
+        if invalidate { sessionManager.session.invalidateAndCancel() }
     }
 
     private func finish(response: Any?, error: Error?, completion: MSIDHttpRequestDidCompleteBlock) {
@@ -176,8 +187,14 @@ private final class MSALNativeAuthMFAHttpOperation: @unchecked Sendable {
     func cancel() {
         lock.lock()
         if !hasCompleted { isCancelled = true }
+        guard !invalidationRequested else {
+            lock.unlock()
+            return
+        }
+        invalidationRequested = true
+        let invalidate = !isStarting
         lock.unlock()
-        sessionManager.session.invalidateAndCancel()
+        if invalidate { sessionManager.session.invalidateAndCancel() }
     }
 }
 

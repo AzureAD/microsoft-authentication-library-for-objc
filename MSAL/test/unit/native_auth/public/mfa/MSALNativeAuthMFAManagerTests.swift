@@ -24,6 +24,7 @@
 
 import XCTest
 @testable import MSAL
+@_implementationOnly import MSAL_Private
 
 private func captureMFAOperationError<Value: Sendable>(
     _ operation: @Sendable () async throws -> Value
@@ -115,6 +116,242 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
         XCTAssertEqual(try MSALNativeAuthMFANotification.fields(payload), payload)
         XCTAssertEqual(try MSALNativeAuthMFANotification.fields(["data": payload]), payload)
+    }
+
+    @MainActor
+    func testGraphRequest_whenValid_shouldSendDeleteWithHeadersAndRejectReuse() async throws {
+        for status in [204, 404] {
+            let transport = MSALNativeAuthMFAURLSessionMock()
+            transport.state.withValue { $0.statusCode = status }
+            let request = try makeRealGraphRequest(transport: transport)
+            let token = try graphToken(request.tokenParameters, scheme: "bearer", scopes: ["UserAuthenticationMethod.ReadWrite"])
+
+            try await request.send(tokenResult: token)
+
+            let sent = try XCTUnwrap(transport.state.snapshot.requests.first)
+            XCTAssertEqual(transport.state.snapshot.requests.count, 1)
+            XCTAssertEqual(sent.httpMethod, "DELETE")
+            XCTAssertNil(sent.httpBody)
+            XCTAssertEqual(sent.url?.absoluteString,
+                           "https://graph.microsoft.com/v1.0/users/11111111-aaaa-bbbb-cccc-222222222222"
+                           + "/authentication/microsoftAuthenticatorMethods/registration-one")
+            XCTAssertEqual(sent.value(forHTTPHeaderField: "Authorization"), "Bearer unit-test-access-token")
+            XCTAssertEqual(sent.value(forHTTPHeaderField: "client-request-id"), request.tokenParameters.correlationId.uuidString)
+            XCTAssertEqual(transport.state.snapshot.events, ["creating", "created", "resumed", "invalidated"])
+            do {
+                try await request.send(tokenResult: token)
+                XCTFail("A Graph request must be single-use")
+            } catch {
+                XCTAssertEqual(error as? Failure, .operationInProgress)
+            }
+            XCTAssertEqual(transport.state.snapshot.requests.count, 1)
+        }
+    }
+
+    @MainActor
+    func testGraphRequest_whenTokenInvalid_shouldRejectBeforeHTTP() async throws {
+        let parameters = try makeRealGraphRequest(transport: MSALNativeAuthMFAURLSessionMock()).tokenParameters
+        let cases: [(MSALTokenProviderResult, Failure)] = [
+            (try graphToken(parameters, accessToken: ""), .invalidDeletionToken),
+            (try graphToken(parameters, accessToken: "token with-space"), .invalidDeletionToken),
+            (try graphToken(parameters, accessToken: "token\r\ninjection"), .invalidDeletionToken),
+            (try graphToken(parameters, accessToken: String(repeating: "x", count: 65_537)), .invalidDeletionToken),
+            (try graphToken(parameters, expires: nil), .invalidDeletionToken),
+            (try graphToken(parameters, expires: .distantPast), .invalidDeletionToken),
+            (try graphToken(parameters, scheme: "PoP"), .invalidDeletionToken),
+            (try graphToken(parameters, scopes: ["User.Read"]), .invalidDeletionToken),
+            (try graphToken(parameters, tenant: "wrong-tenant"), .deletionAccountMismatch),
+            (try graphToken(parameters, object: "wrong-object"), .deletionAccountMismatch),
+            (try graphToken(parameters, authority: "http://login.microsoftonline.com/tenant"), .deletionAccountMismatch),
+            (try graphToken(parameters, authority: "https://untrusted.example/tenant"), .deletionAccountMismatch)
+        ]
+        for (token, expected) in cases {
+            let transport = MSALNativeAuthMFAURLSessionMock()
+            let request = try makeRealGraphRequest(transport: transport)
+            do {
+                try await request.send(tokenResult: token)
+                XCTFail("Invalid metadata must not reach HTTP")
+            } catch {
+                XCTAssertEqual(error as? Failure, expected)
+            }
+            XCTAssertTrue(transport.state.snapshot.requests.isEmpty)
+            XCTAssertNil(request.urlRequest?.value(forHTTPHeaderField: "Authorization"))
+        }
+    }
+
+    @MainActor
+    func testGraphRequest_whenDestinationOrMethodMutated_shouldRejectBeforeHTTP() async throws {
+        for mutation in 0..<4 {
+            let transport = MSALNativeAuthMFAURLSessionMock()
+            let request = try makeRealGraphRequest(transport: transport)
+            let token = try graphToken(request.tokenParameters)
+            var urlRequest = try XCTUnwrap(request.urlRequest)
+            switch mutation {
+            case 0: urlRequest.url = try XCTUnwrap(URL(string: "https://untrusted.example/delete"))
+            case 1: urlRequest.url = try XCTUnwrap(URL(string: try XCTUnwrap(urlRequest.url).absoluteString + "?redirect=1"))
+            case 2: urlRequest.httpMethod = "POST"
+            default: urlRequest.httpBody = Data("unexpected".utf8)
+            }
+            request.urlRequest = urlRequest
+            do {
+                try await request.send(tokenResult: token)
+                XCTFail("Mutated requests must not reach HTTP")
+            } catch {
+                XCTAssertEqual(error as? Failure, mutation < 2 ? .untrustedEndpoint : .invalidResponse)
+            }
+            XCTAssertTrue(transport.state.snapshot.requests.isEmpty)
+        }
+    }
+
+    @MainActor
+    func testHttpStartup_whenCancelledBeforeTaskCreation_shouldDeferInvalidationUntilSendReturns() async throws {
+        let transport = MSALNativeAuthMFAURLSessionMock()
+        transport.state.withValue { $0.cancelBeforeTaskCreation = true }
+        let request = try makeRealGraphRequest(transport: transport)
+        let token = try graphToken(request.tokenParameters)
+        let operation = Task<Error?, Never> { @MainActor in
+            do {
+                try await request.send(tokenResult: token)
+                return nil
+            } catch {
+                return error
+            }
+        }
+
+        let error = await operation.value
+
+        XCTAssertTrue(error is CancellationError)
+        XCTAssertFalse(transport.state.snapshot.createdAfterInvalidation)
+        XCTAssertEqual(transport.state.snapshot.events, ["creating", "cancelled", "created", "resumed", "invalidated"])
+        XCTAssertEqual(transport.state.snapshot.requests.count, 1)
+    }
+
+    @MainActor
+    func testHttpStartup_whenAlreadyCancelled_shouldNotCreateTask() async throws {
+        let transport = MSALNativeAuthMFAURLSessionMock()
+        let request = try makeRealGraphRequest(transport: transport)
+        let token = try graphToken(request.tokenParameters)
+        let operation = Task<Error?, Never> { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                try await request.send(tokenResult: token)
+                return nil
+            } catch {
+                return error
+            }
+        }
+
+        let error = await operation.value
+
+        XCTAssertTrue(error is CancellationError)
+        XCTAssertTrue(transport.state.snapshot.requests.isEmpty)
+        XCTAssertEqual(transport.state.snapshot.events, ["invalidated"])
+        do {
+            try await request.send(tokenResult: token)
+            XCTFail("A cancelled request cannot reuse its invalidated session")
+        } catch {
+            XCTAssertEqual(error as? Failure, .operationInProgress)
+        }
+        XCTAssertTrue(transport.state.snapshot.requests.isEmpty)
+    }
+
+    @MainActor
+    private func makeRealGraphRequest(transport: MSALNativeAuthMFAURLSessionMock) throws -> MSALNativeAuthMFAGraphDeletionRequest {
+        var account = try XCTUnwrap(self.account)
+        account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let request = try MSALNativeAuthMFAGraphDeletionRequest(account: account)
+        request.sessionManager.session.invalidateAndCancel()
+        request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
+        return request
+    }
+
+    private func graphToken(
+        _ parameters: MSALTokenProviderParameters, accessToken: String = "unit-test-access-token",
+        expires: Date? = Date(timeIntervalSince1970: 4_000_000_000), scheme: String = "Bearer",
+        scopes: [String]? = nil, tenant: String? = nil, object: String? = nil, authority: String? = nil
+    ) throws -> MSALTokenProviderResult {
+        MSALTokenProviderResult(
+            accessToken: accessToken, expiresOn: expires, scopes: scopes ?? parameters.scopes,
+            tenantId: try tenant ?? XCTUnwrap(parameters.tenantId).uppercased(),
+            objectId: try object ?? XCTUnwrap(parameters.objectId).uppercased(),
+            authorityURL: try authority.map { try XCTUnwrap(URL(string: $0)) } ?? parameters.authorityURL,
+            authenticationScheme: scheme
+        )
+    }
+
+    func testXmlCodec_whenValidResponse_shouldReadNamespacedValuesAndCDATA() throws {
+        let xml = """
+        <s:Envelope xmlns:s="urn:soap"><s:Body><Response><result>Success</result>\
+        <detail><![CDATA[<challenge>&value]]></detail></Response></s:Body></s:Envelope>
+        """
+        let root = try MSALNativeAuthMFAXml.parse(Data(xml.utf8))
+        let response = try root.child("Body").child("Response")
+        XCTAssertEqual(root.name, "Envelope")
+        XCTAssertEqual(try response.value("result"), "Success")
+        XCTAssertEqual(try response.value("detail"), "<challenge>&value")
+        XCTAssertNil(try response.optionalValue("absent"))
+    }
+
+    func testXmlCodec_whenEncodingReservedCharacters_shouldRoundTripTextAndAttributes() throws {
+        let value = "quotes \"' <tag> & value"
+        let node = MSALNativeAuthMFAXml(
+            name: "response", attributes: ["id": value], children: [MSALNativeAuthMFAXml(name: "value", text: value)]
+        )
+        XCTAssertTrue(node.encoded.contains("&quot;&apos; &lt;tag&gt; &amp; value"))
+        let decoded = try MSALNativeAuthMFAXml.parse(Data(node.encoded.utf8))
+        XCTAssertEqual(decoded.attributes["id"], value)
+        XCTAssertEqual(try decoded.value("value"), value)
+    }
+
+    func testXmlCodec_whenMalformedOrEntityDeclared_shouldReject() {
+        let invalid = [
+            "", "<r>", "<r></other>", "<a/><b/>", "<r>&unknown;</r>",
+            "<!DOCTYPE r [<!ENTITY x 'expanded'>]><r>&x;</r>",
+            "<!DOCTYPE r SYSTEM 'https://untrusted.example/entity'><r/>",
+            "<!ENTITY x 'expanded'><r/>"
+        ].map { Data($0.utf8) } + [Data([0xFF, 0xFE, 0x00])]
+        for data in invalid {
+            XCTAssertThrowsError(try MSALNativeAuthMFAXml.parse(data)) {
+                XCTAssertEqual($0 as? Failure, .invalidResponse)
+            }
+        }
+    }
+
+    func testXmlCodec_whenChildDuplicatedOrNotScalar_shouldRejectLookup() throws {
+        let root = try MSALNativeAuthMFAXml.parse(Data("<r><v>one</v><v>two</v><nested><v/></nested></r>".utf8))
+        XCTAssertThrowsError(try root.child("v")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+        XCTAssertThrowsError(try root.value("v")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+        XCTAssertThrowsError(try root.optionalValue("v")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+        XCTAssertThrowsError(try root.value("nested")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+        XCTAssertThrowsError(try root.child("absent")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+    }
+
+    func testXmlCodec_whenSizeDepthOrElementCountAtBoundary_shouldEnforceLimits() throws {
+        for size in [1_048_575, 1_048_576, 1_048_577] {
+            let data = Data(("<r>" + String(repeating: "x", count: size - 7) + "</r>").utf8)
+            XCTAssertEqual(data.count, size)
+            if size <= 1_048_576 {
+                XCTAssertEqual(try MSALNativeAuthMFAXml.parse(data).text.utf8.count, size - 7)
+            } else {
+                XCTAssertThrowsError(try MSALNativeAuthMFAXml.parse(data)) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+            }
+        }
+        for depth in [31, 32, 33] {
+            let data = Data((String(repeating: "<n>", count: depth) + String(repeating: "</n>", count: depth)).utf8)
+            if depth <= 32 {
+                XCTAssertNoThrow(try MSALNativeAuthMFAXml.parse(data))
+            } else {
+                XCTAssertThrowsError(try MSALNativeAuthMFAXml.parse(data)) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+            }
+        }
+        for count in [4095, 4096, 4097] {
+            let data = Data(("<r>" + String(repeating: "<n/>", count: count - 1) + "</r>").utf8)
+            if count <= 4096 {
+                XCTAssertEqual(try MSALNativeAuthMFAXml.parse(data).children.count, count - 1)
+            } else {
+                XCTAssertThrowsError(try MSALNativeAuthMFAXml.parse(data)) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+            }
+        }
     }
 
     func testNotificationFields_whenScenarioAndRoutingMissingOrEmpty_shouldNotInferScenario() throws {

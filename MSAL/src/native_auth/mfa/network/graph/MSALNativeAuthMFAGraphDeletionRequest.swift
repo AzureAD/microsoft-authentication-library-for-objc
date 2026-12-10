@@ -84,7 +84,11 @@ internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
     ) async throws {
         guard !hasStarted else { throw Failure.operationInProgress }
         self.tokenResult = tokenResult
-        defer { self.tokenResult = nil }
+        defer {
+            // Even pre-dispatch cancellation consumes this request's session.
+            hasStarted = true
+            self.tokenResult = nil
+        }
         _ = try await MSALNativeAuthMFAHttpRequest.send(
             self, preserveAcceptedResponseOnCancellation: true, isolation: isolation
         )
