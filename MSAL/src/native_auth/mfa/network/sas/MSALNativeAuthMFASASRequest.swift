@@ -37,7 +37,6 @@ internal final class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
     init(endpoint: URL, envelope: MSALNativeAuthMFAXml, headers: [String: String], route: any MSALNativeAuthMFASASRoute) throws {
         var wire = URLRequest(url: endpoint)
         wire.httpMethod = "POST"
-        MSALNativeAuthMFARequestHeaders.apply(to: &wire)
         wire.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
         for (name, value) in headers { wire.setValue(value, forHTTPHeaderField: name) }
         wire.httpBody = Data(envelope.encoded.utf8)
@@ -47,7 +46,9 @@ internal final class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
     }
 
     func execute(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFAXml {
-        try await MSALNativeAuthMFAHttpRequest.send(self, returning: MSALNativeAuthMFAXml.self, isolation: isolation)
+        let response = try await MSALNativeAuthMFAHttpRequest.send(self, returning: MSALNativeAuthMFAHttpResponse<MSALNativeAuthMFAXml>.self,
+                                                                  isolation: isolation)
+        return response.value
     }
 }
 

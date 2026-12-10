@@ -110,7 +110,9 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
             request, urlRequest: URLRequest(url: url),
             responseSerializer: MSALNativeAuthMFAXmlResponseSerializer(MSALNativeAuthMFAEndpoint.SASRoute.phoneApp)
         )
-        return try await MSALNativeAuthMFAHttpRequest.send(request, returning: MSALNativeAuthMFAXml.self, isolation: isolation)
+        let response = try await MSALNativeAuthMFAHttpRequest.send(request, returning: MSALNativeAuthMFAHttpResponse<MSALNativeAuthMFAXml>.self,
+                                                                  isolation: isolation)
+        return response.value
     }
 }
 

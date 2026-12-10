@@ -142,7 +142,10 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(sent.httpBody, Data("<request>A&amp;B</request>".utf8))
         XCTAssertEqual(sent.value(forHTTPHeaderField: "Content-Type"), "text/xml; charset=utf-8")
         XCTAssertEqual(sent.value(forHTTPHeaderField: "x-ms-mac-action"), "GetDetails")
-        XCTAssertNotNil(sent.value(forHTTPHeaderField: "client-request-id"))
+        let correlationId = try XCTUnwrap(request.context?.correlationId())
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "client-request-id"), correlationId.uuidString)
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "AppName"), Bundle.main.bundleIdentifier)
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "AppVersion"), Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
         XCTAssertEqual(response.name, "result")
         XCTAssertEqual(response.text, "accepted")
     }
@@ -175,6 +178,16 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(sent.value(forHTTPHeaderField: "SOAPAction"), namespace + "/ActivateNew")
         XCTAssertNil(sent.value(forHTTPHeaderField: "x-ms-mac-action"))
         XCTAssertEqual(try response.child("Body").name, "Body")
+    }
+
+    func testGraphDeletionSerializer_returnsConfirmedHTTPStatus() throws {
+        let url = try XCTUnwrap(URL(string: "https://graph.microsoft.com"))
+        let serializer = MSALNativeAuthMFAGraphDeletionSerializer()
+        for status in [204, 404] {
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+            let result = try serializer.responseObject(for: response, data: nil, context: nil)
+            XCTAssertEqual(result as? Int, status)
+        }
     }
 
     @MainActor
