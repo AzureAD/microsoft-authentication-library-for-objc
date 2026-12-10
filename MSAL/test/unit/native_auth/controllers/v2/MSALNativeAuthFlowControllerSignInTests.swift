@@ -2453,6 +2453,43 @@ final class MSALNativeAuthFlowControllerSignInTests: MSALNativeAuthTestCase {
         }
     }
 
+    func test_submitPassword_whenRawIdTokenIsMalformed_shouldReturnTerminalMismatch() async {
+        sut = MSALNativeAuthFlowController(
+            config: MSALNativeAuthConfigStubs.configuration,
+            requestProvider: requestProviderMock,
+            responseParser: MSALNativeAuthV2ResponseParser(),
+            cacheAccessor: cacheAccessorMock,
+            resultFactory: resultFactoryMock
+        )
+        requestProviderMock.submitPasswordResponseJSON = [
+            "state": "continue", "continuationToken": "ct-complete",
+            "_links": ["continue": ["href": "https://contoso.com/authorize-challenge?dc=server"]]
+        ]
+        requestProviderMock.authorizeChallengeContinueResponseJSON = ["code": "auth-code"]
+        let malformedTokens: [Any] = ["", " \t\n", NSNull(), 123, true, [], ["value": "token"]]
+        for idToken in malformedTokens {
+            var json = MSALNativeAuthV2RequestProviderMock.successfulTokenResponseJson
+            json["id_token"] = idToken
+            requestProviderMock.tokenResponseJSON = json
+            let state = makeSignInState(
+                links: [.verify: URL(string: "https://contoso.com/password/verify")!],
+                claimsRequestJson: MSALNativeAuthTokenResponseFixtures.targetClaims
+            )
+            let requestCount = requestProviderMock.requests.count
+            let response = await sut.submitPassword("password", state: state)
+            guard case .error(let error) = response.result else { return XCTFail("Expected terminal target mismatch") }
+            XCTAssertTrue(error.isGeneralError)
+            XCTAssertFalse(error.isBrowserRequired)
+            XCTAssertEqual(error.underlyingError?.domain, MSALErrorDomain)
+            XCTAssertEqual(error.underlyingError?.userInfo[MSALInternalErrorCodeKey] as? Int,
+                           MSALInternalError.internalErrorAgeAssuranceTargetMismatch.rawValue)
+            XCTAssertEqual(error.correlationId, state.continuation.correlationId)
+            XCTAssertEqual(requestProviderMock.requests.count - requestCount, 3)
+            XCTAssertEqual(cacheAccessorMock.clearCallCount, 0)
+            XCTAssertEqual(cacheAccessorMock.saveCallCount, 0)
+        }
+    }
+
     func test_submitPassword_whenTokenExchangeReturnsMFARequired_returnsGeneralError() async {
         requestProviderMock.mockRequest()
         parserMock.interactionResponses = [

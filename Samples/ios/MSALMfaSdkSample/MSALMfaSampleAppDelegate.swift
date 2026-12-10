@@ -42,7 +42,7 @@ final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNot
 
     override convenience init()
     {
-        self.init(sdk: MSALNativeAuthMFAManager())
+        self.init(sdk: .shared)
     }
 
     init(sdk: MSALNativeAuthMFAManager)
@@ -120,27 +120,7 @@ final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNot
     @discardableResult
     private func process(_ payload: [AnyHashable: Any]) async -> Bool
     {
-        guard !Task.isCancelled else { return false }
-        let revision = model.registrationRevision
-        do
-        {
-            let sessions = try await sdk.handlePushNotification(payload: payload)
-            guard !Task.isCancelled else { return false }
-            guard model.registrationRevision == revision else { return true }
-            model.receivePushSessions(sessions)
-            return true
-        }
-        catch is CancellationError
-        {
-            return false
-        }
-        catch
-        {
-            guard !Task.isCancelled else { return false }
-            guard model.registrationRevision == revision else { return true }
-            model.reportPushFailure()
-            return false
-        }
+        await model.processPush(payload)
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data)
