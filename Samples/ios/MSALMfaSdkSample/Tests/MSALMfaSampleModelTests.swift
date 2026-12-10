@@ -449,7 +449,7 @@ final class MSALMfaSampleModelTests: XCTestCase
             registerForPush: { .init(deviceToken: Data([1]), environment: .sandbox) },
             loadChallenges: loadChallenges,
             handlePush: handlePush,
-            respond: { _, _, _ in .denied },
+            respond: { _, _, _, _ in .denied },
             activate: activate ?? { _ in confirmed },
             loadRegistrations: loadRegistrations,
             deleteRegistration: deleteRegistration

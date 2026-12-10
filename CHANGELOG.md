@@ -1,4 +1,5 @@
 #TBD
+* Add experimental session-bound, host-owned App Lock verification for local and SAS-required approval, truthful legacy SAS evidence, and an opt-in sample biometric/passcode toggle. Defer sample push-token synchronization until active and APNs-registered without cancelling in-flight validation.
 * Implement the concrete legacy SAS client for experimental MFA enrollment, V2 push-token validation, pending-request discovery, enhanced-push challenges, and approval/denial. Validate service endpoints and XML responses, cache endpoint discovery in memory, and use global activated/previous tokens for legacy polling.
 * Share SAS activation/validation XML parsing across clients. Require activation identity and a nonempty validation account name, preserve optional activation routing metadata, and accept absent or empty deprecated group keys in legacy enrollment and discovery.
 * Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.

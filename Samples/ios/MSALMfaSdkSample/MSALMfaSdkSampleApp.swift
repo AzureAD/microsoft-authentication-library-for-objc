@@ -46,6 +46,7 @@ struct MSALMfaSdkSampleApp: App
                 .task(id: scenePhase)
                 {
                     appDelegate.model.setApplicationActive(scenePhase == .active)
+                    appDelegate.pushRegistration.readinessDidChange()
                     guard scenePhase == .active else { return }
                     await appDelegate.model.restoreRegistrations()
                     await appDelegate.pushRegistration.refreshIfAuthorized()
