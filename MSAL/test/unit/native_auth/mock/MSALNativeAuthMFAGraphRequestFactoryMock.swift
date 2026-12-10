@@ -54,9 +54,13 @@ final class MSALNativeAuthMFAGraphRequestFactoryMock: Sendable {
                 )
             }
         }
-        return MSALNativeAuthMFAGraphDeletionOperation(tokenParameters: state.snapshot.parameters) { [self] token in
-            state.withValue { $0.tokens.append(token) }
-            return MSALNativeAuthMFAGraphDeletionRequestMock(factory: self)
+        return MSALNativeAuthMFAGraphDeletionOperation(tokenParameters: state.snapshot.parameters) { [self] token, _ in
+            let snapshot = state.withValue {
+                $0.tokens.append(token)
+                return $0
+            }
+            try await snapshot.onSend?()
+            try mfaMockResult(snapshot.result, operation: "Graph deletion")
         }
     }
 }

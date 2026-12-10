@@ -30,9 +30,10 @@ import Foundation
 /// Acquires a delegated token and submits the Graph DELETE after the manager rechecks the registration.
 internal final class MSALNativeAuthMFAGraphDeletionOperation {
     private typealias Failure = MSALNativeAuthMFAError.Reason
-    typealias Builder = (URL, MSALTokenProviderParameters, MSALTokenProviderResult) throws -> any MSALNativeAuthMFAGraphDeleting
+    typealias Builder = (URL, MSALTokenProviderParameters, MSALTokenProviderResult) throws -> MSALNativeAuthMFAGraphDeletionRequest
+    typealias Submit = (MSALTokenProviderResult, isolated (any Actor)?) async throws -> Void
     let tokenParameters: MSALTokenProviderParameters
-    private let makeRequest: (MSALTokenProviderResult) throws -> any MSALNativeAuthMFAGraphDeleting
+    private let submit: Submit
     private var hasStarted = false
 
     convenience init(account: MSALNativeAuthMFAAccountRecord, build: @escaping Builder = {
@@ -57,15 +58,15 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
             "https://graph.microsoft.com/v1.0/users/\(account.objectId)/authentication/microsoftAuthenticatorMethods/\(account.phoneAppDetailId)"
         ) else { throw Failure.invalidResponse }
         try MSALNativeAuthMFAEndpoint.validateGraphDeletion(endpoint)
-        self.init(tokenParameters: tokenParameters) { token in try build(endpoint, tokenParameters, token) }
+        self.init(tokenParameters: tokenParameters) { token, isolation in
+            let request = try build(endpoint, tokenParameters, token)
+            try await request.execute(isolation: isolation)
+        }
     }
 
-    init(
-        tokenParameters: MSALTokenProviderParameters,
-        makeRequest: @escaping (MSALTokenProviderResult) throws -> any MSALNativeAuthMFAGraphDeleting
-    ) {
+    init(tokenParameters: MSALTokenProviderParameters, submit: @escaping Submit) {
         self.tokenParameters = tokenParameters
-        self.makeRequest = makeRequest
+        self.submit = submit
     }
 
     func execute(
@@ -84,7 +85,6 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
         }
         try Task.checkCancellation()
         try beforeSubmission()
-        let request = try makeRequest(token)
-        try await request.execute(isolation: isolation)
+        try await submit(token, isolation)
     }
 }

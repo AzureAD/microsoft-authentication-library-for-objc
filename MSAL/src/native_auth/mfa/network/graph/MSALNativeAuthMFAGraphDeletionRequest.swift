@@ -28,7 +28,7 @@
 import Foundation
 @_implementationOnly import MSAL_Private
 
-internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest, MSALNativeAuthMFAGraphDeleting {
+internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
     convenience init(endpoint: URL, parameters: MSALTokenProviderParameters, token: MSALTokenProviderResult) throws {

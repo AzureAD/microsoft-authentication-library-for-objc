@@ -26,20 +26,6 @@ import Foundation
 @testable import MSAL
 @_implementationOnly import MSAL_Private
 
-final class MSALNativeAuthMFAGraphDeletionRequestMock: MSALNativeAuthMFAGraphDeleting {
-    private let factory: MSALNativeAuthMFAGraphRequestFactoryMock
-
-    init(factory: MSALNativeAuthMFAGraphRequestFactoryMock) {
-        self.factory = factory
-    }
-
-    func execute(isolation: isolated (any Actor)?) async throws {
-        let snapshot = factory.state.snapshot
-        try await snapshot.onSend?()
-        try mfaMockResult(snapshot.result, operation: "Graph deletion")
-    }
-}
-
 // Replaces only HTTP delivery: the real serializers, error handler, async bridge and cancellation arbiter still run.
 final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
     enum CancellationOrder: Sendable, Equatable {
