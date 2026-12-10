@@ -445,15 +445,17 @@ public actor MSALNativeAuthMFAManager {
     ) async throws -> Value {
         let correlationId = UUID()
 
-        return try await OperationContext.$correlationId.withValue(correlationId) {
-            do {
-                return try await operation(self)
-            } catch let error as MSALNativeAuthMFATokenProviderError {
-                throw error.underlying
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
+        return try await MSALNativeAuthMFARequestContext.$correlationId.withValue(correlationId) {
+            try await OperationContext.$correlationId.withValue(correlationId) {
+                do {
+                    return try await operation(self)
+                } catch let error as MSALNativeAuthMFATokenProviderError {
+                    throw error.underlying
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
+                }
             }
         }
     }
