@@ -34,6 +34,68 @@
 #import "NSDictionary+MSIDExtensions.h"
 #import "NSString+MSIDExtensions.h"
 
+@interface MSALTestAppDPoPResponseDelegate : NSObject <NSURLSessionDataDelegate>
+@property (nonatomic, copy) void (^completion)(NSURLResponse *, NSError *);
+- (instancetype)initWithCompletion:(void (^)(NSURLResponse *, NSError *))completion;
+- (void)completeWithResponse:(NSURLResponse *)response error:(NSError *)error;
+@end
+
+@implementation MSALTestAppDPoPResponseDelegate
+
+- (instancetype)initWithCompletion:(void (^)(NSURLResponse *, NSError *))completion
+{
+    self = [super init];
+    if (self)
+    {
+        _completion = [completion copy];
+    }
+    return self;
+}
+
+- (void)completeWithResponse:(NSURLResponse *)response error:(NSError *)error
+{
+    void (^completion)(NSURLResponse *, NSError *) = nil;
+    @synchronized(self)
+    {
+        completion = self.completion;
+        self.completion = nil;
+    }
+    if (completion)
+    {
+        completion(response, error);
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session
+          dataTask:(__unused NSURLSessionDataTask *)dataTask
+ didReceiveResponse:(NSURLResponse *)response
+ completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler
+{
+    // Validation observes headers only; cancel before downloading a resource body.
+    completionHandler(NSURLSessionResponseCancel);
+    [self completeWithResponse:response error:nil];
+    [session finishTasksAndInvalidate];
+}
+
+- (void)URLSession:(NSURLSession *)session
+              task:(__unused NSURLSessionTask *)task
+ didCompleteWithError:(NSError *)error
+{
+    [self completeWithResponse:nil error:error];
+    [session finishTasksAndInvalidate];
+}
+
+- (void)URLSession:(__unused NSURLSession *)session
+              task:(__unused NSURLSessionTask *)task
+ willPerformHTTPRedirection:(__unused NSHTTPURLResponse *)response
+        newRequest:(__unused NSURLRequest *)request
+ completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler
+{
+    completionHandler(nil);
+}
+
+@end
+
 @interface MSALTestAppDPoPResourceResult ()
 @property (nonatomic, readwrite, copy) NSString *caseName;
 @property (nonatomic, readwrite) MSALTestAppDPoPResourceVerdict verdict;
@@ -317,19 +379,15 @@
     configuration.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     configuration.timeoutIntervalForRequest = 30;
     configuration.timeoutIntervalForResource = 60;
+    MSALTestAppDPoPResponseDelegate *delegate = [[MSALTestAppDPoPResponseDelegate alloc] initWithCompletion:completion];
     NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
-                                                         delegate:self
+                                                         delegate:delegate
                                                     delegateQueue:nil];
-    NSURLSessionDataTask *task = [session dataTaskWithRequest:request
-                                                             completionHandler:^(__unused NSData *data, NSURLResponse *response, NSError *requestError)
-    {
-        [session finishTasksAndInvalidate];
-        completion(response, requestError);
-    }];
+    NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
     if (!task)
     {
         [session finishTasksAndInvalidate];
-        completion(nil, [self resourceError:@"Could not start the resource request."]);
+        [delegate completeWithResponse:nil error:[self resourceError:@"Could not start the resource request."]];
         return;
     }
     [task resume];
@@ -617,16 +675,6 @@
                           labels[result.verdict], (long)result.statusCode, (unsigned long)result.attempts, result.detail]];
     }
     return [lines componentsJoinedByString:@"\n"];
-}
-
-- (void)URLSession:(__unused NSURLSession *)session
-              task:(__unused NSURLSessionTask *)task
- willPerformHTTPRedirection:(__unused NSHTTPURLResponse *)response
-        newRequest:(__unused NSURLRequest *)request
- completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler
-{
-    // Never forward the AT or proof to a redirect target.
-    completionHandler(nil);
 }
 
 @end

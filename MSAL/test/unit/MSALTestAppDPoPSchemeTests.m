@@ -55,6 +55,10 @@
 #import "MSIDAccountCredentialCache.h"
 #endif
 
+@interface MSALTestAppDPoPResponseDelegate : NSObject <NSURLSessionDataDelegate>
+- (instancetype)initWithCompletion:(void (^)(NSURLResponse *, NSError *))completion;
+@end
+
 @interface MSALTestUncopyableDPoPScheme : MSALAuthenticationSchemeBearer
 @end
 
@@ -958,14 +962,15 @@
 
 - (void)testValidateResource_whenRedirectedOrResponseOriginChanges_shouldNeverForwardCredentialsOrNonce
 {
-    MSALTestAppDPoPFixtureScheme *scheme = [self preparedSchemeForBinding:NO];
+    MSALTestAppDPoPResponseDelegate *delegate = [[MSALTestAppDPoPResponseDelegate alloc]
+        initWithCompletion:^(__unused NSURLResponse *response, __unused NSError *error) {}];
     NSURLRequest *redirectRequest = [NSURLRequest requestWithURL:[NSURL URLWithString:@"https://other.invalid"]];
     MSIDTestURLResponse *redirect = [self responseWithStatus:302 headers:@{@"Location": @"https://other.invalid",
                                                                          @"DPoP-Nonce": @"redirect-nonce"}];
-    MSIDTestURLSession *session = [[MSIDTestURLSession alloc] initWithDelegate:scheme delegateQueue:nil];
-    MSIDTestURLSessionDataTask *task = [[MSIDTestURLSessionDataTask alloc] initWithRequest:redirectRequest delegate:scheme session:session];
+    MSIDTestURLSession *session = [[MSIDTestURLSession alloc] initWithDelegate:delegate delegateQueue:nil];
+    MSIDTestURLSessionDataTask *task = [[MSIDTestURLSessionDataTask alloc] initWithRequest:redirectRequest delegate:delegate session:session];
     __block NSUInteger redirectCompletionCount = 0;
-    [scheme URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+    [delegate URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
  willPerformHTTPRedirection:(NSHTTPURLResponse *)redirect->_response newRequest:redirectRequest
      completionHandler:^(NSURLRequest *request)
     {
@@ -989,6 +994,59 @@
         XCTAssertEqual(completionCount, 1U);
         XCTAssertEqual(attempt.requests.count, 1U);
     }
+
+}
+
+- (void)testResourceTransport_whenHeadersArrive_shouldCancelBodyAndCompleteBeforeCancellationExactlyOnce
+{
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://example.invalid/stream"]
+                                                            statusCode:200 HTTPVersion:@"HTTP/1.1"
+                                                          headerFields:@{@"Content-Length": @"4294967296"}];
+    __block NSUInteger completions = 0;
+    MSALTestAppDPoPResponseDelegate *delegate = [[MSALTestAppDPoPResponseDelegate alloc]
+        initWithCompletion:^(NSURLResponse *observed, NSError *error)
+    {
+        completions++;
+        XCTAssertEqual(observed, response);
+        XCTAssertNil(error);
+    }];
+    MSIDTestURLSession *session = [[MSIDTestURLSession alloc] initWithDelegate:delegate delegateQueue:nil];
+    MSIDTestURLSessionDataTask *task = [[MSIDTestURLSessionDataTask alloc]
+        initWithRequest:[NSURLRequest requestWithURL:response.URL] delegate:delegate session:session];
+    __block NSUInteger dispositions = 0;
+    [delegate URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:response
+       completionHandler:^(NSURLSessionResponseDisposition disposition)
+    {
+        dispositions++;
+        XCTAssertEqual(disposition, NSURLSessionResponseCancel);
+    }];
+    XCTAssertEqual(dispositions, 1U);
+    XCTAssertEqual(completions, 1U);
+    [delegate URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+        didCompleteWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]];
+    XCTAssertEqual(completions, 1U);
+    XCTAssertNil(session.delegate);
+}
+
+- (void)testResourceTransport_whenFailurePrecedesHeaders_shouldPreserveOneFailureAndInvalidateSession
+{
+    NSError *failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil];
+    __block NSUInteger completions = 0;
+    MSALTestAppDPoPResponseDelegate *delegate = [[MSALTestAppDPoPResponseDelegate alloc]
+        initWithCompletion:^(NSURLResponse *response, NSError *error)
+    {
+        completions++;
+        XCTAssertNil(response);
+        XCTAssertEqualObjects(error, failure);
+    }];
+    MSIDTestURLSession *session = [[MSIDTestURLSession alloc] initWithDelegate:delegate delegateQueue:nil];
+    MSIDTestURLSessionDataTask *task = [[MSIDTestURLSessionDataTask alloc]
+        initWithRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://example.invalid/stream"]]
+        delegate:delegate session:session];
+    [delegate URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:failure];
+    [delegate URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:failure];
+    XCTAssertEqual(completions, 1U);
+    XCTAssertNil(session.delegate);
 }
 
 @end

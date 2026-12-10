@@ -46,7 +46,7 @@ typedef NS_ENUM(NSInteger, MSALTestAppDPoPResourceVerdict)
 @end
 
 // Test-app validation only; not a public MSAL proof-generation API.
-@interface MSALTestAppDPoPScheme : NSObject <MSALAuthenticationSchemeProtocol, MSALAuthenticationSchemeProtocolInternal, NSCopying, NSURLSessionTaskDelegate>
+@interface MSALTestAppDPoPScheme : NSObject <MSALAuthenticationSchemeProtocol, MSALAuthenticationSchemeProtocolInternal, NSCopying>
 
 @property (nonatomic, readonly) MSALAuthScheme scheme;
 @property (nonatomic, readonly) NSString *authenticationScheme;

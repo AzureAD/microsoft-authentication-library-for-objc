@@ -1,5 +1,6 @@
 #TBD
 
+* Observe DPoP test-resource headers without buffering response bodies, retaining bounded retry and redirect handling.
 * Keep pending DPoP resource-validation results from appending to replaced test-app output.
 * Reject authentication-scheme construction failures consistently in silent and interactive token acquisition.
 * Update IdentityCore to preserve caller-key DPoP Broker cache isolation and return interaction-required when silent acquisition needs an interactive Broker route.
