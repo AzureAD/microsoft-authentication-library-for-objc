@@ -28,21 +28,13 @@ import Foundation
 
 final class MSALNativeAuthMFAGraphDeletionRequestMock: MSALNativeAuthMFAGraphDeleting {
     private let factory: MSALNativeAuthMFAGraphRequestFactoryMock
-    let tokenParameters: MSALTokenProviderParameters
 
     init(factory: MSALNativeAuthMFAGraphRequestFactoryMock) {
         self.factory = factory
-        tokenParameters = factory.state.snapshot.parameters
     }
 
-    func send(
-        tokenResult: MSALTokenProviderResult,
-        isolation: isolated (any Actor)? = #isolation
-    ) async throws {
-        let snapshot = factory.state.withValue { value in
-            value.tokens.append(tokenResult)
-            return value
-        }
+    func execute(isolation: isolated (any Actor)?) async throws {
+        let snapshot = factory.state.snapshot
         try await snapshot.onSend?()
         try mfaMockResult(snapshot.result, operation: "Graph deletion")
     }
@@ -119,9 +111,11 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
 final class MSALNativeAuthMFASerializedGraphRequestMock: MSALNativeAuthMFAGraphDeletionRequest {
     private let completion: MSALNativeAuthMFAHttpCompletionMock
 
-    init(_ wire: URLRequest, endpoint: URL, parameters: MSALTokenProviderParameters, token: MSALTokenProviderResult,
+    init(endpoint: URL, parameters: MSALTokenProviderParameters, token: MSALTokenProviderResult,
          completion: MSALNativeAuthMFAHttpCompletionMock) throws {
         self.completion = completion
+        var wire = URLRequest(url: endpoint)
+        wire.httpMethod = "DELETE"
         try super.init(wire, endpoint: endpoint, parameters: parameters, token: token)
     }
 

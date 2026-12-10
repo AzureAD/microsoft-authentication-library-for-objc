@@ -26,6 +26,5 @@
 // ------------------------------------------------------------------------------
 
 internal protocol MSALNativeAuthMFAGraphDeleting {
-    var tokenParameters: MSALTokenProviderParameters { get }
-    func send(tokenResult: MSALTokenProviderResult, isolation: isolated (any Actor)?) async throws
+    func execute(isolation: isolated (any Actor)?) async throws
 }

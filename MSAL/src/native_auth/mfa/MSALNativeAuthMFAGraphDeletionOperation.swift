@@ -27,16 +27,17 @@
 
 import Foundation
 
-/// Retains the validated destination while the manager acquires the token and rechecks the registration.
-internal final class MSALNativeAuthMFAGraphDeletionOperation: MSALNativeAuthMFAGraphDeleting {
+/// Acquires a delegated token and submits the Graph DELETE after the manager rechecks the registration.
+internal final class MSALNativeAuthMFAGraphDeletionOperation {
     private typealias Failure = MSALNativeAuthMFAError.Reason
-    typealias Builder = (URLRequest, URL, MSALTokenProviderParameters, MSALTokenProviderResult) throws -> MSALNativeAuthMFAGraphDeletionRequest
+    typealias Builder = (URL, MSALTokenProviderParameters, MSALTokenProviderResult) throws -> any MSALNativeAuthMFAGraphDeleting
     let tokenParameters: MSALTokenProviderParameters
-    private let endpoint: URL
-    private let build: Builder
+    private let makeRequest: (MSALTokenProviderResult) throws -> any MSALNativeAuthMFAGraphDeleting
     private var hasStarted = false
 
-    init(account: MSALNativeAuthMFAAccountRecord, build: @escaping Builder = MSALNativeAuthMFAGraphDeletionRequest.init) throws {
+    convenience init(account: MSALNativeAuthMFAAccountRecord, build: @escaping Builder = {
+        try MSALNativeAuthMFAGraphDeletionRequest(endpoint: $0, parameters: $1, token: $2)
+    }) throws {
         guard let host = account.endpoint.host?.lowercased(),
               host.hasSuffix(".microsoft.com") || host.hasSuffix(".phonefactor.net") else {
             throw Failure.unsupportedDeletionCloud
@@ -45,7 +46,7 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation: MSALNativeAuthMFAG
               let authority = URL(string: "https://login.microsoftonline.com/" + account.tenantId) else {
             throw Failure.invalidResponse
         }
-        tokenParameters = MSALTokenProviderParameters(
+        let tokenParameters = MSALTokenProviderParameters(
             authorityURL: authority,
             scopes: ["https://graph.microsoft.com/UserAuthenticationMethod.ReadWrite"],
             claimsRequestJSON: #"{"access_token":{"amr":{"essential":true,"values":["ngcmfa"]}}}"#,
@@ -56,21 +57,34 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation: MSALNativeAuthMFAG
             "https://graph.microsoft.com/v1.0/users/\(account.objectId)/authentication/microsoftAuthenticatorMethods/\(account.phoneAppDetailId)"
         ) else { throw Failure.invalidResponse }
         try MSALNativeAuthMFAEndpoint.validateGraphDeletion(endpoint)
-        self.endpoint = endpoint
-        self.build = build
+        self.init(tokenParameters: tokenParameters) { token in try build(endpoint, tokenParameters, token) }
     }
 
-    /// Keeps the mutable request on the manager's actor while the shared executor bridges the callback API.
-    func send(
-        tokenResult: MSALTokenProviderResult,
-        isolation: isolated (any Actor)? = #isolation
+    init(
+        tokenParameters: MSALTokenProviderParameters,
+        makeRequest: @escaping (MSALTokenProviderResult) throws -> any MSALNativeAuthMFAGraphDeleting
+    ) {
+        self.tokenParameters = tokenParameters
+        self.makeRequest = makeRequest
+    }
+
+    func execute(
+        tokenProvider: any MSALTokenProvider,
+        isolation: isolated (any Actor)? = #isolation,
+        beforeSubmission: () throws -> Void
     ) async throws {
         guard !hasStarted else { throw Failure.operationInProgress }
         hasStarted = true
         try Task.checkCancellation()
-        var wire = URLRequest(url: endpoint)
-        wire.httpMethod = "DELETE"
-        let request = try build(wire, endpoint, tokenParameters, tokenResult)
-        _ = try await MSALNativeAuthMFAHttpRequest.send(request, returning: Int.self, isolation: isolation)
+        let token: MSALTokenProviderResult
+        do {
+            token = try await tokenProvider.getAccessToken(parameters: tokenParameters)
+        } catch {
+            throw MSALNativeAuthMFATokenProviderError(underlying: error)
+        }
+        try Task.checkCancellation()
+        try beforeSubmission()
+        let request = try makeRequest(token)
+        try await request.execute(isolation: isolation)
     }
 }

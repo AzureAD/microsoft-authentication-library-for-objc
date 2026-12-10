@@ -5996,6 +5996,7 @@
 				FAA000000000000000000301 /* state_storage */,
 				FA9000000000000000000301 /* network */,
 				FA6000000000000000000022 /* MSALNativeAuthMFAError+Internal.swift */,
+				1DEAF9A2AACC482E887B2163 /* MSALNativeAuthMFAGraphDeletionOperation.swift */,
 			);
 			path = mfa;
 			sourceTree = "<group>";
@@ -6027,7 +6028,6 @@
 			children = (
 				FAB000000000000000000102 /* MSALNativeAuthMFAGraphDeletionRequest.swift */,
 				AD51778662FA47259D0B0C9F /* MSALNativeAuthMFAGraphDeleting.swift */,
-				1DEAF9A2AACC482E887B2163 /* MSALNativeAuthMFAGraphDeletionOperation.swift */,
 				BDF4369D65554DA18F45FBF0 /* MSALNativeAuthMFAGraphDeletionSerializer.swift */,
 			);
 			path = graph;

@@ -28,8 +28,14 @@
 import Foundation
 @_implementationOnly import MSAL_Private
 
-internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
+internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest, MSALNativeAuthMFAGraphDeleting {
     private typealias Failure = MSALNativeAuthMFAError.Reason
+
+    convenience init(endpoint: URL, parameters: MSALTokenProviderParameters, token: MSALTokenProviderResult) throws {
+        var wire = URLRequest(url: endpoint)
+        wire.httpMethod = "DELETE"
+        try self.init(wire, endpoint: endpoint, parameters: parameters, token: token)
+    }
 
     init(_ wire: URLRequest, endpoint: URL, parameters: MSALTokenProviderParameters, token: MSALTokenProviderResult) throws {
         try Self.validateToken(token, parameters: parameters)
@@ -42,6 +48,10 @@ internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
         try MSALNativeAuthMFARequestConfigurator.configure(
             self, urlRequest: wire, correlationId: parameters.correlationId, responseSerializer: MSALNativeAuthMFAGraphDeletionSerializer()
         )
+    }
+
+    func execute(isolation: isolated (any Actor)?) async throws {
+        _ = try await MSALNativeAuthMFAHttpRequest.send(self, returning: Int.self, isolation: isolation)
     }
 
     private static func validateToken(_ result: MSALTokenProviderResult, parameters: MSALTokenProviderParameters) throws {

@@ -2,12 +2,13 @@
 
 `deleteAuthMethod(registrationId:tokenProvider:)` orchestrates remote deletion before removing SDK-owned local account state. The host supplies an `MSALTokenProvider`; the manager does not store its returned OAuth token with MFA credentials.
 
-This layer implements the manager workflow, concrete Graph deletion and Keychain persistence. `MSALNativeAuthMFAGraphDeletionOperation` prepares commercial-cloud token requirements and a validated Graph destination. Only after token acquisition and the manager's registration checks does it construct the authorized `MSALNativeAuthMFAGraphDeletionRequest`. CommonCore serializes and sends that request.
+The [MFA deletion operation](../MSALNativeAuthMFAGraphDeletionOperation.swift) acquires a delegated token from the host provider. After the manager rechecks the registration, the operation constructs and executes the authorized `MSALNativeAuthMFAGraphDeletionRequest`. CommonCore serializes and sends the DELETE; the manager handles local cleanup.
 
 ```mermaid
 sequenceDiagram
     participant App
     participant SDK as MFA Manager
+    participant Op as MFA deletion operation
     participant Provider as Host token provider
     participant Request as Graph deletion request
     participant Graph as Microsoft Graph
@@ -19,18 +20,21 @@ sequenceDiagram
     alt Remote deletion already confirmed on this manager
         Note over SDK,Request: Retry local cleanup without token acquisition or send
     else Remote deletion not yet confirmed
-        SDK->>Request: Create request with tokenParameters
+        SDK->>Op: Prepare destination and token parameters
         SDK->>SDK: Capture registration generation and reserve deletion
-        SDK->>Provider: getAccessToken(parameters: request.tokenParameters)
-        Provider-->>SDK: Token result
-        SDK->>SDK: Check cancellation, validation/token-update guards and target decision reservations
-        SDK->>SDK: Recheck registration generation and mark deletion submitting
-        SDK->>Request: send(tokenResult:)
+        SDK->>Op: Execute with host token provider
+        Op->>Provider: getAccessToken(parameters:)
+        Provider-->>Op: Token result
+        Op->>Op: Check cancellation
+        Op->>SDK: Recheck conflicting operations and registration generation
+        SDK-->>Op: Mark deletion submitting
+        Op->>Request: Construct authorized request and execute
         Request->>Request: Validate token metadata and destination
         Request->>Graph: DELETE selected authentication method
         Graph-->>Request: HTTP 204 or 404
         Request->>Request: Validate status and arbitrate callback against cancellation
-        Request-->>SDK: Return successfully (accepted response won arbitration)
+        Request-->>Op: Confirm deletion
+        Op-->>SDK: Return successfully
         SDK->>SDK: Remember remote deletion and change registration generation
     end
     SDK->>SDK: Remove sessions for the registration
@@ -46,7 +50,7 @@ sequenceDiagram
     end
 ```
 
-The main sequence assumes successful prerequisites and an accepted Graph response. The request supplies delegated `UserAuthenticationMethod.ReadWrite` scope and essential `ngcmfa` claims requirements. Before sending, it validates tenant/object ID, HTTPS authority host, nonempty bounded token text without whitespace/control characters, expiry, Bearer scheme, delegated scope and the Graph destination. A login hint is not identity proof. Only HTTP 204 or 404 confirms deletion; other responses fail without removing local credentials. The request uses shared HTTP execution without automatic retries or redirects.
+The operation requests the delegated `UserAuthenticationMethod.ReadWrite` scope and essential `ngcmfa` claims. Before sending, the Graph request validates tenant/object ID, HTTPS authority host, nonempty bounded token text without whitespace/control characters, expiry, Bearer scheme, delegated scope and the Graph destination. A login hint is not identity proof. Only HTTP 204 or 404 confirms deletion; other responses fail without removing local credentials. The request uses shared HTTP execution without automatic retries or redirects.
 
 Deletion sends no SAS request: network deletion belongs to the Graph request only. `invalidateEndpoints(for:)` is a local adapter cache operation, shown as an SDK self-call; this layer's legacy placeholder has no routing state and performs no work.
 

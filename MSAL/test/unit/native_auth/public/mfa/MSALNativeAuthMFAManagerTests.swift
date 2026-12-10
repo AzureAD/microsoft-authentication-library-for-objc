@@ -198,7 +198,11 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             let request = try makeRealGraphRequest(transport: transport)
             let token = try graphToken(request.tokenParameters, scheme: "bearer", scopes: ["UserAuthenticationMethod.ReadWrite"])
 
-            try await request.send(tokenResult: token)
+            let provider = tokenProvider(returning: token)
+            try await request.execute(tokenProvider: provider) {
+                XCTAssertEqual(provider.state.snapshot.requests.map(\.correlationId), [request.tokenParameters.correlationId])
+                XCTAssertTrue(transport.state.snapshot.requests.isEmpty)
+            }
 
             let sent = try XCTUnwrap(transport.state.snapshot.requests.first)
             XCTAssertEqual(transport.state.snapshot.requests.count, 1)
@@ -211,12 +215,13 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             XCTAssertEqual(sent.value(forHTTPHeaderField: "client-request-id"), request.tokenParameters.correlationId.uuidString)
             XCTAssertEqual(transport.state.snapshot.events, ["creating", "created", "resumed", "invalidated"])
             do {
-                try await request.send(tokenResult: token)
+                try await request.execute(tokenProvider: provider) { XCTFail("Reused operation must not submit") }
                 XCTFail("A Graph request must be single-use")
             } catch {
                 XCTAssertEqual(error as? Failure, .operationInProgress)
             }
             XCTAssertEqual(transport.state.snapshot.requests.count, 1)
+            XCTAssertEqual(provider.state.snapshot.requests.count, 1)
         }
     }
 
@@ -241,7 +246,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             let transport = MSALNativeAuthMFAURLSessionMock()
             let request = try makeRealGraphRequest(transport: transport)
             do {
-                try await request.send(tokenResult: token)
+                try await request.execute(tokenProvider: tokenProvider(returning: token)) {}
                 XCTFail("Invalid metadata must not reach HTTP")
             } catch {
                 XCTAssertEqual(error as? Failure, expected)
@@ -264,7 +269,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             }
             let token = try graphToken(request.tokenParameters)
             do {
-                try await request.send(tokenResult: token)
+                try await request.execute(tokenProvider: tokenProvider(returning: token)) {}
                 XCTFail("Mutated requests must not reach HTTP")
             } catch {
                 XCTAssertEqual(error as? Failure, mutation < 2 ? .untrustedEndpoint : .invalidResponse)
@@ -278,10 +283,10 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let transport = MSALNativeAuthMFAURLSessionMock()
         transport.state.withValue { $0.cancelBeforeTaskCreation = true }
         let request = try makeRealGraphRequest(transport: transport)
-        let token = try graphToken(request.tokenParameters)
+        let provider = try tokenProvider(returning: graphToken(request.tokenParameters))
         let operation = Task<Error?, Never> { @MainActor in
             do {
-                try await request.send(tokenResult: token)
+                try await request.execute(tokenProvider: provider) {}
                 return nil
             } catch {
                 return error
@@ -300,11 +305,11 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     func testHttpStartup_whenAlreadyCancelled_shouldNotCreateTask() async throws {
         let transport = MSALNativeAuthMFAURLSessionMock()
         let request = try makeRealGraphRequest(transport: transport)
-        let token = try graphToken(request.tokenParameters)
+        let provider = try tokenProvider(returning: graphToken(request.tokenParameters))
         let operation = Task<Error?, Never> { @MainActor in
             withUnsafeCurrentTask { $0?.cancel() }
             do {
-                try await request.send(tokenResult: token)
+                try await request.execute(tokenProvider: provider) {}
                 return nil
             } catch {
                 return error
@@ -316,9 +321,10 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(error is CancellationError)
         XCTAssertTrue(transport.state.snapshot.requests.isEmpty)
         XCTAssertTrue(transport.state.snapshot.events.isEmpty)
+        XCTAssertTrue(provider.state.snapshot.requests.isEmpty)
         do {
-            try await request.send(tokenResult: token)
-            XCTFail("A cancelled request cannot reuse its invalidated session")
+            try await request.execute(tokenProvider: provider) {}
+            XCTFail("A cancelled deletion operation cannot be reused")
         } catch {
             XCTAssertEqual(error as? Failure, .operationInProgress)
         }
@@ -327,18 +333,30 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
     @MainActor
     private func makeRealGraphRequest(
-        transport: MSALNativeAuthMFAURLSessionMock, mutate: @escaping (inout URLRequest) throws -> Void = { _ in }
+        transport: MSALNativeAuthMFAURLSessionMock, mutate: ((inout URLRequest) throws -> Void)? = nil
     ) throws -> MSALNativeAuthMFAGraphDeletionOperation {
         var account = try XCTUnwrap(self.account)
         account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
-        return try MSALNativeAuthMFAGraphDeletionOperation(account: account) { wire, endpoint, parameters, token in
-            var wire = wire
-            try mutate(&wire)
-            let request = try MSALNativeAuthMFAGraphDeletionRequest(wire, endpoint: endpoint, parameters: parameters, token: token)
+        return try MSALNativeAuthMFAGraphDeletionOperation(account: account) { endpoint, parameters, token in
+            let request: MSALNativeAuthMFAGraphDeletionRequest
+            if let mutate {
+                var wire = URLRequest(url: endpoint)
+                wire.httpMethod = "DELETE"
+                try mutate(&wire)
+                request = try MSALNativeAuthMFAGraphDeletionRequest(wire, endpoint: endpoint, parameters: parameters, token: token)
+            } else {
+                request = try MSALNativeAuthMFAGraphDeletionRequest(endpoint: endpoint, parameters: parameters, token: token)
+            }
             request.sessionManager.session.invalidateAndCancel()
             request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
             return request
         }
+    }
+
+    private func tokenProvider(returning token: MSALTokenProviderResult) -> MSALNativeAuthMFATokenProviderMock {
+        let provider = MSALNativeAuthMFATokenProviderMock()
+        provider.state.withValue { $0.result = .success(token) }
+        return provider
     }
 
     private func graphToken(
@@ -5873,7 +5891,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             },
             waitForEnrollmentValidationGracePeriod: waitForEnrollmentValidationGracePeriod,
             onValidationWaitStarted: onValidationWaitStarted,
-            graphRequestFactory: { try graph.request(account: $0) },
+            deletionOperationFactory: { try graph.operation(account: $0) },
             now: now
         )
     }
