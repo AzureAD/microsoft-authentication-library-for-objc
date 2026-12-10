@@ -520,7 +520,7 @@ final class MSALNativeAuthSignUpUsernameAndPasswordV2EndToEndTests: MSALNativeAu
     @MainActor
     func test_signUpWithNewEmailAndExistingUsernameAttribute_fails() async throws {
         let sut = try XCTUnwrap(initialisePublicClientApplication(
-            clientIdType: .passwordAndAttributes,
+            clientIdType: .passwordAndAttributesUsername,
             customAuthorityURLFormat: .tenantSubdomainTenantId
         ))
         let existingUsername = try XCTUnwrap(retrieveUsernameForSignInUsernameAndPassword())

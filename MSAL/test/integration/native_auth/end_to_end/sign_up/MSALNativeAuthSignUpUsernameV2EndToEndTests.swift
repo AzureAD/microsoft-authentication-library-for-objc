@@ -408,6 +408,56 @@ final class MSALNativeAuthSignUpUsernameV2EndToEndTests: MSALNativeAuthEndToEndB
         XCTAssertFalse(delegate.onFlowErrorCalled)
     }
 
+    @MainActor
+    func test_signUpWithNewEmailAndExistingUsernameAttribute_fails() async throws {
+        let sut = try XCTUnwrap(initialisePublicClientApplication(
+            clientIdType: .codeAndAttributesUsername,
+            customAuthorityURLFormat: .tenantSubdomainTenantId
+        ))
+        let existingUsername = try XCTUnwrap(retrieveUsernameForSignInCode())
+        XCTAssertFalse(existingUsername.isEmpty)
+
+        let password = generateRandomPassword()
+        let username = await createEmailProviderAccount(password: password)
+        guard !username.isEmpty else {
+            return
+        }
+        XCTAssertNotEqual(username, existingUsername)
+
+        var attributes = AttributesStub.allAttributes
+        attributes["username"] = existingUsername
+        attributes["displayName"] = "Native Auth E2E User"
+        let parameters = MSALNativeAuthSignUpParametersV2(username: username)
+        parameters.attributes = attributes
+        parameters.correlationId = correlationId
+        let signUpResponseExp = expectation(description: "sign-up response with existing username attribute")
+        let delegate = SignUpV2DelegateSpy(expectation: signUpResponseExp)
+
+        markEmailCheckpoint()
+        sut.signUpV2(parameters: parameters, delegate: delegate)
+        await fulfillment(of: [signUpResponseExp])
+        try skipIfEmailOTPThrottled(delegate.error)
+
+        if delegate.onCodeRequiredCalled {
+            let state = try XCTUnwrap(delegate.codeRequiredState)
+            let retrievedCode = await retrieveCodeFor(email: username, password: password)
+            let code = try XCTUnwrap(retrievedCode)
+            let verificationResponseExp = expectation(description: "response after email verification")
+            delegate.reset(expectation: verificationResponseExp)
+            state.submitCode(code, delegate: delegate)
+            await fulfillment(of: [verificationResponseExp])
+            try skipIfEmailOTPThrottled(delegate.error)
+        }
+
+        XCTAssertTrue(delegate.onFlowErrorCalled)
+        XCTAssertEqual(delegate.scenario, .signUp)
+        XCTAssertEqual(delegate.error?.isInvalidAttributes, true)
+        XCTAssertFalse(delegate.onSignInAfterSignUpRequiredCalled)
+        XCTAssertFalse(delegate.onFlowCompletedCalled)
+        XCTAssertNil(delegate.existingAccountCodeRequiredState)
+        XCTAssertNil(delegate.result)
+    }
+
     // Use case 2.1.7. Sign up - with Email & Password, User already exists with given email as social account
     @MainActor
     func test_signUpWithEmailPassword_socialAccount_fails() async throws {
