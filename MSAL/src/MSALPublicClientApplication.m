@@ -783,10 +783,10 @@ NSString * const MSAL_FLIGHT_ENABLE_REQUEST_SCOPED_NESTED_AUTH = @"enable_reques
     
     NSDictionary *schemeParams = [authenticationScheme getSchemeParameters:[self popManagerForAuthenticationScheme:authenticationScheme]];
     MSIDAuthenticationScheme *msidAuthScheme = [authenticationScheme createMSIDAuthenticationSchemeWithParams:schemeParams];
-    if (authenticationScheme.scheme == MSALAuthSchemeDPoP && !msidAuthScheme)
+    if (!msidAuthScheme)
     {
         msidError = MSIDCreateError(MSIDErrorDomain, MSIDErrorInvalidInternalParameter,
-                                    @"Invalid caller-key DPoP scheme or key.",
+                                    @"Unable to construct the requested authentication scheme.",
                                     nil, nil, nil, parameters.correlationId, nil, YES);
         block(nil, msidError, nil);
         return;
@@ -1192,10 +1192,10 @@ NSString * const MSAL_FLIGHT_ENABLE_REQUEST_SCOPED_NESTED_AUTH = @"enable_reques
     
     NSDictionary *schemeParams = [authenticationScheme getSchemeParameters:[self popManagerForAuthenticationScheme:authenticationScheme]];
     MSIDAuthenticationScheme *msidAuthScheme = [authenticationScheme createMSIDAuthenticationSchemeWithParams:schemeParams];
-    if (authenticationScheme.scheme == MSALAuthSchemeDPoP && !msidAuthScheme)
+    if (!msidAuthScheme)
     {
         msidError = MSIDCreateError(MSIDErrorDomain, MSIDErrorInvalidInternalParameter,
-                                    @"Invalid caller-key DPoP scheme or key.",
+                                    @"Unable to construct the requested authentication scheme.",
                                     nil, nil, nil, parameters.correlationId, nil, YES);
         block(nil, msidError, nil);
         return;

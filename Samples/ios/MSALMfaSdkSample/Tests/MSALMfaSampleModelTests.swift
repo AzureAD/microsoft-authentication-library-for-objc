@@ -359,6 +359,83 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
+    func testDeletion_whenUnrelatedPromptShownDuringTokenAcquisition_requeuesAndResumesAtSettlement() async throws
+    {
+        enum DeletionOutcome { case success, tokenFailure, graphFailure }
+
+        @MainActor
+        final class ModelBox
+        {
+            weak var model: MSALMfaSampleModel?
+        }
+
+        let authorityURL = try XCTUnwrap(URL(string: "https://login.microsoftonline.com/tenant-id"))
+        for outcome in [DeletionOutcome.success, .tokenFailure, .graphFailure]
+        {
+            for accountsVisible in [false, true]
+            {
+                let tokenGate = Gate<Void>()
+                let graphGate = Gate<Void>()
+                let accountA = result(name: "Account A", registrationId: "registration-a")
+                let accountB = result(name: "Account B", registrationId: "registration-b")
+                let challengeB = session(registrationId: "registration-b", guid: UUID().uuidString)
+                let tokenResult = MSALTokenProviderResult(
+                    accessToken: "sample-token",
+                    expiresOn: Date(timeIntervalSince1970: 4_000_000_000),
+                    scopes: ["https://graph.microsoft.com/.default"],
+                    tenantId: "tenant-id",
+                    objectId: "object-id",
+                    authorityURL: authorityURL,
+                    authenticationScheme: "Bearer"
+                )
+                let box = ModelBox()
+                let model = makeModel(
+                    loadRegistrations: { [accountA, accountB] },
+                    deleteRegistration: { _ in
+                        guard let model = await box.model else { return }
+                        _ = try await model.acquireDeletionToken {
+                            await tokenGate.wait()
+                            if outcome == .tokenFailure { throw Failure.detailsLookup }
+                            return tokenResult
+                        }
+                        await graphGate.wait()
+                        if outcome == .graphFailure { throw Failure.detailsLookup }
+                    }
+                )
+                box.model = model
+                await model.restoreRegistrations()
+                let deletion = Task { await model.deleteRegistration(id: "registration-a") }
+                await fulfillment(of: [tokenGate.entered], timeout: 2)
+                model.receivePushSessions([challengeB])
+                XCTAssertTrue(model.challengePrompt?.session === challengeB)
+                if outcome == .tokenFailure
+                {
+                    model.setAccountsVisible(accountsVisible)
+                }
+                tokenGate.resume(())
+                if outcome != .tokenFailure
+                {
+                    await fulfillment(of: [graphGate.entered], timeout: 2)
+                    XCTAssertNil(model.challengePrompt)
+                    model.setAccountsVisible(accountsVisible)
+                    graphGate.resume(())
+                }
+                await deletion.value
+                if accountsVisible
+                {
+                    XCTAssertTrue(model.challengePrompt?.session === challengeB)
+                }
+                else
+                {
+                    XCTAssertNil(model.challengePrompt)
+                    model.setAccountsVisible(true)
+                    XCTAssertTrue(model.challengePrompt?.session === challengeB)
+                }
+            }
+        }
+    }
+
+    @MainActor
     private func makeModel(
         loadChallenges: @escaping () async throws -> [MSALNativeAuthMFAAuthSession] = { [] },
         handlePush: @escaping ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },

@@ -2,7 +2,7 @@
 
 The host passes Apple's unmodified `userInfo` to `handlePushNotification(payload:isolation:)`, normally omitting the defaulted `isolation` argument. Parsing occurs on the caller's actor before the manager processes the normalized result. Never log the payload.
 
-The SDK participant includes the injected SAS adapter contract. Parsing and enhanced projection are local SDK operations. Arrows to SAS show exact wire-operation names for intended adapter operations. Concrete SAS and storage dependencies remain fail-closed placeholders in this layer; these sequences describe manager orchestration, not live-service or APNs delivery guarantees.
+The SDK participant includes the injected SAS adapter contract. Parsing and enhanced projection are local SDK operations. Arrows to SAS show exact wire-operation names for intended adapter operations. Concrete SAS remains a fail-closed placeholder in this layer, while Keychain storage is implemented. These sequences describe manager orchestration, not live-service or APNs delivery guarantees.
 
 ```mermaid
 sequenceDiagram

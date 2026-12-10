@@ -32,7 +32,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @protocol MSALAuthenticationSchemeProtocolInternal <NSObject>
 
-- (MSIDAuthenticationScheme *)createMSIDAuthenticationSchemeWithParams:(nullable NSDictionary *)params;
+- (nullable MSIDAuthenticationScheme *)createMSIDAuthenticationSchemeWithParams:(nullable NSDictionary *)params;
 
 - (nullable NSDictionary *)getSchemeParameters:(nullable MSIDDevicePopManager *)popManager;
 

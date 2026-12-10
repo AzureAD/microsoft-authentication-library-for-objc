@@ -2,13 +2,11 @@
 
 `registeredAuthMethods()` returns display metadata from the manager's local snapshot. It does not contact SAS, acquire an OAuth token, or check whether a method still exists remotely.
 
-In this foundation layer, the shared manager's Keychain dependency is still a fail-closed placeholder. The successful storage path below describes operation with an injected storage implementation, as exercised by the authored regression tests.
-
 ```mermaid
 sequenceDiagram
     participant App
     participant SDK as MFA Manager
-    participant Storage as SDK storage
+    participant Storage as SDK Keychain storage
 
     App->>SDK: registeredAuthMethods()
     SDK->>SDK: Establish operation correlation and check cancellation

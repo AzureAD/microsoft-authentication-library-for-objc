@@ -2,7 +2,7 @@
 
 `pullPendingNotifications()` performs one on-demand pass. It returns at most one actionable session and stops after the first positive discovery, even if that discovery's details are suppressed.
 
-The SDK participant includes the injected SAS adapter contract, which owns endpoint resolution and pending-query equivalence. Arrows to SAS show exact wire-operation names for intended adapter operations, not working concrete networking in this layer. Concrete SAS and storage dependencies remain fail-closed placeholders. The query-account projection hook defaults to leaving the account unchanged; the concrete legacy override belongs to a later layer.
+The SDK participant includes the injected SAS adapter contract, which owns endpoint resolution and pending-query equivalence. Arrows to SAS show exact wire-operation names for intended adapter operations, not working concrete networking in this layer. Concrete SAS remains a fail-closed placeholder, while Keychain storage is implemented. The query-account projection hook defaults to leaving the account unchanged; the concrete legacy override belongs to a later layer.
 
 ```mermaid
 sequenceDiagram

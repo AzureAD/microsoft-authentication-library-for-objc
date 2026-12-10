@@ -56,6 +56,8 @@ internal extension MSALNativeAuthMFAError {
         /// Transport failed without establishing whether a submitted operation completed remotely.
         case transportFailure
 
+        case transportTimedOut
+        case connectivityFailure
         case validationInterrupted
         case internalFailure
 
@@ -185,6 +187,12 @@ internal extension MSALNativeAuthMFAError {
         case .transportFailure:
             type = .generalError
             message = "Communication with the MFA service failed. A submitted operation may already have completed."
+        case .transportTimedOut:
+            type = .generalError
+            message = "The MFA service request timed out. A submitted operation may already have completed."
+        case .connectivityFailure:
+            type = .generalError
+            message = "The MFA service connection failed. A submitted operation may already have completed."
         case .validationInterrupted:
             type = .generalError
             message = "MFA validation was interrupted. The submitted outcome is not established."
@@ -194,7 +202,10 @@ internal extension MSALNativeAuthMFAError {
         case .httpFailure(let status):
             type = .generalError
             message = "The MFA service returned HTTP \(status). A submitted operation may already have completed."
-        case .serviceFailure, .enrollmentRejected:
+        case .serviceFailure:
+            type = .generalError
+            message = "The MFA service reported a failure. A submitted operation may already have completed."
+        case .enrollmentRejected:
             type = .generalError
             message = "The MFA service rejected the operation. Do not automatically replay a submitted request."
         case .sasClientUnavailable:

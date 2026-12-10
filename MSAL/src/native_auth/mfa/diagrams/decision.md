@@ -2,7 +2,7 @@
 
 Call `respond(authSession:action:)` with the exact object returned by [polling](pending-notifications.md) or [push handling](push-notification.md). IDs cannot reconstruct a valid session. The host owns UI and submits the user's explicit action; the manager does not present a prompt.
 
-The SDK participant includes the injected SAS adapter contract. Arrows to SAS show exact wire-operation names for intended adapter operations, not working concrete networking in this layer. Concrete SAS and storage dependencies remain fail-closed placeholders; these sequences describe manager orchestration, not live-service guarantees. There is no public App Lock parameter or verifier in this layer.
+The SDK participant includes the injected SAS adapter contract. Arrows to SAS show exact wire-operation names for intended adapter operations, not working concrete networking in this layer. Concrete SAS remains a fail-closed placeholder, while Keychain storage is implemented. These sequences describe manager orchestration, not live-service guarantees. There is no public App Lock parameter or verifier in this layer.
 
 ```mermaid
 sequenceDiagram

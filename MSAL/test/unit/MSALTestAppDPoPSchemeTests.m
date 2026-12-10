@@ -24,6 +24,7 @@
 #import <XCTest/XCTest.h>
 #import <math.h>
 #import "MSALTestAppDPoPScheme.h"
+#import "MSALAuthenticationSchemeBearer.h"
 #import "MSALResult+Internal.h"
 #import "MSALAADAuthority.h"
 #import "MSIDAccessTokenWithAuthScheme.h"
@@ -47,6 +48,29 @@
 #import "MSIDTestCacheDataSource.h"
 #import "MSIDAccountIdentifier.h"
 #import "MSIDConfiguration.h"
+#if TARGET_OS_OSX
+#import "MSIDMacKeychainTokenCache.h"
+#import "MSIDKeychainUtil.h"
+#import "MSIDKeychainUtil+Internal.h"
+#import "MSIDAccountCredentialCache.h"
+#endif
+
+@interface MSALTestUncopyableDPoPScheme : MSALAuthenticationSchemeBearer
+@end
+
+@implementation MSALTestUncopyableDPoPScheme
+
+- (MSALAuthScheme)scheme
+{
+    return MSALAuthSchemeDPoP;
+}
+
+- (NSString *)authenticationScheme
+{
+    return @"DPoP";
+}
+
+@end
 
 @interface MSALTestAppDPoPScheme (ResourceTests)
 - (instancetype)initWithRequestURL:(NSURL *)url
@@ -330,7 +354,96 @@
     XCTAssertNil(error);
     XCTAssertTrue(cached.createdFromCacheItem);
     MSALAADAuthority *authority = [[MSALAADAuthority alloc] initWithURL:nativeAuthority.url error:nil];
-    for (MSIDAccessToken *token in @[fresh, cached])
+    [self assertResourceBindingForTokens:@[fresh, cached] authority:authority];
+}
+
+#if TARGET_OS_OSX
+- (void)testBindingIntegration_whenMacKeychainCacheIsReopened_shouldEnforceTheTrustedProofKey
+{
+    MSIDKeychainUtil *keychainUtil = [MSIDKeychainUtil sharedInstance];
+    NSString *originalTeamId = keychainUtil.teamId;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    id originalEmptyHint = [defaults objectForKey:@"LoginKeychainEmpty"];
+    NSString *group = [@"dpop-native-cache-test." stringByAppendingString:[NSUUID UUID].UUIDString];
+    MSIDMacKeychainTokenCache *dataSource = nil;
+    @try
+    {
+        keychainUtil.teamId = @"FakeTeamId";
+        NSError *error = nil;
+        dataSource = [[MSIDMacKeychainTokenCache alloc] initWithGroup:group trustedApplications:nil error:&error];
+        XCTAssertNotNil(dataSource);
+        XCTAssertNil(error);
+        MSIDDefaultTokenCacheAccessor *cache = [[MSIDDefaultTokenCacheAccessor alloc] initWithDataSource:dataSource
+                                                                                  otherCacheAccessors:nil];
+        MSIDAccessTokenWithAuthScheme *fresh = [self accessToken];
+        fresh.environment = @"login.microsoftonline.com";
+        fresh.realm = @"test-tenant";
+        fresh.clientId = @"test-client";
+        fresh.accountIdentifier = [[MSIDAccountIdentifier alloc] initWithDisplayableId:nil
+                                                                       homeAccountId:@"test-account.test-tenant"];
+        fresh.scopes = [NSOrderedSet orderedSetWithObject:@"scope.one"];
+        fresh.expiresOn = [NSDate dateWithTimeIntervalSinceNow:3600];
+        XCTAssertTrue([cache saveToken:fresh context:nil error:&error]);
+        XCTAssertNil(error);
+
+        MSIDMacKeychainTokenCache *reopened = [[MSIDMacKeychainTokenCache alloc] initWithGroup:group
+                                                                       trustedApplications:nil
+                                                                                     error:&error];
+        XCTAssertNotNil(reopened);
+        XCTAssertNil(error);
+        cache = [[MSIDDefaultTokenCacheAccessor alloc] initWithDataSource:reopened otherCacheAccessors:nil];
+        MSIDAADAuthority *nativeAuthority = [[MSIDAADAuthority alloc]
+            initWithURL:[NSURL URLWithString:@"https://login.microsoftonline.com/test-tenant"]
+              rawTenant:nil context:nil error:&error];
+        XCTAssertNotNil(nativeAuthority);
+        XCTAssertNil(error);
+        MSIDConfiguration *configuration = [[MSIDConfiguration alloc] initWithAuthority:nativeAuthority
+                                                                           redirectUri:@"test-app://auth"
+                                                                              clientId:@"test-client"
+                                                                                target:@"scope.one"];
+        configuration.authScheme = [self.scheme createMSIDAuthenticationSchemeWithParams:
+                                    [self.scheme getSchemeParameters:self.popManager]];
+        MSIDAccessToken *cached = [cache getAccessTokenForAccount:fresh.accountIdentifier
+                                                  configuration:configuration
+                                                        context:nil
+                                                          error:&error];
+        XCTAssertNotNil(cached);
+        XCTAssertNil(error);
+        XCTAssertTrue(cached.createdFromCacheItem);
+        XCTAssertEqualObjects(cached.accessToken, fresh.accessToken);
+        MSALAADAuthority *authority = [[MSALAADAuthority alloc] initWithURL:nativeAuthority.url error:&error];
+        XCTAssertNotNil(authority);
+        XCTAssertNil(error);
+        [self assertResourceBindingForTokens:@[cached] authority:authority];
+    }
+    @finally
+    {
+        NSError *cleanupError = nil;
+        BOOL cleared = YES;
+        if (dataSource)
+        {
+            MSIDAccountCredentialCache *cache = [[MSIDAccountCredentialCache alloc] initWithDataSource:dataSource];
+            cleared = [cache clearWithContext:nil error:&cleanupError];
+        }
+        keychainUtil.teamId = originalTeamId;
+        if (originalEmptyHint)
+        {
+            [defaults setObject:originalEmptyHint forKey:@"LoginKeychainEmpty"];
+        }
+        else
+        {
+            [defaults removeObjectForKey:@"LoginKeychainEmpty"];
+        }
+        XCTAssertTrue(cleared);
+        XCTAssertNil(cleanupError);
+    }
+}
+#endif
+
+- (void)assertResourceBindingForTokens:(NSArray<MSIDAccessToken *> *)tokens authority:(MSALAADAuthority *)authority
+{
+    NSError *error = nil;
+    for (MSIDAccessToken *token in tokens)
     {
         MSALTestAppDPoPEnforcingResourceScheme *requestScheme = [[MSALTestAppDPoPEnforcingResourceScheme alloc]
             initWithRequestURL:[NSURL URLWithString:@"https://example.invalid/api?query=value"]
@@ -475,6 +588,22 @@
         XCTAssertEqual(resourceError.code, MSIDErrorUnsupportedFunctionality);
     }];
     XCTAssertEqual(completionCount, 1U);
+}
+
+- (void)testMSALResult_whenDPoPSchemeCannotBeCopied_shouldFailBeforeProjectingTheToken
+{
+    MSALTestUncopyableDPoPScheme *scheme = [MSALTestUncopyableDPoPScheme new];
+    XCTAssertFalse([scheme conformsToProtocol:@protocol(NSCopying)]);
+    MSALAADAuthority *authority = [[MSALAADAuthority alloc] initWithURL:[NSURL URLWithString:@"https://login.microsoftonline.com/test-tenant"] error:nil];
+    NSError *error = nil;
+    MSALResult *result = [MSALResult resultWithMSIDTokenResult:[self tokenResult]
+                                                 authority:authority
+                                                authScheme:(id<MSALAuthenticationSchemeProtocol, MSALAuthenticationSchemeProtocolInternal>)scheme
+                                                popManager:self.popManager
+                                                     error:&error];
+    XCTAssertNil(result);
+    XCTAssertEqualObjects(error.domain, MSIDErrorDomain);
+    XCTAssertEqual(error.code, MSIDErrorInvalidInternalParameter);
 }
 
 - (void)testMSALResult_whenRequestSchemeIsShared_shouldIsolateEachResultsProof
