@@ -1,5 +1,6 @@
 #TBD
 
+* Keep pending DPoP resource-validation results from appending to replaced test-app output.
 * Reject authentication-scheme construction failures consistently in silent and interactive token acquisition.
 * Update IdentityCore to preserve caller-key DPoP Broker cache isolation and return interaction-required when silent acquisition needs an interactive Broker route.
 * Add caller-key DPoP scheme projection and validation in the existing iOS/macOS test apps, including optional Broker-only acquisition without a resource API call, without exposing a public proof-generation API.

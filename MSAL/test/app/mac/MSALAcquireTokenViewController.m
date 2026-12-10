@@ -205,7 +205,8 @@ static NSString * const defaultScope = @"User.Read";
         {
             dispatch_async(dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) strongSelf = weakSelf;
-                if (!strongSelf || strongSelf.displayedDPoPScheme != scheme)
+                if (!strongSelf || strongSelf.displayedDPoPScheme != scheme ||
+                    ![strongSelf.resultTextView.string isEqualToString:resultText])
                 {
                     return;
                 }

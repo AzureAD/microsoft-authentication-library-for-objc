@@ -772,7 +772,8 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
         {
             dispatch_async(dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) strongSelf = weakSelf;
-                if (!strongSelf || strongSelf.displayedDPoPScheme != scheme)
+                if (!strongSelf || strongSelf.displayedDPoPScheme != scheme ||
+                    ![strongSelf.resultTextView.text isEqualToString:resultText])
                 {
                     return;
                 }
