@@ -214,7 +214,10 @@ public actor MSALNativeAuthMFAManager {
     // Recognize expired originals without retaining their objects, credentials or challenge payloads.
     private var expiredSessions: [ObjectIdentifier: WeakSession] = [:]
 
-    /// Authenticator-style five-entry memory cache. Completion does not refresh order or reinsert evicted entries.
+    /// Authenticator-parity cap for the in-memory recent challenge-ID duplicate-delivery guard.
+    private static let recentAuthSessionCapacity = 5
+
+    /// Completion does not refresh order or reinsert evicted entries.
     /// This is not durable replay protection; SAS owns terminal challenge validation.
     private var recentAuthSessions: [RecentAuthSession] = []
 
@@ -936,10 +939,11 @@ public actor MSALNativeAuthMFAManager {
     private func fetchPendingSessions() async throws -> [MSALNativeAuthMFAAuthSession] {
         defer { pruneExpiredSessionContexts() }
         let storedState = try loadState()
+        let activeAccounts = storedState.accounts.filter { !remotelyDeletedRegistrationIds.contains($0.phoneAppDetailId) }
         let requestedGenerations = registrationGenerations
         var checkedQueries: [(account: MSALNativeAuthMFAAccountRecord, endpoint: URL)] = []
 
-        for account in storedState.accounts {
+        for account in activeAccounts {
             try Task.checkCancellation()
             try ensureRegistrationAvailable(account.phoneAppDetailId)
             let registrationGeneration = requestedGenerations[account.phoneAppDetailId]
@@ -976,7 +980,7 @@ public actor MSALNativeAuthMFAManager {
             let matchingAccounts = try loadState().accounts.filter { $0.phoneAppDetailId == pendingAuthentication.registrationId }
             guard matchingAccounts.count == 1,
                   let matchingAccount = matchingAccounts.first,
-                  storedState.accounts.contains(where: { $0.phoneAppDetailId == matchingAccount.phoneAppDetailId }),
+                  activeAccounts.contains(where: { $0.phoneAppDetailId == matchingAccount.phoneAppDetailId }),
                   requestedGenerations[matchingAccount.phoneAppDetailId] == registrationGenerations[matchingAccount.phoneAppDetailId],
                   matchingAccount.username.caseInsensitiveCompare(pendingAuthentication.username) == .orderedSame,
                   matchingAccount.groupKey == pendingAuthentication.groupKey else {
@@ -1132,7 +1136,7 @@ public actor MSALNativeAuthMFAManager {
             return
         }
         recentAuthSessions.removeAll { $0.id == guid }
-        if recentAuthSessions.count == 5 {
+        if recentAuthSessions.count == Self.recentAuthSessionCapacity {
             recentAuthSessions.removeFirst()
         }
         recentAuthSessions.append(RecentAuthSession(
@@ -1331,7 +1335,6 @@ public actor MSALNativeAuthMFAManager {
     ///   - fields: Enhanced push fields to project; absent or incomplete data uses SAS retrieval.
     /// - Returns: The existing or newly created session bound to the matched registration.
     /// - Throws: Invalid/completed challenge, mismatched/unavailable account, missing token, unsupported policy, or operation errors.
-    // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func fetchAuthSession(
         guid: String,
         endpoint: URL,
@@ -1349,24 +1352,9 @@ public actor MSALNativeAuthMFAManager {
         }
 
         let requestedSessionId = UUID(uuidString: guid)
-        if let requestedSessionId {
-            guard !isCompletedAuthSession(requestedSessionId) else {
-                throw Failure.completedSession
-            }
-
-            if let existingContext = sessionContexts[requestedSessionId] {
-                try validateSessionContext(existingContext)
-                guard decisionReservations[requestedSessionId]?.session !== existingContext.session else {
-                    throw Failure.completedSession
-                }
-
-                guard account == nil || account?.phoneAppDetailId == existingContext.account.phoneAppDetailId else {
-                    throw Failure.unknownAccount
-                }
-
-                rememberAuthSession(requestedSessionId, registrationId: existingContext.account.phoneAppDetailId)
-                return existingContext.session
-            }
+        if let requestedSessionId,
+           let session = try reuseCachedAuthSession(sessionId: requestedSessionId, account: account) {
+            return session
         }
 
         guard let deviceToken = currentDeviceToken(in: storedState) else {
@@ -1374,17 +1362,10 @@ public actor MSALNativeAuthMFAManager {
         }
 
         let requestedGenerations = registrationGenerations
-        let challenge: MSALNativeAuthSASAuthenticationResult
-        if !fields.isEmpty,
-           let enhanced = try sasClient.authenticationChallenge(
-               from: fields, guid: guid, token: deviceToken, accounts: storedState.accounts, endpoint: endpoint
-           ) {
-            challenge = enhanced
-        } else {
-            challenge = try await sasClient.fetchAuthenticationChallenge(
-                guid: guid, token: deviceToken, account: account, counter: counter, endpoint: endpoint
-            )
-        }
+        let challenge = try await retrieveAuthenticationChallenge(
+            guid: guid, endpoint: endpoint, account: account, counter: counter,
+            fields: fields, deviceToken: deviceToken, accounts: storedState.accounts
+        )
         guard let sessionId = UUID(uuidString: challenge.guid), guid.isEmpty || requestedSessionId == sessionId else {
             throw Failure.invalidResponse
         }
@@ -1396,21 +1377,49 @@ public actor MSALNativeAuthMFAManager {
         }
         try validateExpiration(challenge)
 
-        // Reconcile accepted, validated details even if the caller cancelled after delivery.
-        var updatedState = try (cachedState ?? storage.load())
+        return try reconcileAuthSession(
+            challenge: challenge, sessionId: sessionId, endpoint: endpoint, account: account, deviceToken: deviceToken
+        )
+    }
+
+    private func retrieveAuthenticationChallenge(
+        guid: String,
+        endpoint: URL,
+        account: MSALNativeAuthMFAAccountRecord?,
+        counter: UInt64?,
+        fields: [String: String],
+        deviceToken: String,
+        accounts: [MSALNativeAuthMFAAccountRecord]
+    ) async throws -> MSALNativeAuthSASAuthenticationResult {
+        if !fields.isEmpty,
+           let enhanced = try sasClient.authenticationChallenge(
+               from: fields, guid: guid, token: deviceToken, accounts: accounts, endpoint: endpoint
+           ) {
+            return enhanced
+        }
+        return try await sasClient.fetchAuthenticationChallenge(
+            guid: guid, token: deviceToken, account: account, counter: counter, endpoint: endpoint
+        )
+    }
+
+    private func reuseCachedAuthSession(
+        sessionId: UUID,
+        account: MSALNativeAuthMFAAccountRecord?,
+        challenge: MSALNativeAuthSASAuthenticationResult? = nil
+    ) throws -> MSALNativeAuthMFAAuthSession? {
         guard !isCompletedAuthSession(sessionId) else {
             throw Failure.completedSession
         }
+        guard let existingContext = sessionContexts[sessionId] else { return nil }
+        try validateSessionContext(existingContext)
+        guard decisionReservations[sessionId]?.session !== existingContext.session else {
+            throw Failure.completedSession
+        }
 
-        if let existingContext = sessionContexts[sessionId] {
-            try validateSessionContext(existingContext)
-            guard decisionReservations[sessionId]?.session !== existingContext.session else {
-                throw Failure.completedSession
-            }
-
-            guard account == nil || account?.phoneAppDetailId == existingContext.account.phoneAppDetailId else {
-                throw Failure.unknownAccount
-            }
+        guard account == nil || account?.phoneAppDetailId == existingContext.account.phoneAppDetailId else {
+            throw Failure.unknownAccount
+        }
+        if let challenge {
             guard challenge.registrationId == existingContext.challenge.registrationId,
                   challenge.tenantId == existingContext.challenge.tenantId,
                   challenge.objectId == existingContext.challenge.objectId,
@@ -1418,11 +1427,27 @@ public actor MSALNativeAuthMFAManager {
                   challenge.policySupported else {
                 throw Failure.invalidResponse
             }
-
-            rememberAuthSession(sessionId, registrationId: existingContext.account.phoneAppDetailId)
-            return existingContext.session
         }
 
+        rememberAuthSession(sessionId, registrationId: existingContext.account.phoneAppDetailId)
+        return existingContext.session
+    }
+
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    private func reconcileAuthSession(
+        challenge: MSALNativeAuthSASAuthenticationResult,
+        sessionId: UUID,
+        endpoint: URL,
+        account: MSALNativeAuthMFAAccountRecord?,
+        deviceToken: String
+    ) throws -> MSALNativeAuthMFAAuthSession {
+        // Reconcile accepted, validated details even if the caller cancelled after delivery.
+        var updatedState = try (cachedState ?? storage.load())
+        if let session = try reuseCachedAuthSession(sessionId: sessionId, account: account, challenge: challenge) {
+            return session
+        }
+
+        let registrationId = challenge.registrationId
         let tenantId = challenge.tenantId
         let objectId = challenge.objectId
         guard var matchingAccount = updatedState.accounts.first(where: { storedAccount in

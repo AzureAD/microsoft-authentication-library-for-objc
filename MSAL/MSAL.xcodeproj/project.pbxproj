@@ -1920,6 +1920,7 @@
 		FAE100000000000000000006 /* MSALNativeAuthMFATokenProviderMock.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100000000000000000106 /* MSALNativeAuthMFATokenProviderMock.swift */; };
 		FAE100000000000000000007 /* MSALNativeAuthMFAGraphRequestFactoryMock.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100000000000000000107 /* MSALNativeAuthMFAGraphRequestFactoryMock.swift */; };
 		FAE100000000000000000008 /* MSALNativeAuthMFAGraphDeletionRequestMock.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100000000000000000108 /* MSALNativeAuthMFAGraphDeletionRequestMock.swift */; };
+		FAE100000000000000000009 /* MSALNativeAuthMFAKeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100000000000000000109 /* MSALNativeAuthMFAKeychainTests.swift */; };
 		FAE100000000000000000201 /* MSALNativeAuthMFAManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100000000000000000101 /* MSALNativeAuthMFAManagerTests.swift */; };
 		FAE100000000000000000202 /* MSALNativeAuthMFAMockState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100000000000000000102 /* MSALNativeAuthMFAMockState.swift */; };
 		FAE100000000000000000203 /* MSALNativeAuthMFAMockResult.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100000000000000000103 /* MSALNativeAuthMFAMockResult.swift */; };
@@ -1928,6 +1929,7 @@
 		FAE100000000000000000206 /* MSALNativeAuthMFATokenProviderMock.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100000000000000000106 /* MSALNativeAuthMFATokenProviderMock.swift */; };
 		FAE100000000000000000207 /* MSALNativeAuthMFAGraphRequestFactoryMock.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100000000000000000107 /* MSALNativeAuthMFAGraphRequestFactoryMock.swift */; };
 		FAE100000000000000000208 /* MSALNativeAuthMFAGraphDeletionRequestMock.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100000000000000000108 /* MSALNativeAuthMFAGraphDeletionRequestMock.swift */; };
+		FAE100000000000000000209 /* MSALNativeAuthMFAKeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100000000000000000109 /* MSALNativeAuthMFAKeychainTests.swift */; };
 		FE0A0B00000000000000A001 /* MSALNativeAuthSignInAfterResetPasswordState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE0A0B00000000000000F001 /* MSALNativeAuthSignInAfterResetPasswordState.swift */; };
 		FE0A0B00000000000000A002 /* MSALNativeAuthSignUpParametersV2.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE0A0B00000000000000F002 /* MSALNativeAuthSignUpParametersV2.swift */; };
 		FE0A0B00000000000000A011 /* MSALNativeAuthV2SubmitAttributesRequestBody.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE0A0B00000000000000F011 /* MSALNativeAuthV2SubmitAttributesRequestBody.swift */; };
@@ -3284,6 +3286,7 @@
 		FAE100000000000000000106 /* MSALNativeAuthMFATokenProviderMock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFATokenProviderMock.swift; sourceTree = "<group>"; };
 		FAE100000000000000000107 /* MSALNativeAuthMFAGraphRequestFactoryMock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAGraphRequestFactoryMock.swift; sourceTree = "<group>"; };
 		FAE100000000000000000108 /* MSALNativeAuthMFAGraphDeletionRequestMock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAGraphDeletionRequestMock.swift; sourceTree = "<group>"; };
+		FAE100000000000000000109 /* MSALNativeAuthMFAKeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAKeychainTests.swift; sourceTree = "<group>"; };
 		FAEA06244B0DACD04D94193D /* MSALNativeAuthStrongAuthVerificationRequiredState.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthStrongAuthVerificationRequiredState.swift; sourceTree = "<group>"; };
 		FE0A0B00000000000000F001 /* MSALNativeAuthSignInAfterResetPasswordState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthSignInAfterResetPasswordState.swift; sourceTree = "<group>"; };
 		FE0A0B00000000000000F002 /* MSALNativeAuthSignUpParametersV2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthSignUpParametersV2.swift; sourceTree = "<group>"; };
@@ -6037,6 +6040,7 @@
 			isa = PBXGroup;
 			children = (
 				FAE100000000000000000101 /* MSALNativeAuthMFAManagerTests.swift */,
+				FAE100000000000000000109 /* MSALNativeAuthMFAKeychainTests.swift */,
 			);
 			path = mfa;
 			sourceTree = "<group>";
@@ -8584,6 +8588,7 @@
 				FAE100000000000000000006 /* MSALNativeAuthMFATokenProviderMock.swift in Sources */,
 				FAE100000000000000000007 /* MSALNativeAuthMFAGraphRequestFactoryMock.swift in Sources */,
 				FAE100000000000000000008 /* MSALNativeAuthMFAGraphDeletionRequestMock.swift in Sources */,
+				FAE100000000000000000009 /* MSALNativeAuthMFAKeychainTests.swift in Sources */,
 				E2C1D2D429A3992100B26449 /* MSALNativeAuthBaseControllerTests.swift in Sources */,
 				DE40A4CA2A8F801200928CEE /* MSALNativeAuthSignUpChallengeOauth2ErrorCodeTests.swift in Sources */,
 				E23E956929D5BD6B001DC59C /* MSALNativeAuthSignUpRequestProviderTests.swift in Sources */,
@@ -8825,6 +8830,7 @@
 				FAE100000000000000000206 /* MSALNativeAuthMFATokenProviderMock.swift in Sources */,
 				FAE100000000000000000207 /* MSALNativeAuthMFAGraphRequestFactoryMock.swift in Sources */,
 				FAE100000000000000000208 /* MSALNativeAuthMFAGraphDeletionRequestMock.swift in Sources */,
+				FAE100000000000000000209 /* MSALNativeAuthMFAKeychainTests.swift in Sources */,
 				28FB1BB62E0AF1F90065B784 /* MSALNativeAuthPublicClientApplicationConfigObjCTest.m in Sources */,
 				289E44BA2C9D843F00F6B9D7 /* MFARequestChallengeErrorTests.swift in Sources */,
 				DE8DC56C2C66221C00534E8F /* MSALNativeLoggingTests.swift in Sources */,

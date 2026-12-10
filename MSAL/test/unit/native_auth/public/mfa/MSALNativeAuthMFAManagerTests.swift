@@ -4049,6 +4049,68 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(graph.state.snapshot.tokens.count, 1)
     }
 
+    func testDeleteAuthMethod_whenLocalCleanupFails_shouldExcludeDeletedAccountFromPollingAndDiscoverOtherRegistration() async throws {
+        // Arrange
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let graph = try XCTUnwrap(self.graph)
+        let provider = try XCTUnwrap(self.provider)
+        let first = try XCTUnwrap(self.account)
+        var second = first
+        second.phoneAppDetailId = "registration-two"
+        second.username = "second@example.test"
+        second.groupKey = "second-group"
+        second.objectId = "22222222-aaaa-bbbb-cccc-222222222222"
+        storage.state.withValue { $0.stored.accounts = [first, second] }
+        let parameters = graph.state.snapshot.parameters
+        let tokenResult = MSALTokenProviderResult(
+            accessToken: "unit-test-access-token", expiresOn: Date(timeIntervalSince1970: 4_000_000_000),
+            scopes: parameters.scopes, tenantId: first.tenantId, objectId: first.objectId,
+            authorityURL: parameters.authorityURL, authenticationScheme: "Bearer"
+        )
+        let pending = MSALNativeAuthSASPendingAuthentication(
+            guid: guid, registrationId: second.phoneAppDetailId, groupKey: second.groupKey,
+            endpoint: second.endpoint, username: second.username, counter: 7
+        )
+        let challenge = MSALNativeAuthSASAuthenticationResult(
+            guid: guid, registrationId: second.phoneAppDetailId, tenantId: second.tenantId,
+            objectId: second.objectId, replicationScope: "", routingHint: "", countryCode: "",
+            dosPreventer: "", requiresNumberMatching: false, policySupported: true, serverContext: serverContext
+        )
+        provider.state.withValue { $0.result = .success(tokenResult) }
+        graph.state.withValue { $0.result = .success(()) }
+        sas.state.withValue {
+            $0.discoveries = [.success(pending)]
+            $0.authentications = [.success(challenge)]
+        }
+        storage.state.withValue { $0.saveError = Failure.storageFailure(status: -1) }
+        let sut = try makeManager()
+
+        // Act
+        let deletionError = await captureMFAOperationError {
+            try await sut.deleteAuthMethod(registrationId: first.phoneAppDetailId, tokenProvider: provider)
+        }
+        let sessions = try await sut.pullPendingNotifications()
+
+        // Assert
+        XCTAssertEqual((deletionError as? MSALNativeAuthMFAError)?.reason, .storageFailure(status: -1))
+        XCTAssertEqual(sessions.map(\.registrationId), [second.phoneAppDetailId])
+        XCTAssertEqual(sas.state.snapshot.resolvedAccounts, [second])
+        XCTAssertEqual(sas.state.snapshot.pendingQueryAccounts, [second])
+        XCTAssertEqual(sas.state.snapshot.authenticationAccounts, [second])
+        XCTAssertEqual(
+            storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId),
+            [first.phoneAppDetailId, second.phoneAppDetailId]
+        )
+
+        // Local-only deletion retry still succeeds without re-acquiring a token or resending Graph DELETE.
+        storage.state.withValue { $0.saveError = nil }
+        try await sut.deleteAuthMethod(registrationId: first.phoneAppDetailId, tokenProvider: provider)
+        XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [second.phoneAppDetailId])
+        XCTAssertEqual(provider.state.snapshot.requests.count, 1)
+        XCTAssertEqual(graph.state.snapshot.tokens.count, 1)
+    }
+
     func testDeleteAuthMethod_whenDecisionIsSubmitting_shouldRejectDeletionAfterTokenAcquisition() async throws {
         // Arrange
         let sas = try XCTUnwrap(self.sas)
@@ -4850,6 +4912,55 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
         XCTAssertEqual((decisionError as? MSALNativeAuthMFAError)?.reason, .invalidSession)
         XCTAssertEqual(transport.sendCount.snapshot, 1)
+    }
+
+    func testDeleteAuthMethod_whenCancelledDuringGraphSend_shouldCompleteCleanupAndInvalidateSession() async throws {
+        // Arrange
+        let sas = try XCTUnwrap(self.sas)
+        let storage = try XCTUnwrap(self.storage)
+        let graph = try XCTUnwrap(self.graph)
+        let provider = try XCTUnwrap(self.provider)
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let guid = self.guid
+        let challenge = try makeChallenge()
+        let parameters = graph.state.snapshot.parameters
+        let tokenResult = MSALTokenProviderResult(
+            accessToken: "unit-test-access-token", expiresOn: Date(timeIntervalSince1970: 4_000_000_000),
+            scopes: parameters.scopes, tenantId: account.tenantId, objectId: account.objectId,
+            authorityURL: parameters.authorityURL, authenticationScheme: "Bearer"
+        )
+        storage.state.withValue { $0.stored.previousToken = "previous-apns-token" }
+        provider.state.withValue { $0.result = .success(tokenResult) }
+        graph.state.withValue {
+            $0.result = .success(())
+            $0.onSend = { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+        let sut = try makeManager()
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: guid, endpoint: endpoint))
+            $0.authentications = [.success(challenge)]
+        }
+        let issuedSessions = try await sut.handlePushNotification(payload: [:])
+        let session = try XCTUnwrap(issuedSessions.first)
+
+        // Act
+        let operation = Task {
+            await captureMFAOperationError {
+                try await sut.deleteAuthMethod(registrationId: account.phoneAppDetailId, tokenProvider: provider)
+            }
+        }
+        let deletionError = await operation.value
+        let decisionError = await captureMFAOperationError { try await sut.respond(authSession: session, action: .deny) }
+
+        // Assert
+        XCTAssertNil(deletionError)
+        XCTAssertEqual((decisionError as? MSALNativeAuthMFAError)?.reason, .invalidSession)
+        XCTAssertEqual(graph.state.snapshot.tokens.count, 1)
+        XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
+        XCTAssertNil(storage.state.snapshot.stored.activatedToken)
+        XCTAssertNil(storage.state.snapshot.stored.previousToken)
+        XCTAssertEqual(sas.state.snapshot.invalidatedEndpoints, [account.endpoint])
     }
 
     func testDeleteAuthMethod_whenReenrolledDuringTokenAcquisition_shouldRejectWithoutDeletingReplacement() async throws {
