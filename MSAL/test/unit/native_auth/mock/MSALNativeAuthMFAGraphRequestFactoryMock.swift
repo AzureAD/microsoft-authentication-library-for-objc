@@ -29,7 +29,7 @@ final class MSALNativeAuthMFAGraphRequestFactoryMock: Sendable {
     struct State: Sendable {
         let parameters: MSALTokenProviderParameters
         var accounts: [MSALNativeAuthMFAAccountRecord] = []
-        var tokens: [MSALTokenProviderResult] = []
+        var tokens: [String] = []
         var creationError: Error?
         var result: Result<Void, Error>?
         var onSend: (@Sendable () async throws -> Void)?
@@ -42,15 +42,15 @@ final class MSALNativeAuthMFAGraphRequestFactoryMock: Sendable {
         state = MSALNativeAuthMFAMockState(State(parameters: parameters))
     }
 
-    func operation(account: MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionOperation {
+    func operation(account: MSALNativeAuthMFAAccountRecord, correlationId: UUID) throws -> MSALNativeAuthMFAGraphDeletionOperation {
         try state.withValue { value in
             value.accounts.append(account)
             if let error = value.creationError { throw error }
         }
         if let completion = state.snapshot.httpCompletion {
-            return try MSALNativeAuthMFAGraphDeletionOperation(account: account) { endpoint, parameters, token in
+            return try MSALNativeAuthMFAGraphDeletionOperation(account: account, correlationId: correlationId) { endpoint, correlationId, accessToken in
                 try MSALNativeAuthMFASerializedGraphRequestMock(
-                    endpoint: endpoint, parameters: parameters, token: token, completion: completion
+                    endpoint: endpoint, correlationId: correlationId, accessToken: accessToken, completion: completion
                 )
             }
         }

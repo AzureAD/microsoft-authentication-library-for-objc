@@ -31,45 +31,25 @@ import Foundation
 internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
-    convenience init(endpoint: URL, parameters: MSALTokenProviderParameters, token: MSALTokenProviderResult) throws {
+    convenience init(endpoint: URL, correlationId: UUID, accessToken: String) throws {
         var wire = URLRequest(url: endpoint)
         wire.httpMethod = "DELETE"
-        try self.init(wire, endpoint: endpoint, parameters: parameters, token: token)
+        try self.init(wire, endpoint: endpoint, correlationId: correlationId, accessToken: accessToken)
     }
 
-    init(_ wire: URLRequest, endpoint: URL, parameters: MSALTokenProviderParameters, token: MSALTokenProviderResult) throws {
-        try Self.validateToken(token, parameters: parameters)
+    init(_ wire: URLRequest, endpoint: URL, correlationId: UUID, accessToken: String) throws {
         guard wire.url == endpoint else { throw Failure.untrustedEndpoint }
         try MSALNativeAuthMFAEndpoint.validateGraphDeletion(endpoint)
         guard wire.httpMethod == "DELETE", wire.httpBody == nil, wire.httpBodyStream == nil else { throw Failure.invalidResponse }
         var wire = wire
-        wire.setValue("Bearer " + token.accessToken, forHTTPHeaderField: "Authorization")
+        wire.setValue("Bearer " + accessToken, forHTTPHeaderField: "Authorization")
         super.init()
         try MSALNativeAuthMFARequestConfigurator.configure(
-            self, urlRequest: wire, correlationId: parameters.correlationId, responseSerializer: MSALNativeAuthMFAGraphDeletionSerializer()
+            self, urlRequest: wire, correlationId: correlationId, responseSerializer: MSALNativeAuthMFAGraphDeletionSerializer()
         )
     }
 
     func execute(isolation: isolated (any Actor)?) async throws {
         _ = try await MSALNativeAuthMFAHttpRequest.send(self, returning: Int.self, isolation: isolation)
-    }
-
-    private static func validateToken(_ result: MSALTokenProviderResult, parameters: MSALTokenProviderParameters) throws {
-        guard let tenantId = parameters.tenantId, let objectId = parameters.objectId,
-              result.tenantId.caseInsensitiveCompare(tenantId) == .orderedSame,
-              result.objectId.caseInsensitiveCompare(objectId) == .orderedSame,
-              result.authorityURL.scheme == "https", result.authorityURL.host == parameters.authorityURL.host else {
-            throw Failure.deletionAccountMismatch
-        }
-
-        let forbidden = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
-        guard !result.accessToken.isEmpty, result.accessToken.utf8.count <= 65_536,
-              !result.accessToken.unicodeScalars.contains(where: { forbidden.contains($0) }),
-              let expires = result.expiresOn, expires > Date(),
-              result.authenticationScheme.caseInsensitiveCompare("Bearer") == .orderedSame,
-              result.scopes.contains(where: {
-                  $0.caseInsensitiveCompare("UserAuthenticationMethod.ReadWrite") == .orderedSame
-                      || $0.caseInsensitiveCompare(parameters.scopes[0]) == .orderedSame
-              }) else { throw Failure.invalidDeletionToken }
     }
 }

@@ -30,14 +30,14 @@ import Foundation
 /// Acquires a delegated token and submits the Graph DELETE after the manager rechecks the registration.
 internal final class MSALNativeAuthMFAGraphDeletionOperation {
     private typealias Failure = MSALNativeAuthMFAError.Reason
-    typealias Builder = (URL, MSALTokenProviderParameters, MSALTokenProviderResult) throws -> MSALNativeAuthMFAGraphDeletionRequest
-    typealias Submit = (MSALTokenProviderResult, isolated (any Actor)?) async throws -> Void
+    typealias Builder = (URL, UUID, String) throws -> MSALNativeAuthMFAGraphDeletionRequest
+    typealias Submit = (String, isolated (any Actor)?) async throws -> Void
     let tokenParameters: MSALTokenProviderParameters
     private let submit: Submit
     private var hasStarted = false
 
-    convenience init(account: MSALNativeAuthMFAAccountRecord, build: @escaping Builder = {
-        try MSALNativeAuthMFAGraphDeletionRequest(endpoint: $0, parameters: $1, token: $2)
+    convenience init(account: MSALNativeAuthMFAAccountRecord, correlationId: UUID, build: @escaping Builder = {
+        try MSALNativeAuthMFAGraphDeletionRequest(endpoint: $0, correlationId: $1, accessToken: $2)
     }) throws {
         guard let host = account.endpoint.host?.lowercased(),
               host.hasSuffix(".microsoft.com") || host.hasSuffix(".phonefactor.net") else {
@@ -52,14 +52,14 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
             scopes: ["https://graph.microsoft.com/UserAuthenticationMethod.ReadWrite"],
             claimsRequestJSON: #"{"access_token":{"amr":{"essential":true,"values":["ngcmfa"]}}}"#,
             tenantId: account.tenantId, objectId: account.objectId, loginHint: account.username,
-            correlationId: MSALNativeAuthMFARequestContext.correlationId ?? UUID()
+            correlationId: correlationId
         )
         guard let endpoint = URL(string:
             "https://graph.microsoft.com/v1.0/users/\(account.objectId)/authentication/microsoftAuthenticatorMethods/\(account.phoneAppDetailId)"
         ) else { throw Failure.invalidResponse }
         try MSALNativeAuthMFAEndpoint.validateGraphDeletion(endpoint)
-        self.init(tokenParameters: tokenParameters) { token, isolation in
-            let request = try build(endpoint, tokenParameters, token)
+        self.init(tokenParameters: tokenParameters) { accessToken, isolation in
+            let request = try build(endpoint, correlationId, accessToken)
             try await request.execute(isolation: isolation)
         }
     }
@@ -85,6 +85,27 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
         }
         try Task.checkCancellation()
         try beforeSubmission()
-        try await submit(token, isolation)
+        try validateToken(token)
+        try await submit(token.accessToken, isolation)
+    }
+
+    private func validateToken(_ result: MSALTokenProviderResult) throws {
+        guard let tenantId = tokenParameters.tenantId, let objectId = tokenParameters.objectId,
+              result.tenantId.caseInsensitiveCompare(tenantId) == .orderedSame,
+              result.objectId.caseInsensitiveCompare(objectId) == .orderedSame,
+              result.authorityURL.scheme == "https", result.authorityURL.host == tokenParameters.authorityURL.host else {
+            throw Failure.deletionAccountMismatch
+        }
+
+        let forbidden = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+        guard !result.accessToken.isEmpty,
+              !result.accessToken.unicodeScalars.contains(where: { forbidden.contains($0) }),
+              let expires = result.expiresOn, expires > Date(),
+              result.authenticationScheme.caseInsensitiveCompare("Bearer") == .orderedSame,
+              let requestedScope = tokenParameters.scopes.first,
+              result.scopes.contains(where: {
+                  $0.caseInsensitiveCompare("UserAuthenticationMethod.ReadWrite") == .orderedSame
+                      || $0.caseInsensitiveCompare(requestedScope) == .orderedSame
+              }) else { throw Failure.invalidDeletionToken }
     }
 }

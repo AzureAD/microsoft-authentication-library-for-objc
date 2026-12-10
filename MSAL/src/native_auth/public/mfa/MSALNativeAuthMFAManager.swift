@@ -175,7 +175,8 @@ public actor MSALNativeAuthMFAManager {
     /// Observes waiter installation so callback and cancellation tests do not depend on timer scheduling.
     private let onValidationWaitStarted: (@Sendable () -> Void)?
 
-    private let deletionOperationFactory: @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionOperation
+    typealias DeletionOperationFactory = @Sendable (MSALNativeAuthMFAAccountRecord, UUID) throws -> MSALNativeAuthMFAGraphDeletionOperation
+    private let deletionOperationFactory: DeletionOperationFactory
 
     /// Loaded snapshot plus accepted changes, including best-effort updates whose writes failed.
     private var cachedState: MSALNativeAuthMFAStoredState?
@@ -232,7 +233,7 @@ public actor MSALNativeAuthMFAManager {
         now = { Date() }
         waitForEnrollmentValidationGracePeriod = { try await Task.sleep(for: .seconds(1)) }
         onValidationWaitStarted = nil
-        deletionOperationFactory = { try MSALNativeAuthMFAGraphDeletionOperation(account: $0) }
+        deletionOperationFactory = { try MSALNativeAuthMFAGraphDeletionOperation(account: $0, correlationId: $1) }
     }
 
     internal init(
@@ -243,8 +244,8 @@ public actor MSALNativeAuthMFAManager {
             try await Task.sleep(for: .seconds(1))
         },
         onValidationWaitStarted: (@Sendable () -> Void)? = nil,
-        deletionOperationFactory: @escaping @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionOperation = {
-            try MSALNativeAuthMFAGraphDeletionOperation(account: $0)
+        deletionOperationFactory: @escaping DeletionOperationFactory = {
+            try MSALNativeAuthMFAGraphDeletionOperation(account: $0, correlationId: $1)
         },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -396,8 +397,9 @@ public actor MSALNativeAuthMFAManager {
         registrationId: String,
         tokenProvider: any MSALTokenProvider
     ) async throws {
-        try await withErrorMapping { manager in
-            try await manager.deleteRegistration(registrationId: registrationId, tokenProvider: tokenProvider)
+        let correlationId = UUID()
+        try await withErrorMapping(correlationId: correlationId) { manager in
+            try await manager.deleteRegistration(registrationId: registrationId, tokenProvider: tokenProvider, correlationId: correlationId)
         }
     }
 
@@ -440,21 +442,18 @@ public actor MSALNativeAuthMFAManager {
     // MARK: - Private
 
     private func withErrorMapping<Value: Sendable>(
+        correlationId: UUID = UUID(),
         _ operation: @Sendable (isolated MSALNativeAuthMFAManager) async throws -> Value
     ) async throws -> Value {
-        let correlationId = UUID()
-
-        return try await MSALNativeAuthMFARequestContext.$correlationId.withValue(correlationId) {
-            try await OperationContext.$correlationId.withValue(correlationId) {
-                do {
-                    return try await operation(self)
-                } catch let error as MSALNativeAuthMFATokenProviderError {
-                    throw error.underlying
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
-                }
+        try await OperationContext.$correlationId.withValue(correlationId) {
+            do {
+                return try await operation(self)
+            } catch let error as MSALNativeAuthMFATokenProviderError {
+                throw error.underlying
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
             }
         }
     }
@@ -482,7 +481,8 @@ public actor MSALNativeAuthMFAManager {
     /// - Throws: Missing or changed registration, conflicting work, token/provider, network, storage, or cancellation errors.
     private func deleteRegistration(
         registrationId: String,
-        tokenProvider: any MSALTokenProvider
+        tokenProvider: any MSALTokenProvider,
+        correlationId: UUID
     ) async throws {
         let storedState = try loadState()
         guard registrationIdBeingDeleted == nil else {
@@ -498,7 +498,7 @@ public actor MSALNativeAuthMFAManager {
             return
         }
 
-        let operation = try deletionOperationFactory(account)
+        let operation = try deletionOperationFactory(account, correlationId)
         let registrationGeneration = registrationGenerations[registrationId]
         registrationIdBeingDeleted = registrationId
         defer {

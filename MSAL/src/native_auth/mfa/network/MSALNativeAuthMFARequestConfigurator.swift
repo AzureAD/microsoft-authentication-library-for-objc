@@ -32,7 +32,7 @@ internal enum MSALNativeAuthMFARequestConfigurator {
     static func configure(
         _ request: MSIDHttpRequest,
         urlRequest: URLRequest,
-        correlationId: UUID = MSALNativeAuthMFARequestContext.correlationId ?? UUID(),
+        correlationId: UUID,
         responseSerializer: MSIDResponseSerialization
     ) throws {
         let configuration = URLSessionConfiguration.ephemeral
