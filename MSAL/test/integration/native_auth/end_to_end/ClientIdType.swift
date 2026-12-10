@@ -28,6 +28,8 @@ import Foundation
 enum ClientIdType {
     case password
     case passwordAndAttributes
+    case passwordAndAttributesUsername
     case code
     case codeAndAttributes
+    case codeAndAttributesUsername
 }
