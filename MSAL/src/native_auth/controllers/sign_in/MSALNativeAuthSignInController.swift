@@ -651,7 +651,8 @@ final class MSALNativeAuthSignInController: MSALNativeAuthTokenController, MSALN
             correlationId: context.correlationId()
         )
         return .init(
-            .error(error: errorType.convertToVerifyCodeError(correlationId: context.correlationId()), newState: state),
+            .error(error: errorType.convertToVerifyCodeError(correlationId: context.correlationId()),
+                   newState: errorType.isTerminal ? nil : state),
             correlationId: context.correlationId()
         )
     }
@@ -678,7 +679,8 @@ final class MSALNativeAuthSignInController: MSALNativeAuthTokenController, MSALN
             correlationId: telemetryInfo.context.correlationId()
         )
         return .init(
-            .error(error: errorType.convertToPasswordRequiredError(correlationId: telemetryInfo.context.correlationId()), newState: state),
+            .error(error: errorType.convertToPasswordRequiredError(correlationId: telemetryInfo.context.correlationId()),
+                   newState: errorType.isTerminal ? nil : state),
             correlationId: telemetryInfo.context.correlationId()
         )
     }

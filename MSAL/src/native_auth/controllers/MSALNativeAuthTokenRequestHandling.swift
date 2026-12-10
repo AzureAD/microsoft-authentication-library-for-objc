@@ -62,8 +62,8 @@ extension MSALNativeAuthTokenRequestHandling {
                 tokenResponse.correlationId = tokenResponse.correlationId ?? requestCorrelationId
                 return .success(tokenResponse)
             } catch {
-                MSALNativeAuthLogger.log(level: .error, context: context, format: "Error token request - Both result and error are nil")
-                return .failure(MSALNativeAuthInternalError.invalidResponse)
+                MSALNativeAuthLogger.log(level: .error, context: context, format: "Token response validation failed")
+                return .failure(error)
             }
         }
     }
