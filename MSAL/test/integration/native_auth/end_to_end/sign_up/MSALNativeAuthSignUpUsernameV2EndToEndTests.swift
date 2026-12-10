@@ -426,7 +426,6 @@ final class MSALNativeAuthSignUpUsernameV2EndToEndTests: MSALNativeAuthEndToEndB
 
         var attributes = AttributesStub.allAttributes
         attributes["username"] = existingUsername
-        attributes["displayName"] = "Native Auth E2E User"
         let parameters = MSALNativeAuthSignUpParametersV2(username: username)
         parameters.attributes = attributes
         parameters.correlationId = correlationId

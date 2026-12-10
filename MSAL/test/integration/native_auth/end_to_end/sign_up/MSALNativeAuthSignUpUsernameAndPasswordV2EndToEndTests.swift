@@ -641,10 +641,7 @@ final class MSALNativeAuthSignUpUsernameAndPasswordV2EndToEndTests: MSALNativeAu
         attributes: [String: Any]? = nil
     ) -> MSALNativeAuthSignUpParametersV2 {
         let parameters = MSALNativeAuthSignUpParametersV2(username: username)
-        var signUpAttributes = attributes ?? [:]
-        // TODO: Remove this temporary requirement after these tests migrate to the ciam6 tenant.
-        signUpAttributes["displayName"] = "Native Auth E2E User"
-        parameters.attributes = signUpAttributes
+        parameters.attributes = attributes
         parameters.correlationId = correlationId
         return parameters
     }

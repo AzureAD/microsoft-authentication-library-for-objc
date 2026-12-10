@@ -119,6 +119,10 @@ final class MSALNativeAuthSignInWithMFAV2EndToEndTests: MSALNativeAuthEndToEndPa
 
     @MainActor
     func test_signInAuthenticationContextClaim_mfaFlowIsTriggeredAndAccessTokenContainsClaims() async throws {
+#if os(macOS)
+        throw XCTSkip("Skipped on macOS, matching V1, pending investigation of Keychain access during token retrieval")
+#endif
+
         guard let username = retrieveUsernameForSignInUsernameAndPassword(),
               let password = await retrievePasswordForSignInUsername(),
               let application = initialisePublicClientApplication(customAuthorityURLFormat: .tenantSubdomainTenantId)
