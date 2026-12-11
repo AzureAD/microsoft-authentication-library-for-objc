@@ -246,7 +246,6 @@
     {
         return nil;
     }
-    resultScheme.proofSigningKeyPair = self.proofSigningKeyPair;
     resultScheme.bindingValidationEnabled = self.bindingValidationEnabled;
 
     NSError *projectionError = nil;
@@ -288,7 +287,7 @@
     {
         return accessToken.accessToken;
     }
-    MSIDAssymetricKeyPair *signer = self.proofSigningKeyPair ?: self.keyPair;
+    MSIDAssymetricKeyPair *signer = self.keyPair;
     NSDictionary *headers = [self authorizationHeadersForToken:accessToken.accessToken signer:signer nonce:nil error:error];
     if (!headers)
     {

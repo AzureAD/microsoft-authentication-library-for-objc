@@ -54,9 +54,6 @@ typedef NS_ENUM(NSInteger, MSALTestAppDPoPResourceVerdict)
 @property (nonatomic, readonly) BOOL resourceValidationEnabled;
 @property (nonatomic, readonly) BOOL bindingValidationEnabled;
 
-// Setting a different signer deliberately exercises resource-side wrong-key rejection.
-@property (nonatomic, nullable) MSIDAssymetricKeyPair *proofSigningKeyPair;
-
 // Set dpopValidateResource=NO for acquisition only; otherwise supply an HTTPS
 // dpopRequestUrl and optionally dpopHttpMethod (GET). Opt in to the three-case
 // enforcing-endpoint harness with dpopValidateBinding=YES in a separate profile.

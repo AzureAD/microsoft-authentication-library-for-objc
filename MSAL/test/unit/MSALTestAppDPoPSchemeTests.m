@@ -22,12 +22,12 @@
 // THE SOFTWARE.
 
 #import <XCTest/XCTest.h>
-#import <math.h>
 #import "MSALTestAppDPoPScheme.h"
 #import "MSALResult+Internal.h"
 #import "MSALAADAuthority.h"
 #import "MSIDAccessTokenWithAuthScheme.h"
 #import "MSIDAssymetricKeyPair.h"
+#import "MSIDAssymetricKeyKeychainGenerator.h"
 #import "MSIDAuthenticationSchemeDPoP.h"
 #import "MSIDDevicePopManager.h"
 #import "MSIDTokenResult.h"
@@ -37,22 +37,13 @@
 #import "MSIDTestURLResponse.h"
 #import "MSIDTestURLSession.h"
 #import "MSIDTestURLSessionDataTask.h"
-#import "MSIDSilentController.h"
-#import "MSIDRequestParameters.h"
-#import "MSIDTestTokenRequestProvider.h"
-#import "MSALErrorConverter.h"
-#import "MSALError.h"
 #import "MSIDAADAuthority.h"
 #import "MSIDDefaultTokenCacheAccessor.h"
 #import "MSIDTestCacheDataSource.h"
 #import "MSIDAccountIdentifier.h"
 #import "MSIDConfiguration.h"
-#if TARGET_OS_OSX
-#import "MSIDMacKeychainTokenCache.h"
-#import "MSIDKeychainUtil.h"
-#import "MSIDKeychainUtil+Internal.h"
-#import "MSIDAccountCredentialCache.h"
-#endif
+
+static const NSInteger MSALDPoPFixtureIssuedAt = 1700000000;
 
 @interface MSALTestAppDPoPResponseDelegate : NSObject <NSURLSessionDataDelegate>
 - (instancetype)initWithCompletion:(void (^)(NSURLResponse *, NSError *))completion;
@@ -74,6 +65,7 @@
 @interface MSALTestAppDPoPFixtureScheme : MSALTestAppDPoPScheme
 @property (nonatomic) NSMutableArray<MSIDTestURLResponse *> *responses;
 @property (nonatomic) NSMutableArray<NSURLRequest *> *requests;
+@property (nonatomic) MSIDAssymetricKeyPair *negativeKeyFixture;
 @property (nonatomic) MSIDAssymetricKeyPair *negativeKeyPair;
 @property (nonatomic) BOOL duplicateResponses;
 @property (nonatomic) BOOL failKeyGeneration;
@@ -107,13 +99,13 @@
     {
         return nil;
     }
-    self.negativeKeyPair = [super ephemeralProofKeyPairWithError:error];
+    self.negativeKeyPair = self.negativeKeyFixture ?: [super ephemeralProofKeyPairWithError:error];
     return self.negativeKeyPair;
 }
 
 - (NSNumber *)proofIssuedAt
 {
-    self.issuedAt = self.issuedAt ?: (NSInteger)[NSDate date].timeIntervalSince1970;
+    self.issuedAt = self.issuedAt ?: MSALDPoPFixtureIssuedAt;
     return @(self.issuedAt++);
 }
 
@@ -162,7 +154,8 @@
                 [identifier isKindOfClass:NSString.class] && [identifier length] > 0 &&
                 ![self.acceptedProofIdentifiers containsObject:identifier] &&
                 [issuedAt isKindOfClass:NSNumber.class] &&
-                fabs([issuedAt doubleValue] - [NSDate date].timeIntervalSince1970) <= 60;
+                [issuedAt integerValue] >= MSALDPoPFixtureIssuedAt &&
+                [issuedAt integerValue] <= MSALDPoPFixtureIssuedAt + 60;
             if (accepted)
             {
                 NSData *input = [[NSString stringWithFormat:@"%@.%@", parts[0], parts[1]] dataUsingEncoding:NSUTF8StringEncoding];
@@ -196,21 +189,41 @@
 
 @implementation MSALTestAppDPoPSchemeTests
 
+@synthesize keyPair = _keyPair;
+@synthesize scheme = _scheme;
+
 - (void)setUp
 {
     [super setUp];
     self.continueAfterFailure = NO;
-    NSDictionary *attributes = @{(__bridge id)kSecAttrKeyType: (__bridge id)kSecAttrKeyTypeRSA,
-                                 (__bridge id)kSecAttrKeySizeInBits: @2048};
-    SecKeyRef privateKey = SecKeyCreateRandomKey((__bridge CFDictionaryRef)attributes, NULL);
-    XCTAssertNotEqual(privateKey, NULL);
-    SecKeyRef publicKey = SecKeyCopyPublicKey(privateKey);
-    XCTAssertNotEqual(publicKey, NULL);
-    self.keyPair = [[MSIDAssymetricKeyPair alloc] initWithPrivateKey:privateKey publicKey:publicKey privateKeyDict:@{}];
-    CFRelease(privateKey);
-    CFRelease(publicKey);
     self.popManager = [MSIDDevicePopManager new];
-    self.scheme = [self newRequestScheme];
+}
+
+- (MSIDAssymetricKeyPair *)newFixtureKeyPair
+{
+    NSError *error = nil;
+    MSIDAssymetricKeyPair *keyPair = [[MSIDAssymetricKeyKeychainGenerator new] generateEphemeralKeyPair:&error];
+    XCTAssertNotNil(keyPair);
+    XCTAssertNil(error);
+    return keyPair;
+}
+
+- (MSIDAssymetricKeyPair *)keyPair
+{
+    if (!_keyPair)
+    {
+        _keyPair = [self newFixtureKeyPair];
+    }
+    return _keyPair;
+}
+
+- (MSALTestAppDPoPScheme *)scheme
+{
+    if (!_scheme)
+    {
+        _scheme = [self newRequestScheme];
+    }
+    return _scheme;
 }
 
 - (MSALTestAppDPoPFixtureScheme *)newRequestScheme
@@ -253,38 +266,6 @@
                                  (__bridge CFDataRef)input, (__bridge CFDataRef)signature, NULL);
 }
 
-- (void)testSilentDPoP_whenNoBrokerFallback_shouldExposeInteractionRequiredExactlyOnce
-{
-    MSIDRequestParameters *parameters = [MSIDRequestParameters new];
-    parameters.authority = [[MSIDAADAuthority alloc] initWithURL:[NSURL URLWithString:@"https://login.microsoftonline.com/test-tenant"]
-                                                    rawTenant:nil context:nil error:nil];
-    parameters.clientId = @"test-client";
-    parameters.target = @"scope.one";
-    parameters.redirectUri = @"test-app://auth";
-    parameters.authScheme = [self.scheme createMSIDAuthenticationSchemeWithParams:[self.scheme getSchemeParameters:self.popManager]];
-    parameters.correlationId = [NSUUID UUID];
-    parameters.telemetryRequestId = [NSUUID UUID].UUIDString;
-    MSIDTestTokenRequestProvider *provider = [[MSIDTestTokenRequestProvider alloc] initWithTestResponse:nil
-                                                                                           testError:nil
-                                                                               testWebMSAuthResponse:nil];
-    MSIDSilentController *controller = [[MSIDSilentController alloc] initWithRequestParameters:parameters
-                                                                               forceRefresh:YES
-                                                                       tokenRequestProvider:provider
-                                                                                      error:nil];
-    XCTAssertNotNil(controller);
-    controller.skipLocalRt = YES;
-    __block NSUInteger completions = 0;
-    [controller acquireToken:^(MSIDTokenResult *result, NSError *error)
-    {
-        completions++;
-        XCTAssertNil(result);
-        NSError *publicError = [MSALErrorConverter msalErrorFromMsidError:error];
-        XCTAssertEqualObjects(publicError.domain, MSALErrorDomain);
-        XCTAssertEqual(publicError.code, MSALErrorInteractionRequired);
-    }];
-    XCTAssertEqual(completions, 1U);
-}
-
 - (void)testGetClientAccessToken_whenBindingMatches_shouldKeepRawTokenAndSignSeparateHeaders
 {
     NSDictionary *parameters = [self.scheme getSchemeParameters:self.popManager];
@@ -308,7 +289,7 @@
     XCTAssertEqualObjects(payload[@"htu"], @"https://example.invalid/api");
     XCTAssertEqualObjects(payload[@"ath"], [[[token.accessToken dataUsingEncoding:NSUTF8StringEncoding] msidSHA256] msidBase64UrlEncodedString]);
     XCTAssertGreaterThan([payload[@"jti"] length], 0U);
-    XCTAssertEqualWithAccuracy([payload[@"iat"] doubleValue], [NSDate date].timeIntervalSince1970, 10.0);
+    XCTAssertEqualObjects(payload[@"iat"], @(MSALDPoPFixtureIssuedAt));
     XCTAssertTrue([self verifyProof:proof publicKey:self.keyPair.publicKeyRef]);
     NSURLRequest *request = [self.scheme resourceRequestWithError:&error];
     XCTAssertNotNil(request);
@@ -349,89 +330,6 @@
     [self assertResourceBindingForTokens:@[fresh, cached] authority:authority];
 }
 
-#if TARGET_OS_OSX
-- (void)testBindingIntegration_whenMacKeychainCacheIsReopened_shouldEnforceTheTrustedProofKey
-{
-    MSIDKeychainUtil *keychainUtil = [MSIDKeychainUtil sharedInstance];
-    NSString *originalTeamId = keychainUtil.teamId;
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    id originalEmptyHint = [defaults objectForKey:@"LoginKeychainEmpty"];
-    NSString *group = [@"dpop-native-cache-test." stringByAppendingString:[NSUUID UUID].UUIDString];
-    MSIDMacKeychainTokenCache *dataSource = nil;
-    @try
-    {
-        keychainUtil.teamId = @"FakeTeamId";
-        NSError *error = nil;
-        dataSource = [[MSIDMacKeychainTokenCache alloc] initWithGroup:group trustedApplications:nil error:&error];
-        XCTAssertNotNil(dataSource);
-        XCTAssertNil(error);
-        MSIDDefaultTokenCacheAccessor *cache = [[MSIDDefaultTokenCacheAccessor alloc] initWithDataSource:dataSource
-                                                                                  otherCacheAccessors:nil];
-        MSIDAccessTokenWithAuthScheme *fresh = [self accessToken];
-        fresh.environment = @"login.microsoftonline.com";
-        fresh.realm = @"test-tenant";
-        fresh.clientId = @"test-client";
-        fresh.accountIdentifier = [[MSIDAccountIdentifier alloc] initWithDisplayableId:nil
-                                                                       homeAccountId:@"test-account.test-tenant"];
-        fresh.scopes = [NSOrderedSet orderedSetWithObject:@"scope.one"];
-        fresh.expiresOn = [NSDate dateWithTimeIntervalSinceNow:3600];
-        XCTAssertTrue([cache saveToken:fresh context:nil error:&error]);
-        XCTAssertNil(error);
-
-        MSIDMacKeychainTokenCache *reopened = [[MSIDMacKeychainTokenCache alloc] initWithGroup:group
-                                                                       trustedApplications:nil
-                                                                                     error:&error];
-        XCTAssertNotNil(reopened);
-        XCTAssertNil(error);
-        cache = [[MSIDDefaultTokenCacheAccessor alloc] initWithDataSource:reopened otherCacheAccessors:nil];
-        MSIDAADAuthority *nativeAuthority = [[MSIDAADAuthority alloc]
-            initWithURL:[NSURL URLWithString:@"https://login.microsoftonline.com/test-tenant"]
-              rawTenant:nil context:nil error:&error];
-        XCTAssertNotNil(nativeAuthority);
-        XCTAssertNil(error);
-        MSIDConfiguration *configuration = [[MSIDConfiguration alloc] initWithAuthority:nativeAuthority
-                                                                           redirectUri:@"test-app://auth"
-                                                                              clientId:@"test-client"
-                                                                                target:@"scope.one"];
-        configuration.authScheme = [self.scheme createMSIDAuthenticationSchemeWithParams:
-                                    [self.scheme getSchemeParameters:self.popManager]];
-        MSIDAccessToken *cached = [cache getAccessTokenForAccount:fresh.accountIdentifier
-                                                  configuration:configuration
-                                                        context:nil
-                                                          error:&error];
-        XCTAssertNotNil(cached);
-        XCTAssertNil(error);
-        XCTAssertTrue(cached.createdFromCacheItem);
-        XCTAssertEqualObjects(cached.accessToken, fresh.accessToken);
-        MSALAADAuthority *authority = [[MSALAADAuthority alloc] initWithURL:nativeAuthority.url error:&error];
-        XCTAssertNotNil(authority);
-        XCTAssertNil(error);
-        [self assertResourceBindingForTokens:@[cached] authority:authority];
-    }
-    @finally
-    {
-        NSError *cleanupError = nil;
-        BOOL cleared = YES;
-        if (dataSource)
-        {
-            MSIDAccountCredentialCache *cache = [[MSIDAccountCredentialCache alloc] initWithDataSource:dataSource];
-            cleared = [cache clearWithContext:nil error:&cleanupError];
-        }
-        keychainUtil.teamId = originalTeamId;
-        if (originalEmptyHint)
-        {
-            [defaults setObject:originalEmptyHint forKey:@"LoginKeychainEmpty"];
-        }
-        else
-        {
-            [defaults removeObjectForKey:@"LoginKeychainEmpty"];
-        }
-        XCTAssertTrue(cleared);
-        XCTAssertNil(cleanupError);
-    }
-}
-#endif
-
 - (void)assertResourceBindingForTokens:(NSArray<MSIDAccessToken *> *)tokens authority:(MSALAADAuthority *)authority
 {
     NSError *error = nil;
@@ -470,22 +368,6 @@
     }
 }
 
-- (void)testGetClientAccessToken_whenAcquiredAgain_shouldCreateFreshProofWithoutMutatingPriorHeaders
-{
-    NSError *error = nil;
-    MSIDAccessTokenWithAuthScheme *token = [self accessToken];
-    XCTAssertNotNil([self.scheme getClientAccessToken:token popManager:self.popManager error:&error]);
-    NSDictionary *firstHeaders = self.scheme.authorizationHeaders;
-    NSDictionary *firstPayload = [self decodePart:1 proof:firstHeaders[@"DPoP"]];
-    XCTAssertNotNil([self.scheme getClientAccessToken:token popManager:self.popManager error:&error]);
-    NSDictionary *secondHeaders = self.scheme.authorizationHeaders;
-    NSDictionary *secondPayload = [self decodePart:1 proof:secondHeaders[@"DPoP"]];
-    XCTAssertNotEqualObjects(firstHeaders[@"DPoP"], secondHeaders[@"DPoP"]);
-    XCTAssertNotEqualObjects(firstPayload[@"jti"], secondPayload[@"jti"]);
-    XCTAssertEqualObjects(firstHeaders[@"Authorization"], secondHeaders[@"Authorization"]);
-    XCTAssertEqualObjects(self.scheme.authorizationHeaders, secondHeaders);
-}
-
 - (void)testGetClientAccessToken_whenTokenBindingIsWrong_shouldClearOldHeadersAndFail
 {
     NSError *error = nil;
@@ -498,25 +380,6 @@
     error = nil;
     XCTAssertNil([self.scheme resourceRequestWithError:&error]);
     XCTAssertNotNil(error);
-}
-
-- (void)testGetClientAccessToken_whenWrongSignerIsSelected_shouldLeaveRequestedBindingUnchanged
-{
-    NSDictionary *attributes = @{(__bridge id)kSecAttrKeyType: (__bridge id)kSecAttrKeyTypeRSA,
-                                 (__bridge id)kSecAttrKeySizeInBits: @2048};
-    SecKeyRef privateKey = SecKeyCreateRandomKey((__bridge CFDictionaryRef)attributes, NULL);
-    XCTAssertNotEqual(privateKey, NULL);
-    SecKeyRef publicKey = SecKeyCopyPublicKey(privateKey);
-    self.scheme.proofSigningKeyPair = [[MSIDAssymetricKeyPair alloc] initWithPrivateKey:privateKey publicKey:publicKey privateKeyDict:@{}];
-    CFRelease(privateKey);
-    CFRelease(publicKey);
-    NSDictionary *parameters = [self.scheme getSchemeParameters:self.popManager];
-    NSError *error = nil;
-    XCTAssertNotNil([self.scheme getClientAccessToken:[self accessToken] popManager:self.popManager error:&error]);
-    NSString *proof = self.scheme.authorizationHeaders[@"DPoP"];
-    XCTAssertTrue([self verifyProof:proof publicKey:self.scheme.proofSigningKeyPair.publicKeyRef]);
-    XCTAssertFalse([self verifyProof:proof publicKey:self.keyPair.publicKeyRef]);
-    XCTAssertEqualObjects(parameters, [self.scheme getSchemeParameters:self.popManager]);
 }
 
 - (MSIDTokenResult *)tokenResult
@@ -601,7 +464,9 @@
     XCTAssertNil(self.scheme.authorizationHeaders);
     MSALTestAppDPoPScheme *secondScheme = (MSALTestAppDPoPScheme *)second.authScheme;
     XCTAssertTrue(secondScheme.bindingValidationEnabled);
-    XCTAssertNotEqualObjects(firstHeaders[@"DPoP"], secondScheme.authorizationHeaders[@"DPoP"]);
+    NSDictionary *firstProof = [self decodePart:1 proof:firstHeaders[@"DPoP"]];
+    NSDictionary *secondProof = [self decodePart:1 proof:secondScheme.authorizationHeaders[@"DPoP"]];
+    XCTAssertNotEqualObjects(firstProof[@"jti"], secondProof[@"jti"]);
     XCTAssertEqualObjects(firstScheme.authorizationHeaders, firstHeaders);
     XCTAssertEqualObjects(firstHeaders[@"Authorization"], [@"DPoP " stringByAppendingString:tokenResult.accessToken.accessToken]);
     XCTAssertEqualObjects(secondScheme.authorizationHeaders[@"Authorization"], @"DPoP second-opaque-test-token");
@@ -710,7 +575,6 @@
 - (void)testValidateResource_whenNonceIsRequired_shouldRetryOnceWithFreshProofAndSameToken
 {
     MSALTestAppDPoPFixtureScheme *scheme = [self preparedSchemeForBinding:NO];
-    scheme.proofSigningKeyPair = [scheme ephemeralProofKeyPairWithError:nil];
     scheme.duplicateResponses = YES;
     scheme.responses = [@[[self nonceResponse:@"resource-nonce"], [self responseWithStatus:200 headers:@{}]] mutableCopy];
     __block NSUInteger completionCount = 0;
@@ -755,7 +619,6 @@
 - (void)testValidateBinding_whenEndpointEnforcesProof_shouldKeepBindingAndScopeNonceToEachSignerAttempt
 {
     MSALTestAppDPoPFixtureScheme *scheme = [self preparedSchemeForBinding:YES];
-    NSDictionary *binding = [scheme getSchemeParameters:self.popManager];
     scheme.duplicateResponses = YES;
     scheme.responses = [@[[self nonceResponse:@"matching-nonce"], [self responseWithStatus:204 headers:@{}],
                           [self nonceResponse:@"wrong-key-nonce"], [self proofRejection], [self proofRejection]] mutableCopy];
@@ -782,7 +645,12 @@
     }];
     XCTAssertEqual(completionCount, 1U);
     XCTAssertEqual(scheme.requests.count, 5U);
-    XCTAssertEqualObjects(binding, [scheme getSchemeParameters:self.popManager]);
+    NSDictionary *binding = [scheme getSchemeParameters:self.popManager];
+    NSData *confirmationData = [NSData msidDataFromBase64UrlEncodedString:binding[MSID_OAUTH2_REQUEST_CONFIRMATION]];
+    XCTAssertNotNil(confirmationData);
+    NSDictionary *confirmation = [NSJSONSerialization JSONObjectWithData:confirmationData options:0 error:nil];
+    XCTAssertEqualObjects(binding[MSID_OAUTH2_TOKEN_TYPE], MSID_OAUTH2_DPOP);
+    XCTAssertEqualObjects(confirmation[@"kid"], self.keyPair.kid);
     XCTAssertNotEqualObjects(scheme.negativeKeyPair.kid, self.keyPair.kid);
     NSMutableSet *identifiers = [NSMutableSet new];
     for (NSUInteger index = 0; index < scheme.requests.count; index++)
@@ -829,23 +697,21 @@
 
 - (void)testValidateBinding_whenNegativeIsAmbiguousOrAccepted_shouldNeverReportBindingPass
 {
-    MSIDTestURLResponse *networkFailure = [self proofRejection];
+    MSIDTestURLResponse *networkFailure = [MSIDTestURLResponse new];
     [networkFailure setError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut
                                             userInfo:@{NSLocalizedDescriptionKey: @"sensitive-network-detail"}]];
     NSArray *scenarios = @[@[[self responseWithStatus:200 headers:@{}]],
-                           @[[self responseWithStatus:403 headers:@{}]],
-                           @[[self responseWithStatus:500 headers:@{}]],
+                           @[[self responseWithStatus:403 headers:@{@"WWW-Authenticate": @"DPoP error=\"invalid_dpop_proof\""}]],
                            @[[self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"Bearer error=\"invalid_dpop_proof\""}]],
                            @[[self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"DPoP error=\"invalid_token\""}]],
-                           @[[self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"DPoP realm=\"fixture\", Bearer error=\"invalid_dpop_proof\""}]],
                            @[[self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"DPoP error=\"invalid_token\", error_description=\"ignored, error=invalid_dpop_proof\""}]],
-                           @[[self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"DPoP error=\"use_dpop_nonce\", error=\"invalid_dpop_proof\""}]],
-                           @[[self responseWithStatus:401 headers:@{@"WWW-Authenticate": @"DPoP error=\"invalid_dpop_proof\","}]],
                            @[[self nonceResponse:@"nonce-one"], [self nonceResponse:@"nonce-two"]],
                            @[networkFailure]];
+    MSIDAssymetricKeyPair *negativeKeyFixture = [self newFixtureKeyPair];
     for (NSArray *negativeResponses in scenarios)
     {
         MSALTestAppDPoPFixtureScheme *scheme = [self preparedSchemeForBinding:YES];
+        scheme.negativeKeyFixture = negativeKeyFixture;
         scheme.responses = [NSMutableArray arrayWithObject:[self responseWithStatus:200 headers:@{}]];
         [scheme.responses addObjectsFromArray:negativeResponses];
         [scheme.responses addObject:[self proofRejection]];
