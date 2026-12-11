@@ -348,20 +348,19 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         var account = try XCTUnwrap(self.account)
         account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
 
-        return try MSALNativeAuthMFAGraphDeletionOperation(
-            account: account,
-            correlationId: UUID()
-        ) { objectId, methodId, correlationId, token in
+        let correlationId = UUID()
+        let parameters = try MSALNativeAuthMFAGraphDeletionOperation.tokenParameters(for: account, correlationId: correlationId)
+        return MSALNativeAuthMFAGraphDeletionOperation(tokenParameters: parameters) { [account] token, isolation in
             let request = try MSALNativeAuthMFAGraphDeletionRequest(
-                objectId: objectId,
-                phoneAppDetailId: methodId,
+                objectId: account.objectId,
+                phoneAppDetailId: account.phoneAppDetailId,
                 correlationId: correlationId,
                 accessToken: token
             )
 
             request.sessionManager.session.invalidateAndCancel()
             request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
-            return request
+            try await request.submit(isolation: isolation)
         }
     }
 

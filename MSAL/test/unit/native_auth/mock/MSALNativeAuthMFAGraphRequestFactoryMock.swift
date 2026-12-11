@@ -51,17 +51,16 @@ final class MSALNativeAuthMFAGraphRequestFactoryMock: Sendable {
         }
 
         if let completion = state.snapshot.httpCompletion {
-            return try MSALNativeAuthMFAGraphDeletionOperation(
-                account: account,
-                correlationId: correlationId
-            ) { objectId, methodId, correlationId, token in
-                try MSALNativeAuthMFASerializedGraphRequestMock(
-                    objectId: objectId,
-                    phoneAppDetailId: methodId,
+            let parameters = try MSALNativeAuthMFAGraphDeletionOperation.tokenParameters(for: account, correlationId: correlationId)
+            return MSALNativeAuthMFAGraphDeletionOperation(tokenParameters: parameters) { token, isolation in
+                let request = try MSALNativeAuthMFASerializedGraphRequestMock(
+                    objectId: account.objectId,
+                    phoneAppDetailId: account.phoneAppDetailId,
                     correlationId: correlationId,
                     accessToken: token,
                     completion: completion
                 )
+                try await request.submit(isolation: isolation)
             }
         }
 

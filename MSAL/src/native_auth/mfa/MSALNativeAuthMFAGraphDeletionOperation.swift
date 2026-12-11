@@ -32,23 +32,34 @@ import Foundation
 internal final class MSALNativeAuthMFAGraphDeletionOperation {
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
-    typealias Builder = (
-        _ objectId: String,
-        _ phoneAppDetailId: String,
-        _ correlationId: UUID,
-        _ accessToken: String
-    ) throws -> MSALNativeAuthMFAGraphDeletionRequest
     typealias Submit = (_ accessToken: String, _ isolation: isolated (any Actor)?) async throws -> Void
 
     let tokenParameters: MSALTokenProviderParameters
     private let submit: Submit
     private var hasStarted = false
 
-    convenience init(
-        account: MSALNativeAuthMFAAccountRecord,
-        correlationId: UUID,
-        build: @escaping Builder = MSALNativeAuthMFAGraphDeletionRequest.init(objectId:phoneAppDetailId:correlationId:accessToken:)
-    ) throws {
+    convenience init(account: MSALNativeAuthMFAAccountRecord, correlationId: UUID) throws {
+        let parameters = try Self.tokenParameters(for: account, correlationId: correlationId)
+        let objectId = account.objectId
+        let phoneAppDetailId = account.phoneAppDetailId
+
+        self.init(tokenParameters: parameters) { accessToken, isolation in
+            let request = try MSALNativeAuthMFAGraphDeletionRequest(
+                objectId: objectId,
+                phoneAppDetailId: phoneAppDetailId,
+                correlationId: correlationId,
+                accessToken: accessToken
+            )
+            try await request.submit(isolation: isolation)
+        }
+    }
+
+    init(tokenParameters: MSALTokenProviderParameters, submit: @escaping Submit) {
+        self.tokenParameters = tokenParameters
+        self.submit = submit
+    }
+
+    static func tokenParameters(for account: MSALNativeAuthMFAAccountRecord, correlationId: UUID) throws -> MSALTokenProviderParameters {
         guard let host = account.endpoint.host?.lowercased(),
               host.hasSuffix(".microsoft.com") || host.hasSuffix(".phonefactor.net") else {
             throw Failure.unsupportedDeletionCloud
@@ -59,7 +70,7 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
             throw Failure.invalidResponse
         }
 
-        let tokenParameters = MSALTokenProviderParameters(
+        return MSALTokenProviderParameters(
             authorityURL: authority,
             scopes: ["https://graph.microsoft.com/UserAuthenticationMethod.ReadWrite"],
             claimsRequestJSON: #"{"access_token":{"amr":{"essential":true,"values":["ngcmfa"]}}}"#,
@@ -68,27 +79,6 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
             loginHint: account.username,
             correlationId: correlationId
         )
-
-        let objectId = account.objectId
-        let phoneAppDetailId = account.phoneAppDetailId
-
-        self.init(tokenParameters: tokenParameters) { accessToken, isolation in
-            let request = try build(objectId, phoneAppDetailId, correlationId, accessToken)
-            defer { request.sessionManager.session.finishTasksAndInvalidate() }
-
-            try Task.checkCancellation()
-            let result = await request.sendAsync(isolation: isolation)
-            let response = try result.mapError(MSALNativeAuthMFAHttpErrorHandler.callbackError).get()
-
-            guard response is Int else {
-                throw Failure.invalidResponse
-            }
-        }
-    }
-
-    init(tokenParameters: MSALTokenProviderParameters, submit: @escaping Submit) {
-        self.tokenParameters = tokenParameters
-        self.submit = submit
     }
 
     func execute(

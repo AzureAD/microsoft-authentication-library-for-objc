@@ -59,4 +59,16 @@ internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
             responseSerializer: MSALNativeAuthMFAGraphDeletionSerializer()
         )
     }
+
+    func submit(isolation: isolated (any Actor)?) async throws {
+        defer { sessionManager.session.finishTasksAndInvalidate() }
+
+        try Task.checkCancellation()
+        let result = await sendAsync(isolation: isolation)
+        let response = try result.mapError(MSALNativeAuthMFAHttpErrorHandler.callbackError).get()
+
+        guard response is Int else {
+            throw Failure.invalidResponse
+        }
+    }
 }
