@@ -43,23 +43,33 @@ internal enum MSALNativeAuthMFARequestConfigurator {
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 45
         configuration.urlCredentialStorage = nil
+
         let delegate = MSIDURLSessionDelegate()
-        delegate.taskWillPerformHTTPRedirectionBlock = { _, _, _, _, completion in completion?(nil) }
+        delegate.taskWillPerformHTTPRedirectionBlock = { _, _, _, _, completion in
+            completion?(nil)
+        }
         guard let manager = MSIDURLSessionManager(configuration: configuration, delegate: delegate, delegateQueue: nil) else {
             throw MSALNativeAuthMFAError.Reason.transportFailure
         }
+
         let context = MSIDBasicContext()
         context.correlationId = correlationId
+
         var urlRequest = originalRequest
         urlRequest.setValue(correlationId.uuidString, forHTTPHeaderField: "client-request-id")
         urlRequest.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "AppName")
-        urlRequest.setValue(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, forHTTPHeaderField: "AppVersion")
+        urlRequest.setValue(
+            Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+            forHTTPHeaderField: "AppVersion"
+        )
+
         request.sessionManager = manager
         request.context = context
         request.urlRequest = urlRequest
         request.parameters = [:]
         // Core's default serializer replaces allHTTPHeaderFields from this dictionary at send time.
         request.headers = urlRequest.allHTTPHeaderFields ?? [:]
+
         // OAuth telemetry's URL/query/body extraction is not suitable for SAS activation material.
         request.telemetry = nil
         request.retryCounter = 0

@@ -124,9 +124,13 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let envelope = MSALNativeAuthMFAXml(name: "request", text: "A&B")
         let correlationId = UUID()
         let request = try MSALNativeAuthMFASASRequest(
-            endpoint: endpoint, envelope: envelope, headers: ["x-ms-mac-action": "GetDetails"],
-            route: MSALNativeAuthMFASASEndpoint.Route.phoneApp, correlationId: correlationId
+            endpoint: endpoint,
+            envelope: envelope,
+            headers: ["x-ms-mac-action": "GetDetails"],
+            route: MSALNativeAuthMFASASEndpoint.Route.phoneApp,
+            correlationId: correlationId
         )
+
         let transport = MSALNativeAuthMFAURLSessionMock()
         transport.state.withValue {
             $0.statusCode = 200
@@ -160,9 +164,13 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             MSALNativeAuthMFAXml(name: "soap:Body", children: [MSALNativeAuthMFAXml(name: "ActivateNew", attributes: ["xmlns": namespace])])
         ])
         let request = try MSALNativeAuthMFASASRequest(
-            endpoint: endpoint, envelope: envelope, headers: ["SOAPAction": namespace + "/ActivateNew"],
-            route: MSALNativeAuthMFASASEndpoint.Route.activation, correlationId: UUID()
+            endpoint: endpoint,
+            envelope: envelope,
+            headers: ["SOAPAction": namespace + "/ActivateNew"],
+            route: MSALNativeAuthMFASASEndpoint.Route.activation,
+            correlationId: UUID()
         )
+
         let transport = MSALNativeAuthMFAURLSessionMock()
         transport.state.withValue {
             $0.statusCode = 200
@@ -339,10 +347,18 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     ) throws -> MSALNativeAuthMFAGraphDeletionOperation {
         var account = try XCTUnwrap(self.account)
         account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
-        return try MSALNativeAuthMFAGraphDeletionOperation(account: account, correlationId: UUID()) { objectId, methodId, correlationId, token in
+
+        return try MSALNativeAuthMFAGraphDeletionOperation(
+            account: account,
+            correlationId: UUID()
+        ) { objectId, methodId, correlationId, token in
             let request = try MSALNativeAuthMFAGraphDeletionRequest(
-                objectId: objectId, phoneAppDetailId: methodId, correlationId: correlationId, accessToken: token
+                objectId: objectId,
+                phoneAppDetailId: methodId,
+                correlationId: correlationId,
+                accessToken: token
             )
+
             request.sessionManager.session.invalidateAndCancel()
             request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
             return request
@@ -356,12 +372,19 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     private func graphToken(
-        _ parameters: MSALTokenProviderParameters, accessToken: String = "unit-test-access-token",
-        expires: Date? = Date(timeIntervalSince1970: 4_000_000_000), scheme: String = "Bearer",
-        scopes: [String]? = nil, tenant: String? = nil, object: String? = nil, authority: String? = nil
+        _ parameters: MSALTokenProviderParameters,
+        accessToken: String = "unit-test-access-token",
+        expires: Date? = Date(timeIntervalSince1970: 4_000_000_000),
+        scheme: String = "Bearer",
+        scopes: [String]? = nil,
+        tenant: String? = nil,
+        object: String? = nil,
+        authority: String? = nil
     ) throws -> MSALTokenProviderResult {
         MSALTokenProviderResult(
-            accessToken: accessToken, expiresOn: expires, scopes: scopes ?? parameters.scopes,
+            accessToken: accessToken,
+            expiresOn: expires,
+            scopes: scopes ?? parameters.scopes,
             tenantId: try tenant ?? XCTUnwrap(parameters.tenantId).uppercased(),
             objectId: try object ?? XCTUnwrap(parameters.objectId).uppercased(),
             authorityURL: try authority.map { try XCTUnwrap(URL(string: $0)) } ?? parameters.authorityURL,
@@ -5181,11 +5204,13 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         self.endpoint = account.endpoint
         let storage = try XCTUnwrap(self.storage)
         storage.state.withValue { $0.stored.accounts = [account] }
+
         let transport = MSALNativeAuthMFAHttpCompletionMock(
             statusCode: statusCode, cancellationOrder: cancellationOrder
         )
         let graph = try XCTUnwrap(self.graph)
         graph.state.withValue { $0.httpCompletion = transport }
+
         let provider = try XCTUnwrap(self.provider)
         let authority = try XCTUnwrap(URL(string: "https://login.microsoftonline.com/" + account.tenantId))
         let tokenResult = MSALTokenProviderResult(

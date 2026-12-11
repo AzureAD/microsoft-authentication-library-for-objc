@@ -30,7 +30,9 @@ import Foundation
 
 internal final class MSALNativeAuthMFAGraphDeletionSerializer: NSObject, MSIDResponseSerialization {
     func responseObject(for response: HTTPURLResponse?, data: Data?, context: MSIDRequestContext?) throws -> Any {
-        guard let response else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+        guard let response else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
         guard response.statusCode == 204 || response.statusCode == 404 else {
             throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: response.statusCode)
         }

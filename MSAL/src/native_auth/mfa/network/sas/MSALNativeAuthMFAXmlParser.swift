@@ -33,8 +33,13 @@ internal final class MSALNativeAuthMFAXmlParser: NSObject, XMLParserDelegate {
     var invalid = false
     private var count = 0
 
-    func parser(_ parser: XMLParser, didStartElement elementName: String,
-                namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String]) {
+    func parser(
+        _ parser: XMLParser,
+        didStartElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?,
+        attributes attributeDict: [String: String]
+    ) {
         count += 1
         guard count <= 4096, stack.count < 32, root == nil else {
             invalid = true
@@ -45,7 +50,9 @@ internal final class MSALNativeAuthMFAXmlParser: NSObject, XMLParserDelegate {
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
-        guard !stack.isEmpty else { return }
+        guard !stack.isEmpty else {
+            return
+        }
         stack[stack.count - 1].text += string
     }
 
@@ -64,6 +71,7 @@ internal final class MSALNativeAuthMFAXmlParser: NSObject, XMLParserDelegate {
             parser.abortParsing()
             return
         }
+
         if stack.isEmpty {
             root = node
         } else {

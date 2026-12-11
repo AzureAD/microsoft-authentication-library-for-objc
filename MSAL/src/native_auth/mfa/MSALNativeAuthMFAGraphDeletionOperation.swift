@@ -31,41 +31,58 @@ import Foundation
 /// Acquires a delegated token and submits the Graph DELETE after the manager rechecks the registration.
 internal final class MSALNativeAuthMFAGraphDeletionOperation {
     private typealias Failure = MSALNativeAuthMFAError.Reason
+
     typealias Builder = (
-        _ objectId: String, _ phoneAppDetailId: String, _ correlationId: UUID, _ accessToken: String
+        _ objectId: String,
+        _ phoneAppDetailId: String,
+        _ correlationId: UUID,
+        _ accessToken: String
     ) throws -> MSALNativeAuthMFAGraphDeletionRequest
-    typealias Submit = (String, isolated (any Actor)?) async throws -> Void
+    typealias Submit = (_ accessToken: String, _ isolation: isolated (any Actor)?) async throws -> Void
+
     let tokenParameters: MSALTokenProviderParameters
     private let submit: Submit
     private var hasStarted = false
 
-    convenience init(account: MSALNativeAuthMFAAccountRecord, correlationId: UUID, build: @escaping Builder = {
-        try MSALNativeAuthMFAGraphDeletionRequest(objectId: $0, phoneAppDetailId: $1, correlationId: $2, accessToken: $3)
-    }) throws {
+    convenience init(
+        account: MSALNativeAuthMFAAccountRecord,
+        correlationId: UUID,
+        build: @escaping Builder = MSALNativeAuthMFAGraphDeletionRequest.init(objectId:phoneAppDetailId:correlationId:accessToken:)
+    ) throws {
         guard let host = account.endpoint.host?.lowercased(),
               host.hasSuffix(".microsoft.com") || host.hasSuffix(".phonefactor.net") else {
             throw Failure.unsupportedDeletionCloud
         }
+
         guard UUID(uuidString: account.tenantId) != nil,
               let authority = URL(string: "https://login.microsoftonline.com/" + account.tenantId) else {
             throw Failure.invalidResponse
         }
+
         let tokenParameters = MSALTokenProviderParameters(
             authorityURL: authority,
             scopes: ["https://graph.microsoft.com/UserAuthenticationMethod.ReadWrite"],
             claimsRequestJSON: #"{"access_token":{"amr":{"essential":true,"values":["ngcmfa"]}}}"#,
-            tenantId: account.tenantId, objectId: account.objectId, loginHint: account.username,
+            tenantId: account.tenantId,
+            objectId: account.objectId,
+            loginHint: account.username,
             correlationId: correlationId
         )
+
         let objectId = account.objectId
         let phoneAppDetailId = account.phoneAppDetailId
+
         self.init(tokenParameters: tokenParameters) { accessToken, isolation in
             let request = try build(objectId, phoneAppDetailId, correlationId, accessToken)
             defer { request.sessionManager.session.finishTasksAndInvalidate() }
+
             try Task.checkCancellation()
             let result = await request.sendAsync(isolation: isolation)
             let response = try result.mapError(MSALNativeAuthMFAHttpErrorHandler.callbackError).get()
-            guard response is Int else { throw Failure.invalidResponse }
+
+            guard response is Int else {
+                throw Failure.invalidResponse
+            }
         }
     }
 
@@ -79,15 +96,20 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
         isolation: isolated (any Actor)? = #isolation,
         beforeSubmission: () throws -> Void
     ) async throws {
-        guard !hasStarted else { throw Failure.operationInProgress }
+        guard !hasStarted else {
+            throw Failure.operationInProgress
+        }
         hasStarted = true
+
         try Task.checkCancellation()
+
         let token: MSALTokenProviderResult
         do {
             token = try await tokenProvider.getAccessToken(parameters: tokenParameters)
         } catch {
             throw MSALNativeAuthMFATokenProviderError(underlying: error)
         }
+
         try Task.checkCancellation()
         try beforeSubmission()
         try validateToken(token)
@@ -95,22 +117,30 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
     }
 
     private func validateToken(_ result: MSALTokenProviderResult) throws {
-        guard let tenantId = tokenParameters.tenantId, let objectId = tokenParameters.objectId,
+        guard let tenantId = tokenParameters.tenantId,
+              let objectId = tokenParameters.objectId,
               result.tenantId.caseInsensitiveCompare(tenantId) == .orderedSame,
               result.objectId.caseInsensitiveCompare(objectId) == .orderedSame,
-              result.authorityURL.scheme == "https", result.authorityURL.host == tokenParameters.authorityURL.host else {
+              result.authorityURL.scheme == "https",
+              result.authorityURL.host == tokenParameters.authorityURL.host else {
             throw Failure.deletionAccountMismatch
         }
 
-        let forbidden = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+        let invalidTokenCharacters = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
         guard !result.accessToken.isEmpty,
-              !result.accessToken.unicodeScalars.contains(where: { forbidden.contains($0) }),
-              let expires = result.expiresOn, expires > Date(),
-              result.authenticationScheme.caseInsensitiveCompare("Bearer") == .orderedSame,
-              let requestedScope = tokenParameters.scopes.first,
-              result.scopes.contains(where: {
-                  $0.caseInsensitiveCompare("UserAuthenticationMethod.ReadWrite") == .orderedSame
-                      || $0.caseInsensitiveCompare(requestedScope) == .orderedSame
-              }) else { throw Failure.invalidDeletionToken }
+              !result.accessToken.unicodeScalars.contains(where: { invalidTokenCharacters.contains($0) }),
+              let expiresOn = result.expiresOn,
+              expiresOn > Date(),
+              result.authenticationScheme.caseInsensitiveCompare("Bearer") == .orderedSame else {
+            throw Failure.invalidDeletionToken
+        }
+
+        guard let requestedScope = tokenParameters.scopes.first,
+              result.scopes.contains(where: { scope in
+                  scope.caseInsensitiveCompare("UserAuthenticationMethod.ReadWrite") == .orderedSame
+                      || scope.caseInsensitiveCompare(requestedScope) == .orderedSame
+              }) else {
+            throw Failure.invalidDeletionToken
+        }
     }
 }

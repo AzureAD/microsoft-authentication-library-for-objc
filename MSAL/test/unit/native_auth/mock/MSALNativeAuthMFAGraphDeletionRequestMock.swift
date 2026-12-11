@@ -41,8 +41,10 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
     let sendCount = MSALNativeAuthMFAMockState(0)
 
     init(
-        statusCode: Int, cancellationOrder: CancellationOrder,
-        transportError: NSError? = nil, bypassErrorHandler: Bool = false
+        statusCode: Int,
+        cancellationOrder: CancellationOrder,
+        transportError: NSError? = nil,
+        bypassErrorHandler: Bool = false
     ) {
         self.statusCode = statusCode
         self.cancellationOrder = cancellationOrder
@@ -58,20 +60,33 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
             completion?(nil, MSALNativeAuthMFAError.Reason.invalidResponse)
             return
         }
+
         let serializer = request.responseSerializer
         let deliver: MSIDHttpRequestDidCompleteBlock = { [self] response, error in
             // Synchronous delivery orders cancellation before the awaiting task can resume, without timing sleeps.
-            if cancellationOrder == .beforeCompletion { withUnsafeCurrentTask { $0?.cancel() } }
+            if cancellationOrder == .beforeCompletion {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+
             completion?(response, error)
-            if cancellationOrder == .afterCompletion { withUnsafeCurrentTask { $0?.cancel() } }
+
+            if cancellationOrder == .afterCompletion {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
         }
+
         if bypassErrorHandler {
             deliver(nil, transportError)
         } else {
             handler.handleError(
-                transportError, httpResponse: response, data: Data("<response/>".utf8),
-                httpRequest: request, responseSerializer: serializer,
-                externalSSOContext: nil, context: request.context, completionBlock: deliver
+                transportError,
+                httpResponse: response,
+                data: Data("<response/>".utf8),
+                httpRequest: request,
+                responseSerializer: serializer,
+                externalSSOContext: nil,
+                context: request.context,
+                completionBlock: deliver
             )
         }
     }
@@ -88,8 +103,13 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
 final class MSALNativeAuthMFASerializedGraphRequestMock: MSALNativeAuthMFAGraphDeletionRequest {
     private let completion: MSALNativeAuthMFAHttpCompletionMock
 
-    init(objectId: String, phoneAppDetailId: String, correlationId: UUID, accessToken: String,
-         completion: MSALNativeAuthMFAHttpCompletionMock) throws {
+    init(
+        objectId: String,
+        phoneAppDetailId: String,
+        correlationId: UUID,
+        accessToken: String,
+        completion: MSALNativeAuthMFAHttpCompletionMock
+    ) throws {
         self.completion = completion
         try super.init(objectId: objectId, phoneAppDetailId: phoneAppDetailId, correlationId: correlationId, accessToken: accessToken)
     }
@@ -104,8 +124,13 @@ private final class MSALNativeAuthMFASerializedSASRequestMock: MSALNativeAuthMFA
 
     init(endpoint: URL, completion: MSALNativeAuthMFAHttpCompletionMock) throws {
         self.completion = completion
-        try super.init(endpoint: endpoint, envelope: MSALNativeAuthMFAXml(name: "request"), headers: [:],
-                       route: MSALNativeAuthMFASASEndpoint.Route.phoneApp, correlationId: UUID())
+        try super.init(
+            endpoint: endpoint,
+            envelope: MSALNativeAuthMFAXml(name: "request"),
+            headers: [:],
+            route: MSALNativeAuthMFASASEndpoint.Route.phoneApp,
+            correlationId: UUID()
+        )
     }
 
     override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {
@@ -135,6 +160,7 @@ final class MSALNativeAuthMFAURLSessionMock: URLSession, @unchecked Sendable {
             $0.events.append("creating")
             return $0
         }
+
         if snapshot.cancelBeforeTaskCreation {
             withUnsafeCurrentTask { $0?.cancel() }
             state.withValue { $0.events.append("cancelled") }
@@ -143,6 +169,7 @@ final class MSALNativeAuthMFAURLSessionMock: URLSession, @unchecked Sendable {
             $0.createdAfterInvalidation = $0.events.contains("invalidated")
             $0.events.append("created")
         }
+
         return MSALNativeAuthMFAURLSessionDataTaskMock { [state] in
             state.withValue { $0.events.append("resumed") }
             guard let url = request.url,

@@ -34,24 +34,39 @@ internal protocol MSALNativeAuthMFASASRoute: Sendable {
 }
 
 internal class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
-    init(endpoint: URL, envelope: MSALNativeAuthMFAXml, headers: [String: String], route: any MSALNativeAuthMFASASRoute, correlationId: UUID) throws {
+    init(
+        endpoint: URL,
+        envelope: MSALNativeAuthMFAXml,
+        headers: [String: String],
+        route: any MSALNativeAuthMFASASRoute,
+        correlationId: UUID
+    ) throws {
         var urlRequest = URLRequest(url: endpoint)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        for (name, value) in headers { urlRequest.setValue(value, forHTTPHeaderField: name) }
+        for (name, value) in headers {
+            urlRequest.setValue(value, forHTTPHeaderField: name)
+        }
         urlRequest.httpBody = Data(envelope.encoded.utf8)
         try route.validate(urlRequest)
+
         super.init()
+
         try MSALNativeAuthMFARequestConfigurator.configure(
-            self, urlRequest: urlRequest, correlationId: correlationId, responseSerializer: MSALNativeAuthMFAXmlResponseSerializer(route)
+            self,
+            urlRequest: urlRequest,
+            correlationId: correlationId,
+            responseSerializer: MSALNativeAuthMFAXmlResponseSerializer(route)
         )
     }
 
     func execute(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFAXml {
         defer { sessionManager.session.finishTasksAndInvalidate() }
+
         try Task.checkCancellation()
         let result = await sendAsync(isolation: isolation)
         let serialized = try result.mapError(MSALNativeAuthMFAHttpErrorHandler.callbackError).get()
+
         guard let response = serialized as? MSALNativeAuthMFAHttpResponse<MSALNativeAuthMFAXml> else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
@@ -62,13 +77,20 @@ internal class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
 internal final class MSALNativeAuthMFAXmlResponseSerializer: NSObject, MSIDResponseSerialization {
     private let route: any MSALNativeAuthMFASASRoute
 
-    init(_ route: any MSALNativeAuthMFASASRoute) { self.route = route }
+    init(_ route: any MSALNativeAuthMFASASRoute) {
+        self.route = route
+    }
 
     func responseObject(for response: HTTPURLResponse?, data: Data?, context: MSIDRequestContext?) throws -> Any {
-        guard let response else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+        guard let response else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
         try route.validateSASResponse(response)
+
         // Core buffers before serialization. This bounds parsing input, not download-time memory.
-        guard response.expectedContentLength <= 1_048_576, let data else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+        guard response.expectedContentLength <= 1_048_576, let data else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
         return try MSALNativeAuthMFAHttpResponse(MSALNativeAuthMFAXml.parse(data))
     }
 }

@@ -233,7 +233,9 @@ public actor MSALNativeAuthMFAManager {
         now = { Date() }
         waitForEnrollmentValidationGracePeriod = { try await Task.sleep(for: .seconds(1)) }
         onValidationWaitStarted = nil
-        deletionOperationFactory = { try MSALNativeAuthMFAGraphDeletionOperation(account: $0, correlationId: $1) }
+        deletionOperationFactory = { account, correlationId in
+            try MSALNativeAuthMFAGraphDeletionOperation(account: account, correlationId: correlationId)
+        }
     }
 
     internal init(
@@ -244,8 +246,8 @@ public actor MSALNativeAuthMFAManager {
             try await Task.sleep(for: .seconds(1))
         },
         onValidationWaitStarted: (@Sendable () -> Void)? = nil,
-        deletionOperationFactory: @escaping DeletionOperationFactory = {
-            try MSALNativeAuthMFAGraphDeletionOperation(account: $0, correlationId: $1)
+        deletionOperationFactory: @escaping DeletionOperationFactory = { account, correlationId in
+            try MSALNativeAuthMFAGraphDeletionOperation(account: account, correlationId: correlationId)
         },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -400,7 +402,11 @@ public actor MSALNativeAuthMFAManager {
     ) async throws {
         let correlationId = UUID()
         try await withErrorMapping(correlationId: correlationId) { manager in
-            try await manager.deleteRegistration(registrationId: registrationId, tokenProvider: tokenProvider, correlationId: correlationId)
+            try await manager.deleteRegistration(
+                registrationId: registrationId,
+                tokenProvider: tokenProvider,
+                correlationId: correlationId
+            )
         }
     }
 
@@ -509,13 +515,16 @@ public actor MSALNativeAuthMFAManager {
 
         try await operation.execute(tokenProvider: tokenProvider, isolation: self) {
             // Token acquisition can present UI and allow other manager operations to run.
-            guard deviceTokenValidationState == nil, !isUpdatingDeviceToken,
+            guard deviceTokenValidationState == nil,
+                  !isUpdatingDeviceToken,
                   !decisionReservations.values.contains(where: { $0.account.phoneAppDetailId == registrationId }) else {
                 throw Failure.operationInProgress
             }
+
             guard registrationGeneration == registrationGenerations[registrationId] else {
                 throw Failure.unknownAccount
             }
+
             isSubmittingDeletion = true
         }
 

@@ -44,10 +44,12 @@ internal final class MSALNativeAuthMFAHttpErrorHandler: NSObject, MSIDHttpReques
             completionBlock?(nil, Self.transportFailure(for: error))
             return
         }
+
         guard let httpResponse, let responseSerializer else {
             completionBlock?(nil, MSALNativeAuthMFAError.Reason.transportFailure)
             return
         }
+
         do {
             // MSIDHttpRequest sends every non-200 status here, including Graph's successful 204/404.
             let result = try responseSerializer.responseObject(for: httpResponse, data: data, context: context)
@@ -58,13 +60,18 @@ internal final class MSALNativeAuthMFAHttpErrorHandler: NSObject, MSIDHttpReques
     }
 
     static func callbackError(_ error: Error) -> Error {
-        if error is CancellationError || error is MSALNativeAuthMFAError.Reason { return error }
+        if error is CancellationError || error is MSALNativeAuthMFAError.Reason {
+            return error
+        }
         return transportFailure(for: error)
     }
 
     private static func transportFailure(for error: Error) -> MSALNativeAuthMFAError.Reason {
         let error = error as NSError
-        guard error.domain == NSURLErrorDomain else { return .transportFailure }
+        guard error.domain == NSURLErrorDomain else {
+            return .transportFailure
+        }
+
         switch error.code {
         case URLError.timedOut.rawValue:
             return .transportTimedOut

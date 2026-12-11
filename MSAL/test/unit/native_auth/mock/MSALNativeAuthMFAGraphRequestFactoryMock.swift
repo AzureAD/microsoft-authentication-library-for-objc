@@ -45,15 +45,26 @@ final class MSALNativeAuthMFAGraphRequestFactoryMock: Sendable {
     func operation(account: MSALNativeAuthMFAAccountRecord, correlationId: UUID) throws -> MSALNativeAuthMFAGraphDeletionOperation {
         try state.withValue { value in
             value.accounts.append(account)
-            if let error = value.creationError { throw error }
+            if let error = value.creationError {
+                throw error
+            }
         }
+
         if let completion = state.snapshot.httpCompletion {
-            return try MSALNativeAuthMFAGraphDeletionOperation(account: account, correlationId: correlationId) { objectId, methodId, correlationId, token in
+            return try MSALNativeAuthMFAGraphDeletionOperation(
+                account: account,
+                correlationId: correlationId
+            ) { objectId, methodId, correlationId, token in
                 try MSALNativeAuthMFASerializedGraphRequestMock(
-                    objectId: objectId, phoneAppDetailId: methodId, correlationId: correlationId, accessToken: token, completion: completion
+                    objectId: objectId,
+                    phoneAppDetailId: methodId,
+                    correlationId: correlationId,
+                    accessToken: token,
+                    completion: completion
                 )
             }
         }
+
         return MSALNativeAuthMFAGraphDeletionOperation(tokenParameters: state.snapshot.parameters) { [self] token, _ in
             let snapshot = state.withValue {
                 $0.tokens.append(token)

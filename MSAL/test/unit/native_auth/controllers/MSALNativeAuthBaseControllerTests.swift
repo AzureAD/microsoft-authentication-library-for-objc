@@ -55,12 +55,18 @@ final class MSALNativeAuthBaseControllerTests: MSALNativeAuthTestCase {
         let task = Task { @MainActor in
             let expected = NSError(domain: NSURLErrorDomain, code: URLError.timedOut.rawValue)
             let request = try MSALNativeAuthV2HTTPRequestMock(
-                responseJSON: [:], context: MSALNativeAuthRequestContextMock(), responseError: expected
+                responseJSON: [:],
+                context: MSALNativeAuthRequestContextMock(),
+                responseError: expected
             )
+
             withUnsafeCurrentTask { $0?.cancel() }
             let result = await request.sendAsync()
+
             XCTAssertEqual(request.sendCallCount, 1)
-            guard case .failure(let error) = result else { return XCTFail("Expected the request error") }
+            guard case .failure(let error) = result else {
+                return XCTFail("Expected the request error")
+            }
             XCTAssertTrue((error as NSError) === expected)
         }
         try await task.value

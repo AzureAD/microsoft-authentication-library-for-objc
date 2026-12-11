@@ -35,6 +35,7 @@ internal enum MSALNativeAuthMFASASEndpoint {
             guard let url = request.url, request.httpMethod == "POST", request.httpBody != nil else {
                 throw MSALNativeAuthMFAError.Reason.invalidResponse
             }
+
             switch self {
             case .activation:
                 _ = try MSALNativeAuthMFASASEndpoint.validate(url.absoluteString)
@@ -55,15 +56,17 @@ internal enum MSALNativeAuthMFASASEndpoint {
     }
 
     private static func validate(_ value: String, allowsLegacyService: Bool, allowsQuery: Bool) throws -> URL {
+        let trustedDomains = ["microsoft.com", "microsoft.us", "microsoft.cn"] + (allowsLegacyService ? ["phonefactor.net"] : [])
         guard value.utf8.count <= 4096,
               let parts = URLComponents(string: value),
               parts.scheme?.lowercased() == "https",
-              parts.user == nil, parts.password == nil, parts.fragment == nil,
-              (allowsQuery || parts.query == nil), parts.port == nil || parts.port == 443,
+              parts.user == nil,
+              parts.password == nil,
+              parts.fragment == nil,
+              (allowsQuery || parts.query == nil),
+              parts.port == nil || parts.port == 443,
               let host = parts.host?.lowercased(),
-              (["microsoft.com", "microsoft.us", "microsoft.cn"] + (allowsLegacyService ? ["phonefactor.net"] : [])).contains(where: {
-                  host == $0 || host.hasSuffix("." + $0)
-              }),
+              trustedDomains.contains(where: { domain in host == domain || host.hasSuffix("." + domain) }),
               let url = parts.url else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
@@ -74,10 +77,12 @@ internal enum MSALNativeAuthMFASASEndpoint {
         guard value.utf8.count <= 4096 else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
+
         let absolute = value.contains("://") ? value : "https://" + value
         guard let parts = URLComponents(string: absolute) else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
+
         if parts.percentEncodedPath.isEmpty, parts.query == nil, parts.fragment == nil {
             return try phoneApp(absolute + "/pad")
         }
@@ -93,17 +98,21 @@ internal enum MSALNativeAuthMFASASEndpoint {
               ["/pad", "/mac/MobileAppCommunicator.svc", "/mac/MobileAppCommunicator.svc/"].contains(parts.percentEncodedPath) else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
+
         let isMAC = parts.percentEncodedPath != "/pad"
         if let items = parts.queryItems {
             guard isMAC, !items.isEmpty,
                   Set(items.map(\.name)).count == items.count,
                   items.allSatisfy({ item in
-                      guard ["su", "ignored"].contains(item.name), let value = item.value, !value.isEmpty else { return false }
+                      guard ["su", "ignored"].contains(item.name), let value = item.value, !value.isEmpty else {
+                          return false
+                      }
                       return !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
                   }) else {
                 throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
             }
         }
+
         return try validate(value, allowsLegacyService: !isMAC, allowsQuery: isMAC)
     }
 }
