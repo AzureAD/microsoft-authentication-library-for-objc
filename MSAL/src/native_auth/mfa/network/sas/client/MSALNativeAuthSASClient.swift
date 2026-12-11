@@ -44,11 +44,8 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// - Throws: Invalid or unsupported input, an untrusted destination, or an unavailable implementation.
     func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation
 
-    /// Parses an Apple notification payload without fetching its challenge or completing validation.
-    /// - Parameter payload: The raw notification dictionary received from Apple.
-    /// - Returns: Normalized SAS notification fields, or `nil` for an unrelated notification.
-    /// - Throws: Malformed SAS content, an untrusted endpoint, or an unavailable implementation.
-    func notification(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASNotification?
+    /// Validates a push destination against this service route before any callback is processed.
+    func notificationEndpoint(_ value: String) throws -> URL
 
     /// Resolves the validated destination for a new operation, using this protocol's discovery/cache policy.
     /// The caller retains the returned route for the operation; later resolution must not redirect active work.
@@ -231,28 +228,4 @@ internal extension MSALNativeAuthSASClient {
         // Clients opt into enhanced pushes only when they can preserve their decision binding.
         return nil
     }
-}
-
-/// Identifies why an APNs device token is being validated, not a user's approval or denial of a sign-in.
-/// The manager records the expected scenario when starting an operation and checks any scenario supplied by the push.
-internal enum MSALNativeAuthSASValidationScenario: Equatable, Sendable {
-    /// Validates push delivery for a new registration before confirming its activation.
-    case enrollment
-
-    /// Validates a replacement APNs token for an existing registration without reenrolling the account.
-    case tokenChange
-}
-
-/// Normalized SAS push content returned by `MSALNativeAuthSASClient.notification(_:)`.
-///
-/// Unlike the raw Apple payload, this value can cross actor boundaries. It tells the manager which SAS operation
-/// to perform; parsing or receiving it does not complete enrollment, validate a token, or approve a sign-in.
-internal enum MSALNativeAuthSASNotification: Sendable {
-    /// Signals a sign-in challenge. Complete enhanced fields can avoid the initial SAS details request.
-    /// The client validates policy and local account binding; incomplete data falls back to SAS retrieval.
-    case authentication(guid: String, endpoint: URL, fields: [String: String] = [:])
-
-    /// Carries callback fields for enrollment or device-token change validation.
-    /// The manager checks them against its pending context before performing the corresponding SAS validation request.
-    case validation(MSALNativeAuthSASValidationNotification)
 }

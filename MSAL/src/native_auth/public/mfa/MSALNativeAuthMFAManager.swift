@@ -442,7 +442,7 @@ public actor MSALNativeAuthMFAManager {
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> [MSALNativeAuthMFAAuthSession] {
         let parsedNotification = Result {
-            try sasClient.notification(payload)
+            try MSALNativeAuthMFANotification.parse(payload, validateEndpoint: sasClient.notificationEndpoint)
         }
 
         return try await withErrorMapping { manager in
@@ -741,7 +741,7 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.unexpectedNotification
         }
 
-        if let validationTenantId, validationTenantId != activation.tenantId {
+        if let validationTenantId, !MSALNativeAuthSASValidationNotification.matchesTenant(validationTenantId, activation.tenantId) {
             throw Failure.invalidResponse
         }
 
