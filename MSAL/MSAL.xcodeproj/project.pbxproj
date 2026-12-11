@@ -3535,6 +3535,15 @@
 			path = v2;
 			sourceTree = "<group>";
 		};
+		10EB4C2FFC704375B41F42D2 /* xml */ = {
+			isa = PBXGroup;
+			children = (
+				FA9000000000000000000106 /* MSALNativeAuthMFAXml.swift */,
+				FA9000000000000000000107 /* MSALNativeAuthMFAXmlParser.swift */,
+			);
+			path = xml;
+			sourceTree = "<group>";
+		};
 		1718011BA0E3C2154663D13F /* v2 */ = {
 			isa = PBXGroup;
 			children = (
@@ -3557,6 +3566,14 @@
 				6E0642C9775DBBD741FDA753 /* MSALNativeAuthV2ResponseParser.swift */,
 			);
 			path = parser;
+			sourceTree = "<group>";
+		};
+		1FA87B73EADC4699B46ECB96 /* response_serializer */ = {
+			isa = PBXGroup;
+			children = (
+				F273DBA6141B4D459F0EB090 /* MSALNativeAuthMFASASResponseSerializer.swift */,
+			);
+			path = response_serializer;
 			sourceTree = "<group>";
 		};
 		2811CDCF296F16DE007BA21B /* controllers */ = {
@@ -3965,6 +3982,37 @@
 			path = result;
 			sourceTree = "<group>";
 		};
+		35B2DC61E48F4F81A6AB2E46 /* notification */ = {
+			isa = PBXGroup;
+			children = (
+				FA9000000000000000000102 /* MSALNativeAuthMFANotification.swift */,
+				FAC100000000000000000106 /* MSALNativeAuthSASValidationNotification.swift */,
+			);
+			path = notification;
+			sourceTree = "<group>";
+		};
+		366CE073B7C14CE9B77FF1C2 /* credential */ = {
+			isa = PBXGroup;
+			children = (
+				FA9000000000000000000105 /* MSALNativeAuthMFACredentialPolicy.swift */,
+				FA9000000000000000000108 /* MSALNativeAuthSASProof.swift */,
+			);
+			path = credential;
+			sourceTree = "<group>";
+		};
+		37384AF10B2143D18D4A9176 /* response */ = {
+			isa = PBXGroup;
+			children = (
+				92DFE2A9DFBA43D79FEB65B6 /* MSALNativeAuthMFASASResponse.swift */,
+				FAC100000000000000000101 /* MSALNativeAuthSASActivationResult.swift */,
+				FAC100000000000000000104 /* MSALNativeAuthSASAuthenticationResult.swift */,
+				FAC100000000000000000105 /* MSALNativeAuthSASEndpoints.swift */,
+				FAC100000000000000000103 /* MSALNativeAuthSASPendingAuthentication.swift */,
+				FAC100000000000000000102 /* MSALNativeAuthSASValidationResult.swift */,
+			);
+			path = response;
+			sourceTree = "<group>";
+		};
 		4583FB32E02B0075F72EB043 /* v2 */ = {
 			isa = PBXGroup;
 			children = (
@@ -4284,6 +4332,17 @@
 				9BD2765E2A0E81CE00FBD033 /* ResetPasswordRequiredStateTests.swift */,
 			);
 			path = reset_password;
+			sourceTree = "<group>";
+		};
+		9F7B8F6B5EE345288D491595 /* request */ = {
+			isa = PBXGroup;
+			children = (
+				FA9000000000000000000103 /* MSALNativeAuthMFAActivation.swift */,
+				FA9000000000000000000101 /* MSALNativeAuthMFARegistrationParameters+Internal.swift */,
+				FA9000000000000000000104 /* MSALNativeAuthMFASASEndpoint.swift */,
+				F273DBA6141B4D459F0EB010 /* MSALNativeAuthMFASASRequest.swift */,
+			);
+			path = request;
 			sourceTree = "<group>";
 		};
 		B25A439021C35A67000B3DD4 /* actions */ = {
@@ -5994,24 +6053,13 @@
 		FA9000000000000000000303 /* sas */ = {
 			isa = PBXGroup;
 			children = (
-				FA9000000000000000000104 /* MSALNativeAuthMFASASEndpoint.swift */,
-				FA9000000000000000000108 /* MSALNativeAuthSASProof.swift */,
-				FA9000000000000000000107 /* MSALNativeAuthMFAXmlParser.swift */,
-				FA9000000000000000000105 /* MSALNativeAuthMFACredentialPolicy.swift */,
-				FA9000000000000000000102 /* MSALNativeAuthMFANotification.swift */,
-				FA9000000000000000000101 /* MSALNativeAuthMFARegistrationParameters+Internal.swift */,
 				FA9000000000000000000305 /* client */,
-				FAC100000000000000000101 /* MSALNativeAuthSASActivationResult.swift */,
-				FAC100000000000000000102 /* MSALNativeAuthSASValidationResult.swift */,
-				FAC100000000000000000103 /* MSALNativeAuthSASPendingAuthentication.swift */,
-				FAC100000000000000000104 /* MSALNativeAuthSASAuthenticationResult.swift */,
-				FAC100000000000000000105 /* MSALNativeAuthSASEndpoints.swift */,
-				FAC100000000000000000106 /* MSALNativeAuthSASValidationNotification.swift */,
-				FA9000000000000000000103 /* MSALNativeAuthMFAActivation.swift */,
-				FA9000000000000000000106 /* MSALNativeAuthMFAXml.swift */,
-				F273DBA6141B4D459F0EB010 /* MSALNativeAuthMFASASRequest.swift */,
-				92DFE2A9DFBA43D79FEB65B6 /* MSALNativeAuthMFASASResponse.swift */,
-				F273DBA6141B4D459F0EB090 /* MSALNativeAuthMFASASResponseSerializer.swift */,
+				366CE073B7C14CE9B77FF1C2 /* credential */,
+				35B2DC61E48F4F81A6AB2E46 /* notification */,
+				9F7B8F6B5EE345288D491595 /* request */,
+				37384AF10B2143D18D4A9176 /* response */,
+				1FA87B73EADC4699B46ECB96 /* response_serializer */,
+				10EB4C2FFC704375B41F42D2 /* xml */,
 			);
 			path = sas;
 			sourceTree = "<group>";
