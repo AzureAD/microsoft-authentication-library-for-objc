@@ -6111,7 +6111,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     func testLegacyNotification_whenScenarioMissingOrEmpty_shouldRequireV2MarkerForTokenChange() throws {
-        let client = MSALNativeAuthSASLegacyClient()
         let account = try XCTUnwrap(self.account)
         let scenarios: [String?] = [nil, ""]
         let markers: [String?] = [nil, "", "V1", "unknown", "V2", "v2", "v2 "]
@@ -6123,10 +6122,10 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                 let notification = try legacyValidation(payload)
                 if marker?.lowercased() == "v2" {
                     XCTAssertEqual(notification.scenario, .tokenChange)
-                    XCTAssertNoThrow(try client.validateTokenChangeNotification(notification, for: account))
+                    XCTAssertNoThrow(try notification.validateTokenChange(for: account))
                 } else {
                     XCTAssertNil(notification.scenario)
-                    XCTAssertThrowsError(try client.validateTokenChangeNotification(notification, for: account)) {
+                    XCTAssertThrowsError(try notification.validateTokenChange(for: account)) {
                         XCTAssertEqual($0 as? Failure, .unexpectedNotification)
                     }
                 }
@@ -6157,7 +6156,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     func testLegacyNotification_whenRoutingPresent_shouldRequireExactCapturedTuple() throws {
-        let client = MSALNativeAuthSASLegacyClient()
         var account = try XCTUnwrap(self.account)
         account.replicationScope = "scope"
         account.routingHint = "route"
@@ -6171,7 +6169,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(notification.replicationScope, account.replicationScope)
         XCTAssertEqual(notification.routingHint, account.routingHint)
         XCTAssertEqual(notification.countryCode, account.countryCode)
-        XCTAssertNoThrow(try client.validateTokenChangeNotification(notification, for: account))
+        XCTAssertNoThrow(try notification.validateTokenChange(for: account))
 
         for key in ["replicationScope", "routingHint", "countryCode"] {
             let exact = try XCTUnwrap(payload[key] as? String)
@@ -6181,7 +6179,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                 var mismatched = payload
                 mismatched[key] = value
                 let rejected = try legacyValidation(mismatched)
-                XCTAssertThrowsError(try client.validateTokenChangeNotification(rejected, for: account)) {
+                XCTAssertThrowsError(try rejected.validateTokenChange(for: account)) {
                     XCTAssertEqual($0 as? Failure, .unexpectedNotification)
                 }
             }
@@ -6189,24 +6187,22 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     func testLegacyNotification_whenCapturedRoutingEmpty_shouldAcceptOnlyOmittedOrEmptyRouting() throws {
-        let client = MSALNativeAuthSASLegacyClient()
         let account = try XCTUnwrap(self.account)
         let payload = try legacyValidationPayload()
-        XCTAssertNoThrow(try client.validateTokenChangeNotification(legacyValidation(payload), for: account))
+        XCTAssertNoThrow(try legacyValidation(payload).validateTokenChange(for: account))
         for key in ["replicationScope", "routingHint", "countryCode"] {
             var empty = payload
             empty[key] = ""
-            XCTAssertNoThrow(try client.validateTokenChangeNotification(legacyValidation(empty), for: account))
+            XCTAssertNoThrow(try legacyValidation(empty).validateTokenChange(for: account))
             empty[key] = "unexpected"
             let rejected = try legacyValidation(empty)
-            XCTAssertThrowsError(try client.validateTokenChangeNotification(rejected, for: account)) {
+            XCTAssertThrowsError(try rejected.validateTokenChange(for: account)) {
                 XCTAssertEqual($0 as? Failure, .unexpectedNotification)
             }
         }
     }
 
     func testLegacyNotification_whenTokenChangeMetadataInvalid_shouldRejectValidation() throws {
-        let client = MSALNativeAuthSASLegacyClient()
         let account = try XCTUnwrap(self.account)
         let invalidFields: [(String, String?)] = [
             ("tenantId", nil), ("tenantId", "different-tenant"),
@@ -6217,7 +6213,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             var payload = try legacyValidationPayload()
             payload[key] = value
             let notification = try legacyValidation(payload)
-            XCTAssertThrowsError(try client.validateTokenChangeNotification(notification, for: account)) {
+            XCTAssertThrowsError(try notification.validateTokenChange(for: account)) {
                 XCTAssertEqual($0 as? Failure, .unexpectedNotification)
             }
         }
