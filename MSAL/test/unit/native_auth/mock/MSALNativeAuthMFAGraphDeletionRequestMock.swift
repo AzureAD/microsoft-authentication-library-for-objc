@@ -26,23 +26,160 @@ import Foundation
 @testable import MSAL
 @_implementationOnly import MSAL_Private
 
-final class MSALNativeAuthMFAGraphDeletionRequestMock: MSALNativeAuthMFAGraphDeletionRequest {
-    private let factory: MSALNativeAuthMFAGraphRequestFactoryMock
-
-    init(factory: MSALNativeAuthMFAGraphRequestFactoryMock) {
-        self.factory = factory
-        super.init(tokenParameters: factory.state.snapshot.parameters)
+// Replaces only HTTP delivery: the real serializers, error handler and async bridge still run.
+final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
+    enum CancellationOrder: Sendable, Equatable {
+        case none
+        case beforeCompletion
+        case afterCompletion
     }
 
-    override func send(
-        tokenResult: MSALTokenProviderResult,
-        isolation: isolated (any Actor)? = #isolation
-    ) async throws {
-        let snapshot = factory.state.withValue { value in
-            value.tokens.append(tokenResult)
-            return value
+    let statusCode: Int
+    let cancellationOrder: CancellationOrder
+    let transportError: NSError?
+    let bypassErrorHandler: Bool
+    let sendCount = MSALNativeAuthMFAMockState(0)
+
+    init(
+        statusCode: Int,
+        cancellationOrder: CancellationOrder,
+        transportError: NSError? = nil,
+        bypassErrorHandler: Bool = false
+    ) {
+        self.statusCode = statusCode
+        self.cancellationOrder = cancellationOrder
+        self.transportError = transportError
+        self.bypassErrorHandler = bypassErrorHandler
+    }
+
+    func complete(_ request: MSIDHttpRequest, completion: MSIDHttpRequestDidCompleteBlock?) {
+        sendCount.withValue { $0 += 1 }
+        guard let url = request.urlRequest?.url,
+              let response = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: nil, headerFields: nil),
+              let handler = request.errorHandler else {
+            completion?(nil, MSALNativeAuthMFAError.Reason.invalidResponse)
+            return
         }
-        try await snapshot.onSend?()
-        try mfaMockResult(snapshot.result, operation: "Graph deletion")
+
+        let serializer = request.responseSerializer
+        let deliver: MSIDHttpRequestDidCompleteBlock = { [self] response, error in
+            // Synchronous delivery orders cancellation before the awaiting task can resume, without timing sleeps.
+            if cancellationOrder == .beforeCompletion {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+
+            completion?(response, error)
+
+            if cancellationOrder == .afterCompletion {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+
+        if bypassErrorHandler {
+            deliver(nil, transportError)
+        } else {
+            handler.handleError(
+                transportError,
+                httpResponse: response,
+                data: Data("<response/>".utf8),
+                httpRequest: request,
+                responseSerializer: serializer,
+                externalSSOContext: nil,
+                context: request.context,
+                completionBlock: deliver
+            )
+        }
+    }
+
+}
+
+final class MSALNativeAuthMFASerializedGraphRequestMock: MSALNativeAuthMFAGraphDeletionRequest {
+    private let completion: MSALNativeAuthMFAHttpCompletionMock
+
+    init(
+        objectId: String,
+        phoneAppDetailId: String,
+        correlationId: UUID,
+        accessToken: String,
+        completion: MSALNativeAuthMFAHttpCompletionMock
+    ) throws {
+        self.completion = completion
+        try super.init(objectId: objectId, phoneAppDetailId: phoneAppDetailId, correlationId: correlationId, accessToken: accessToken)
+    }
+
+    override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {
+        completion.complete(self, completion: completionBlock)
+    }
+}
+
+// Fakes below MSIDHttpRequest so Graph validation, request serialization and task startup all run.
+final class MSALNativeAuthMFAURLSessionMock: URLSession, @unchecked Sendable {
+    struct State: Sendable {
+        var statusCode = 204
+        var responseBody = Data()
+        var cancelBeforeTaskCreation = false
+        var requests: [URLRequest] = []
+        var events: [String] = []
+        var createdAfterInvalidation = false
+    }
+
+    let state = MSALNativeAuthMFAMockState(State())
+
+    override func dataTask(
+        with request: URLRequest,
+        completionHandler: @escaping @Sendable (Data?, URLResponse?, Error?) -> Void
+    ) -> URLSessionDataTask {
+        let snapshot = state.withValue {
+            $0.requests.append(request)
+            $0.events.append("creating")
+            return $0
+        }
+
+        if snapshot.cancelBeforeTaskCreation {
+            withUnsafeCurrentTask { $0?.cancel() }
+            state.withValue { $0.events.append("cancelled") }
+        }
+        state.withValue {
+            $0.createdAfterInvalidation = $0.events.contains("invalidated")
+            $0.events.append("created")
+        }
+
+        return MSALNativeAuthMFAURLSessionDataTaskMock { [state] in
+            state.withValue { $0.events.append("resumed") }
+            guard let url = request.url,
+                  let response = HTTPURLResponse(url: url, statusCode: snapshot.statusCode, httpVersion: nil, headerFields: nil) else {
+                completionHandler(nil, nil, MSALNativeAuthMFAError.Reason.invalidResponse)
+                return
+            }
+            completionHandler(snapshot.responseBody, response, nil)
+        }
+    }
+
+    override func finishTasksAndInvalidate() {
+        state.withValue { $0.events.append("invalidated") }
+    }
+}
+
+final class MSALNativeAuthMFAURLSessionManagerMock: MSIDURLSessionManager {
+    private let mockSession: URLSession
+
+    init?(session: URLSession) {
+        mockSession = session
+        super.init(configuration: .ephemeral, delegate: nil, delegateQueue: nil)
+    }
+
+    override var session: URLSession { mockSession }
+}
+
+private final class MSALNativeAuthMFAURLSessionDataTaskMock: URLSessionDataTask, @unchecked Sendable {
+    private let onResume: @Sendable () -> Void
+
+    init(onResume: @escaping @Sendable () -> Void) {
+        self.onResume = onResume
+        super.init()
+    }
+
+    override func resume() {
+        onResume()
     }
 }

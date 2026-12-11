@@ -175,8 +175,8 @@ public actor MSALNativeAuthMFAManager {
     /// Observes waiter installation so callback and cancellation tests do not depend on timer scheduling.
     private let onValidationWaitStarted: (@Sendable () -> Void)?
 
-    /// Creates an account-specific Graph deletion request and its token requirements before invoking the host provider.
-    private let graphRequestFactory: @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest
+    typealias DeletionOperationFactory = @Sendable (MSALNativeAuthMFAAccountRecord, UUID) throws -> MSALNativeAuthMFAGraphDeletionOperation
+    private let deletionOperationFactory: DeletionOperationFactory
 
     /// Loaded snapshot plus accepted changes, including best-effort updates whose writes failed.
     private var cachedState: MSALNativeAuthMFAStoredState?
@@ -233,7 +233,9 @@ public actor MSALNativeAuthMFAManager {
         now = { Date() }
         waitForEnrollmentValidationGracePeriod = { try await Task.sleep(for: .seconds(1)) }
         onValidationWaitStarted = nil
-        graphRequestFactory = { try MSALNativeAuthMFAGraphDeletionRequest(account: $0) }
+        deletionOperationFactory = { account, correlationId in
+            try MSALNativeAuthMFAGraphDeletionOperation(account: account, correlationId: correlationId)
+        }
     }
 
     internal init(
@@ -244,8 +246,8 @@ public actor MSALNativeAuthMFAManager {
             try await Task.sleep(for: .seconds(1))
         },
         onValidationWaitStarted: (@Sendable () -> Void)? = nil,
-        graphRequestFactory: @escaping @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest = {
-            try MSALNativeAuthMFAGraphDeletionRequest(account: $0)
+        deletionOperationFactory: @escaping DeletionOperationFactory = { account, correlationId in
+            try MSALNativeAuthMFAGraphDeletionOperation(account: account, correlationId: correlationId)
         },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -254,7 +256,7 @@ public actor MSALNativeAuthMFAManager {
         self.deviceNameProvider = deviceNameProvider ?? { MSIDDeviceId.deviceHardwareType() }
         self.waitForEnrollmentValidationGracePeriod = waitForEnrollmentValidationGracePeriod
         self.onValidationWaitStarted = onValidationWaitStarted
-        self.graphRequestFactory = graphRequestFactory
+        self.deletionOperationFactory = deletionOperationFactory
         self.now = now
     }
 
@@ -383,7 +385,8 @@ public actor MSALNativeAuthMFAManager {
     /// The SDK checks the returned tenant/object ID, authority host, expiry, Bearer scheme and Graph scope before deletion.
     /// A login hint is not identity proof. Tokens are neither parsed nor stored with MFA registrations.
     /// HTTP 204 or 404 permits local removal; other failures retain the local registration and throw.
-    /// A transport failure or cancellation can leave the remote outcome unknown; a caller-initiated retry reconciles a 404.
+    /// Cancellation is checked before submission. Once submitted, DELETE is awaited even if the caller cancels.
+    /// A transport failure can leave the remote outcome unknown; a caller-initiated retry reconciles a 404.
     /// After confirmed remote success, sessions stay invalidated even if cancellation or local persistence failure occurs.
     /// Retrying on the same manager finishes pending local cleanup without another token or Graph request.
     /// Retrieval and decisions remain available while token acquisition is pending. A target decision still submitting
@@ -397,8 +400,13 @@ public actor MSALNativeAuthMFAManager {
         registrationId: String,
         tokenProvider: any MSALTokenProvider
     ) async throws {
-        try await withErrorMapping { manager in
-            try await manager.deleteRegistration(registrationId: registrationId, tokenProvider: tokenProvider)
+        let correlationId = UUID()
+        try await withErrorMapping(correlationId: correlationId) { manager in
+            try await manager.deleteRegistration(
+                registrationId: registrationId,
+                tokenProvider: tokenProvider,
+                correlationId: correlationId
+            )
         }
     }
 
@@ -441,11 +449,10 @@ public actor MSALNativeAuthMFAManager {
     // MARK: - Private
 
     private func withErrorMapping<Value: Sendable>(
+        correlationId: UUID = UUID(),
         _ operation: @Sendable (isolated MSALNativeAuthMFAManager) async throws -> Value
     ) async throws -> Value {
-        let correlationId = UUID()
-
-        return try await OperationContext.$correlationId.withValue(correlationId) {
+        try await OperationContext.$correlationId.withValue(correlationId) {
             do {
                 return try await operation(self)
             } catch let error as MSALNativeAuthMFATokenProviderError {
@@ -479,10 +486,10 @@ public actor MSALNativeAuthMFAManager {
     ///   - registrationId: Identifier of the locally registered authentication method.
     ///   - tokenProvider: Acquires the delegated token required by the Graph deletion request.
     /// - Throws: Missing or changed registration, conflicting work, token/provider, network, storage, or cancellation errors.
-    // swiftlint:disable:next function_body_length
     private func deleteRegistration(
         registrationId: String,
-        tokenProvider: any MSALTokenProvider
+        tokenProvider: any MSALTokenProvider,
+        correlationId: UUID
     ) async throws {
         let storedState = try loadState()
         guard registrationIdBeingDeleted == nil else {
@@ -498,7 +505,7 @@ public actor MSALNativeAuthMFAManager {
             return
         }
 
-        let request = try graphRequestFactory(account)
+        let operation = try deletionOperationFactory(account, correlationId)
         let registrationGeneration = registrationGenerations[registrationId]
         registrationIdBeingDeleted = registrationId
         defer {
@@ -506,28 +513,20 @@ public actor MSALNativeAuthMFAManager {
             isSubmittingDeletion = false
         }
 
-        let tokenResult: MSALTokenProviderResult
-        do {
-            tokenResult = try await tokenProvider.getAccessToken(parameters: request.tokenParameters)
-        } catch {
-            throw MSALNativeAuthMFATokenProviderError(underlying: error)
-        }
+        try await operation.execute(tokenProvider: tokenProvider, isolation: self) {
+            // Token acquisition can present UI and allow other manager operations to run.
+            guard deviceTokenValidationState == nil,
+                  !isUpdatingDeviceToken,
+                  !decisionReservations.values.contains(where: { $0.account.phoneAppDetailId == registrationId }) else {
+                throw Failure.operationInProgress
+            }
 
-        // Token acquisition can present UI and allow other manager operations to run.
-        try Task.checkCancellation()
-        guard deviceTokenValidationState == nil, !isUpdatingDeviceToken,
-              !decisionReservations.values.contains(where: { context in
-                  context.account.phoneAppDetailId == registrationId
-              }) else {
-            throw Failure.operationInProgress
-        }
+            guard registrationGeneration == registrationGenerations[registrationId] else {
+                throw Failure.unknownAccount
+            }
 
-        guard registrationGeneration == registrationGenerations[registrationId] else {
-            throw Failure.unknownAccount
+            isSubmittingDeletion = true
         }
-
-        isSubmittingDeletion = true
-        try await request.send(tokenResult: tokenResult)
 
         // A confirmed remote deletion must invalidate sessions even if the local save fails or the caller cancels.
         remotelyDeletedRegistrationIds.insert(account.phoneAppDetailId)

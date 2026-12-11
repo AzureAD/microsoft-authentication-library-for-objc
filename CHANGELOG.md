@@ -7,6 +7,8 @@
 * Update IdentityCore to preserve caller-key DPoP Broker cache isolation and return interaction-required when silent acquisition needs an interactive Broker route.
 * Add caller-key DPoP scheme projection and validation in the existing iOS/macOS test apps, including optional Broker-only acquisition without a resource API call, without exposing a public proof-generation API.
 * Add an opt-in test-app DPoP binding-acceptance harness with bounded resource nonce retries and safe per-case results, and remove its SSO-only acquisition preflight.
+* Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.
+* Submit experimental MFA Graph deletions through MSIDHttpRequest. Check cancellation before sending; once submitted, await the response so confirmed deletions are reconciled even if the caller cancels.
 * Implement experimental MFA Keychain state storage using the isolated `com.microsoft.msal.mfa.v1` service, independent of network clients.
 * Use the registered lowercase `pop` JOSE `typ` for signed proof-of-possession access-token wrappers; the `Pop` authorization-scheme name remains unchanged.
 - Preserve sanitized experimental MFA validation failure causes and link callback diagnostics to initiating operation correlation IDs without changing public error classifiers.

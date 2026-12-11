@@ -28,29 +28,47 @@
 import Foundation
 @_implementationOnly import MSAL_Private
 
-/// Fail-closed request placeholder. Configuration, token validation and execution arrive in the networking layer.
 internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
-    let tokenParameters: MSALTokenProviderParameters
+    private typealias Failure = MSALNativeAuthMFAError.Reason
 
-    /// Initializes a request with prepared token requirements, allowing injected request subclasses.
-    /// The base implementation still fails closed when sent.
-    init(tokenParameters: MSALTokenProviderParameters) {
-        self.tokenParameters = tokenParameters
+    init(objectId: String, phoneAppDetailId: String, correlationId: UUID, accessToken: String) throws {
+        let literalCharacters = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_~"))
+        guard let user = objectId.addingPercentEncoding(withAllowedCharacters: literalCharacters),
+              let method = phoneAppDetailId.addingPercentEncoding(withAllowedCharacters: literalCharacters) else {
+            throw Failure.invalidResponse
+        }
+
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "graph.microsoft.com"
+        components.percentEncodedPath = "/v1.0/users/\(user)/authentication/microsoftAuthenticatorMethods/\(method)"
+        guard let endpoint = components.url else {
+            throw Failure.invalidResponse
+        }
+
+        var urlRequest = URLRequest(url: endpoint)
+        urlRequest.httpMethod = "DELETE"
+        urlRequest.setValue("Bearer " + accessToken, forHTTPHeaderField: "Authorization")
+
         super.init()
+
+        try MSALNativeAuthMFARequestConfigurator.configure(
+            self,
+            urlRequest: urlRequest,
+            correlationId: correlationId,
+            responseSerializer: MSALNativeAuthMFAGraphDeletionSerializer()
+        )
     }
 
-    init(account: MSALNativeAuthMFAAccountRecord) throws {
-        throw MSALNativeAuthMFAError.Reason.networkUnavailable
-    }
+    func submit(isolation: isolated (any Actor)?) async throws {
+        defer { sessionManager.session.finishTasksAndInvalidate() }
 
-    override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {
-        completionBlock?(nil, MSALNativeAuthMFAError.Reason.networkUnavailable)
-    }
+        try Task.checkCancellation()
+        let result = await sendAsync(isolation: isolation)
+        let response = try result.mapError(MSALNativeAuthMFAHttpErrorHandler.callbackError).get()
 
-    func send(
-        tokenResult: MSALTokenProviderResult,
-        isolation: isolated (any Actor)? = #isolation
-    ) async throws {
-        throw MSALNativeAuthMFAError.Reason.networkUnavailable
+        guard response is Int else {
+            throw Failure.invalidResponse
+        }
     }
 }

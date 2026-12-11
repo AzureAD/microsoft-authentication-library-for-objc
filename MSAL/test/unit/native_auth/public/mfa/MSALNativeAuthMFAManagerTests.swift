@@ -24,6 +24,7 @@
 
 import XCTest
 @testable import MSAL
+@_implementationOnly import MSAL_Private
 
 private func captureMFAOperationError<Value: Sendable>(
     _ operation: @Sendable () async throws -> Value
@@ -102,6 +103,227 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         account = nil
         endpoint = nil
         try super.tearDownWithError()
+    }
+
+    func testGraphRequest_inheritsMSALHTTPSettingsAndEphemeralSessionTimeouts() throws {
+        let account = try XCTUnwrap(self.account)
+        let request = try MSALNativeAuthMFAGraphDeletionRequest(
+            objectId: account.objectId,
+            phoneAppDetailId: account.phoneAppDetailId,
+            correlationId: UUID(),
+            accessToken: "test-token"
+        )
+        defer { request.sessionManager.session.finishTasksAndInvalidate() }
+
+        let configuration = request.sessionManager.configuration
+        let defaults = URLSessionConfiguration.ephemeral
+        XCTAssertEqual(request.retryCounter, MSALGlobalConfig.httpConfig.retryCount)
+        XCTAssertEqual(request.requestTimeoutInterval, MSALGlobalConfig.httpConfig.timeoutIntervalForRequest)
+        XCTAssertEqual(configuration.timeoutIntervalForRequest, defaults.timeoutIntervalForRequest)
+        XCTAssertEqual(configuration.timeoutIntervalForResource, defaults.timeoutIntervalForResource)
+    }
+
+    func testGraphDeletionSerializer_returnsConfirmedHTTPStatus() throws {
+        let url = try XCTUnwrap(URL(string: "https://graph.microsoft.com"))
+        let serializer = MSALNativeAuthMFAGraphDeletionSerializer()
+        for status in [204, 404] {
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+            let result = try serializer.responseObject(for: response, data: nil, context: nil)
+            XCTAssertEqual(result as? Int, status)
+        }
+    }
+
+    @MainActor
+    func testGraphRequest_whenValid_shouldSendDeleteWithHeadersAndRejectReuse() async throws {
+        for status in [204, 404] {
+            let transport = MSALNativeAuthMFAURLSessionMock()
+            transport.state.withValue { $0.statusCode = status }
+            let request = try makeRealGraphRequest(transport: transport)
+            let token = try graphToken(request.tokenParameters, scheme: "bearer", scopes: ["UserAuthenticationMethod.ReadWrite"])
+
+            let provider = tokenProvider(returning: token)
+            try await request.execute(tokenProvider: provider) {
+                XCTAssertEqual(provider.state.snapshot.requests.map(\.correlationId), [request.tokenParameters.correlationId])
+                XCTAssertTrue(transport.state.snapshot.requests.isEmpty)
+            }
+
+            let sent = try XCTUnwrap(transport.state.snapshot.requests.first)
+            XCTAssertEqual(transport.state.snapshot.requests.count, 1)
+            XCTAssertEqual(sent.httpMethod, "DELETE")
+            XCTAssertEqual(sent.cachePolicy, .reloadIgnoringLocalCacheData)
+            XCTAssertNil(sent.httpBody)
+            XCTAssertEqual(sent.url?.absoluteString,
+                           "https://graph.microsoft.com/v1.0/users/11111111-aaaa-bbbb-cccc-222222222222"
+                           + "/authentication/microsoftAuthenticatorMethods/registration-one")
+            XCTAssertEqual(sent.value(forHTTPHeaderField: "Authorization"), "Bearer unit-test-access-token")
+            XCTAssertEqual(sent.value(forHTTPHeaderField: "client-request-id"), request.tokenParameters.correlationId.uuidString)
+            XCTAssertEqual(transport.state.snapshot.events, ["creating", "created", "resumed", "invalidated"])
+            do {
+                try await request.execute(tokenProvider: provider) { XCTFail("Reused operation must not submit") }
+                XCTFail("A Graph request must be single-use")
+            } catch {
+                XCTAssertEqual(error as? Failure, .operationInProgress)
+            }
+            XCTAssertEqual(transport.state.snapshot.requests.count, 1)
+            XCTAssertEqual(provider.state.snapshot.requests.count, 1)
+        }
+    }
+
+    @MainActor
+    func testGraphDeletionOperation_whenTokenExceeds64KiB_shouldForwardItUnchanged() async throws {
+        let transport = MSALNativeAuthMFAURLSessionMock()
+        let operation = try makeRealGraphRequest(transport: transport)
+        let accessToken = String(repeating: "x", count: 65_537)
+        let token = try graphToken(operation.tokenParameters, accessToken: accessToken)
+        try await operation.execute(tokenProvider: tokenProvider(returning: token)) {}
+        let sent = try XCTUnwrap(transport.state.snapshot.requests.first)
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "Authorization"), "Bearer " + accessToken)
+    }
+
+    @MainActor
+    func testGraphDeletionOperation_whenTokenInvalid_shouldRejectBeforeHTTP() async throws {
+        let parameters = try makeRealGraphRequest(transport: MSALNativeAuthMFAURLSessionMock()).tokenParameters
+        let cases: [(MSALTokenProviderResult, Failure)] = [
+            (try graphToken(parameters, accessToken: ""), .invalidDeletionToken),
+            (try graphToken(parameters, accessToken: "token with-space"), .invalidDeletionToken),
+            (try graphToken(parameters, accessToken: "token\r\ninjection"), .invalidDeletionToken),
+            (try graphToken(parameters, expires: nil), .invalidDeletionToken),
+            (try graphToken(parameters, expires: .distantPast), .invalidDeletionToken),
+            (try graphToken(parameters, scheme: "PoP"), .invalidDeletionToken),
+            (try graphToken(parameters, scopes: ["User.Read"]), .invalidDeletionToken),
+            (try graphToken(parameters, tenant: "wrong-tenant"), .deletionAccountMismatch),
+            (try graphToken(parameters, object: "wrong-object"), .deletionAccountMismatch),
+            (try graphToken(parameters, authority: "http://login.microsoftonline.com/tenant"), .deletionAccountMismatch),
+            (try graphToken(parameters, authority: "https://untrusted.example/tenant"), .deletionAccountMismatch)
+        ]
+        for (token, expected) in cases {
+            let transport = MSALNativeAuthMFAURLSessionMock()
+            let request = try makeRealGraphRequest(transport: transport)
+            do {
+                try await request.execute(tokenProvider: tokenProvider(returning: token)) {}
+                XCTFail("Invalid metadata must not reach HTTP")
+            } catch {
+                XCTAssertEqual(error as? Failure, expected)
+            }
+            XCTAssertTrue(transport.state.snapshot.requests.isEmpty)
+        }
+    }
+
+    @MainActor
+    func testGraphRequest_whenIdentifiersAreOpaque_shouldEncodeEachPathSegment() throws {
+        let longId = String(repeating: "a", count: 1025)
+        for (id, encoded) in [("", ""), (longId, longId), ("a/b?#%", "a%2Fb%3F%23%25")] {
+            let request = try MSALNativeAuthMFAGraphDeletionRequest(
+                objectId: "user/name", phoneAppDetailId: id, correlationId: UUID(), accessToken: "test-token"
+            )
+            defer { request.sessionManager.session.finishTasksAndInvalidate() }
+            XCTAssertEqual(request.urlRequest?.url?.absoluteString, "https://graph.microsoft.com/v1.0/users/user%2Fname"
+                + "/authentication/microsoftAuthenticatorMethods/" + encoded)
+        }
+    }
+
+    @MainActor
+    func testHttpStartup_whenCancelledDuringSend_shouldFinishRequest() async throws {
+        let transport = MSALNativeAuthMFAURLSessionMock()
+        transport.state.withValue { $0.cancelBeforeTaskCreation = true }
+        let request = try makeRealGraphRequest(transport: transport)
+        let provider = try tokenProvider(returning: graphToken(request.tokenParameters))
+        let operation = Task<Error?, Never> { @MainActor in
+            do {
+                try await request.execute(tokenProvider: provider) {}
+                return nil
+            } catch {
+                return error
+            }
+        }
+
+        let error = await operation.value
+
+        XCTAssertTrue(operation.isCancelled)
+        XCTAssertNil(error)
+        XCTAssertFalse(transport.state.snapshot.createdAfterInvalidation)
+        XCTAssertEqual(transport.state.snapshot.events, ["creating", "cancelled", "created", "resumed", "invalidated"])
+        XCTAssertEqual(transport.state.snapshot.requests.count, 1)
+    }
+
+    @MainActor
+    func testHttpStartup_whenAlreadyCancelled_shouldNotCreateTask() async throws {
+        let transport = MSALNativeAuthMFAURLSessionMock()
+        let request = try makeRealGraphRequest(transport: transport)
+        let provider = try tokenProvider(returning: graphToken(request.tokenParameters))
+        let operation = Task<Error?, Never> { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                try await request.execute(tokenProvider: provider) {}
+                return nil
+            } catch {
+                return error
+            }
+        }
+
+        let error = await operation.value
+
+        XCTAssertTrue(error is CancellationError)
+        XCTAssertTrue(transport.state.snapshot.requests.isEmpty)
+        XCTAssertTrue(transport.state.snapshot.events.isEmpty)
+        XCTAssertTrue(provider.state.snapshot.requests.isEmpty)
+        do {
+            try await request.execute(tokenProvider: provider) {}
+            XCTFail("A cancelled deletion operation cannot be reused")
+        } catch {
+            XCTAssertEqual(error as? Failure, .operationInProgress)
+        }
+        XCTAssertTrue(transport.state.snapshot.requests.isEmpty)
+    }
+
+    @MainActor
+    private func makeRealGraphRequest(
+        transport: MSALNativeAuthMFAURLSessionMock
+    ) throws -> MSALNativeAuthMFAGraphDeletionOperation {
+        var account = try XCTUnwrap(self.account)
+        account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+
+        let correlationId = UUID()
+        let parameters = try MSALNativeAuthMFAGraphDeletionOperation.tokenParameters(for: account, correlationId: correlationId)
+        return MSALNativeAuthMFAGraphDeletionOperation(tokenParameters: parameters) { [account] token, isolation in
+            let request = try MSALNativeAuthMFAGraphDeletionRequest(
+                objectId: account.objectId,
+                phoneAppDetailId: account.phoneAppDetailId,
+                correlationId: correlationId,
+                accessToken: token
+            )
+
+            request.sessionManager.session.invalidateAndCancel()
+            request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
+            try await request.submit(isolation: isolation)
+        }
+    }
+
+    private func tokenProvider(returning token: MSALTokenProviderResult) -> MSALNativeAuthMFATokenProviderMock {
+        let provider = MSALNativeAuthMFATokenProviderMock()
+        provider.state.withValue { $0.result = .success(token) }
+        return provider
+    }
+
+    private func graphToken(
+        _ parameters: MSALTokenProviderParameters,
+        accessToken: String = "unit-test-access-token",
+        expires: Date? = Date(timeIntervalSince1970: 4_000_000_000),
+        scheme: String = "Bearer",
+        scopes: [String]? = nil,
+        tenant: String? = nil,
+        object: String? = nil,
+        authority: String? = nil
+    ) throws -> MSALTokenProviderResult {
+        MSALTokenProviderResult(
+            accessToken: accessToken,
+            expiresOn: expires,
+            scopes: scopes ?? parameters.scopes,
+            tenantId: try tenant ?? XCTUnwrap(parameters.tenantId).uppercased(),
+            objectId: try object ?? XCTUnwrap(parameters.objectId).uppercased(),
+            authorityURL: try authority.map { try XCTUnwrap(URL(string: $0)) } ?? parameters.authorityURL,
+            authenticationScheme: scheme
+        )
     }
 
     func testAccountRecord_whenDecodingExistingStorage_shouldPreserveIDKeyOnRoundTrip() throws {
@@ -3356,6 +3578,143 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }.count, 2)
     }
 
+    func testDeleteAuthMethod_when204AcceptedBeforeCancellation_shouldRemoveLocalState() async throws {
+        try await verifyAcceptedGraphDeletion(statusCode: 204)
+    }
+
+    func testDeleteAuthMethod_when404AcceptedBeforeCancellation_shouldRemoveLocalState() async throws {
+        try await verifyAcceptedGraphDeletion(statusCode: 404)
+    }
+
+    func testDeleteAuthMethod_whenCancelledBeforeSuccessCallback_shouldRemoveLocalState() async throws {
+        for statusCode in [204, 404] {
+            let transport = try configureSerializedGraph(statusCode: statusCode, cancellationOrder: .beforeCompletion)
+            let storage = try XCTUnwrap(self.storage)
+            let provider = try XCTUnwrap(self.provider)
+            let registrationId = try XCTUnwrap(self.account).phoneAppDetailId
+            let sut = try makeManager()
+
+            let operation = Task {
+                await captureMFAOperationError {
+                    try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
+                }
+            }
+            let error = await operation.value
+
+            XCTAssertTrue(operation.isCancelled)
+            XCTAssertNil(error)
+            XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
+            XCTAssertEqual(transport.sendCount.snapshot, 1)
+        }
+    }
+
+    func testDeleteAuthMethod_whenGraphStatusNotAccepted_shouldRetainLocalState() async throws {
+        for statusCode in [200, 202, 400, 500] {
+            let transport = try configureSerializedGraph(statusCode: statusCode, cancellationOrder: .none)
+            let storage = try XCTUnwrap(self.storage)
+            let provider = try XCTUnwrap(self.provider)
+            let registrationId = try XCTUnwrap(self.account).phoneAppDetailId
+            let sut = try makeManager()
+            let requestCount = provider.state.snapshot.requests.count
+
+            let error = await captureMFAOperationError {
+                try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
+            }
+
+            XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .httpFailure(statusCode: statusCode))
+            let requests = provider.state.snapshot.requests
+            XCTAssertEqual(requests.count, requestCount + 1)
+            let tokenRequest = try XCTUnwrap(requests.last)
+            XCTAssertEqual((error as? MSALNativeAuthMFAError)?.correlationId, tokenRequest.correlationId)
+            XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [registrationId])
+            XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+            XCTAssertEqual(transport.sendCount.snapshot, 1)
+        }
+    }
+
+    func testDeleteAuthMethod_whenGraphTransportFails_shouldSanitizeErrorAndRetainRegistration() async throws {
+        let cases: [(String, URLError.Code, Failure)] = [
+            (NSURLErrorDomain, .timedOut, .transportTimedOut),
+            (NSURLErrorDomain, .cannotFindHost, .connectivityFailure),
+            (NSURLErrorDomain, .cannotConnectToHost, .connectivityFailure),
+            (NSURLErrorDomain, .dnsLookupFailed, .connectivityFailure),
+            (NSURLErrorDomain, .networkConnectionLost, .connectivityFailure),
+            (NSURLErrorDomain, .notConnectedToInternet, .connectivityFailure),
+            (NSURLErrorDomain, .cancelled, .transportFailure),
+            (NSURLErrorDomain, .badServerResponse, .transportFailure),
+            ("test.unknown-domain", .timedOut, .transportFailure)
+        ]
+        let sensitiveMarker = "private-transport-marker"
+        let storage = try XCTUnwrap(self.storage)
+        let provider = try XCTUnwrap(self.provider)
+        let registrationId = try XCTUnwrap(self.account).phoneAppDetailId
+
+        for (domain, code, expectedReason) in cases {
+            let transportError = NSError(domain: domain, code: code.rawValue, userInfo: [
+                NSLocalizedDescriptionKey: sensitiveMarker,
+                NSURLErrorFailingURLStringErrorKey: "https://example.invalid/\(sensitiveMarker)",
+                NSUnderlyingErrorKey: NSError(domain: sensitiveMarker, code: code.rawValue)
+            ])
+            for bypassErrorHandler in [false, true] {
+                let transport = try configureSerializedGraph(
+                    statusCode: 204,
+                    cancellationOrder: .none,
+                    transportError: transportError,
+                    bypassErrorHandler: bypassErrorHandler
+                )
+                let sut = try makeManager()
+                let error = await captureMFAOperationError {
+                    try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
+                }
+
+                let failure = try XCTUnwrap(error as? MSALNativeAuthMFAError)
+                XCTAssertEqual(failure.reason, expectedReason)
+                XCTAssertTrue(failure.isGeneralError)
+                let caughtError = try XCTUnwrap(error)
+                let userInfo = (caughtError as NSError).userInfo
+                XCTAssertNil(userInfo[NSUnderlyingErrorKey])
+                XCTAssertNil(userInfo[NSURLErrorFailingURLStringErrorKey])
+                XCTAssertFalse(String(describing: userInfo).contains(sensitiveMarker))
+                XCTAssertFalse(failure.localizedDescription.contains(sensitiveMarker))
+                XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [registrationId])
+                XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+                XCTAssertEqual(transport.sendCount.snapshot, 1)
+            }
+        }
+    }
+
+    func testDeleteAuthMethod_whenAcceptedThenCancelledAndCleanupFails_shouldPermitCleanupOnlyRetry() async throws {
+        let transport = try configureSerializedGraph(statusCode: 204, cancellationOrder: .afterCompletion)
+        let storage = try XCTUnwrap(self.storage)
+        let graph = try XCTUnwrap(self.graph)
+        let provider = try XCTUnwrap(self.provider)
+        let registrationId = try XCTUnwrap(self.account).phoneAppDetailId
+        let sut = try makeManager()
+        let session = try await issueSession(sut, guid: guid)
+        storage.state.withValue { $0.saveError = Failure.storageFailure(status: -1) }
+
+        let operation = Task {
+            await captureMFAOperationError {
+                try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
+            }
+        }
+        let error = await operation.value
+        let decisionError = await captureMFAOperationError { try await sut.respond(authSession: session, action: .deny) }
+
+        XCTAssertTrue(operation.isCancelled)
+        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .storageFailure(status: -1))
+        XCTAssertEqual((decisionError as? MSALNativeAuthMFAError)?.reason, .invalidSession)
+        XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [registrationId])
+
+        storage.state.withValue { $0.saveError = nil }
+        try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
+
+        XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
+        XCTAssertEqual(provider.state.snapshot.requests.count, 1)
+        XCTAssertEqual(graph.state.snapshot.accounts.count, 1)
+        XCTAssertEqual(transport.sendCount.snapshot, 1)
+    }
+
     func testTokenStorage_whenLastRegistrationDeleted_shouldClearGlobalsButRetainHostObservation() async throws {
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
@@ -3433,7 +3792,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(saved.activatedToken, token)
         XCTAssertEqual(graph.state.snapshot.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
         XCTAssertTrue(provider.state.snapshot.requests.first === graph.state.snapshot.parameters)
-        XCTAssertTrue(graph.state.snapshot.tokens.first === tokenResult)
+        XCTAssertEqual(graph.state.snapshot.tokens, [tokenResult.accessToken])
         XCTAssertTrue(sas.state.snapshot.calls.isEmpty)
         XCTAssertEqual(sas.state.snapshot.invalidatedEndpoints, [account.endpoint])
     }
@@ -3511,12 +3870,11 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let account = try XCTUnwrap(self.account)
         let parameters = graph.state.snapshot.parameters
         let tokenResult = MSALTokenProviderResult(
-            accessToken: "unit-test-access-token", expiresOn: Date(timeIntervalSince1970: 4_000_000_000),
+            accessToken: "unit-test-access-token", expiresOn: .distantPast,
             scopes: parameters.scopes, tenantId: account.tenantId, objectId: account.objectId,
             authorityURL: parameters.authorityURL, authenticationScheme: "Bearer"
         )
         provider.state.withValue { $0.result = .success(tokenResult) }
-        graph.state.withValue { $0.result = .failure(Failure.invalidDeletionToken) }
         let sut = try makeManager()
 
         // Act
@@ -3527,6 +3885,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         // Assert
         let failure = try XCTUnwrap(error as? MSALNativeAuthMFAError)
         XCTAssertEqual(failure.reason, .invalidDeletionToken)
+        XCTAssertTrue(graph.state.snapshot.tokens.isEmpty)
         XCTAssertTrue(failure.isGeneralError)
         XCTAssertFalse(failure.isUserSignedInWithMismatchedAccount)
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
@@ -3542,11 +3901,10 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let parameters = graph.state.snapshot.parameters
         let tokenResult = MSALTokenProviderResult(
             accessToken: "unit-test-access-token", expiresOn: Date(timeIntervalSince1970: 4_000_000_000),
-            scopes: parameters.scopes, tenantId: account.tenantId, objectId: account.objectId,
+            scopes: parameters.scopes, tenantId: account.tenantId, objectId: "different-object",
             authorityURL: parameters.authorityURL, authenticationScheme: "Bearer"
         )
         provider.state.withValue { $0.result = .success(tokenResult) }
-        graph.state.withValue { $0.result = .failure(Failure.deletionAccountMismatch) }
         let sut = try makeManager()
 
         // Act
@@ -3557,6 +3915,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         // Assert
         let failure = try XCTUnwrap(error as? MSALNativeAuthMFAError)
         XCTAssertEqual(failure.reason, .deletionAccountMismatch)
+        XCTAssertTrue(graph.state.snapshot.tokens.isEmpty)
         XCTAssertTrue(failure.isUserSignedInWithMismatchedAccount)
         XCTAssertFalse(failure.isGeneralError)
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
@@ -4439,6 +4798,63 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
     }
 
+    private func configureSerializedGraph(
+        statusCode: Int,
+        cancellationOrder: MSALNativeAuthMFAHttpCompletionMock.CancellationOrder,
+        transportError: NSError? = nil,
+        bypassErrorHandler: Bool = false
+    ) throws -> MSALNativeAuthMFAHttpCompletionMock {
+        var account = try XCTUnwrap(self.account)
+        account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        self.account = account
+        self.endpoint = account.endpoint
+        let storage = try XCTUnwrap(self.storage)
+        storage.state.withValue { $0.stored.accounts = [account] }
+
+        let transport = MSALNativeAuthMFAHttpCompletionMock(
+            statusCode: statusCode,
+            cancellationOrder: cancellationOrder,
+            transportError: transportError,
+            bypassErrorHandler: bypassErrorHandler
+        )
+        let graph = try XCTUnwrap(self.graph)
+        graph.state.withValue { $0.httpCompletion = transport }
+
+        let provider = try XCTUnwrap(self.provider)
+        let authority = try XCTUnwrap(URL(string: "https://login.microsoftonline.com/" + account.tenantId))
+        let tokenResult = MSALTokenProviderResult(
+            accessToken: "unit-test-access-token", expiresOn: Date(timeIntervalSince1970: 4_000_000_000),
+            scopes: ["https://graph.microsoft.com/UserAuthenticationMethod.ReadWrite"],
+            tenantId: account.tenantId, objectId: account.objectId,
+            authorityURL: authority, authenticationScheme: "Bearer"
+        )
+        provider.state.withValue { $0.result = .success(tokenResult) }
+        return transport
+    }
+
+    private func verifyAcceptedGraphDeletion(statusCode: Int) async throws {
+        let transport = try configureSerializedGraph(statusCode: statusCode, cancellationOrder: .afterCompletion)
+        let storage = try XCTUnwrap(self.storage)
+        let provider = try XCTUnwrap(self.provider)
+        let registrationId = try XCTUnwrap(self.account).phoneAppDetailId
+        let sut = try makeManager()
+        let session = try await issueSession(sut, guid: guid)
+
+        let operation = Task {
+            await captureMFAOperationError {
+                try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
+            }
+        }
+        let error = await operation.value
+        let decisionError = await captureMFAOperationError { try await sut.respond(authSession: session, action: .deny) }
+
+        XCTAssertTrue(operation.isCancelled)
+        XCTAssertNil(error)
+        XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
+        XCTAssertEqual((decisionError as? MSALNativeAuthMFAError)?.reason, .invalidSession)
+        XCTAssertEqual(transport.sendCount.snapshot, 1)
+    }
+
     func testDeleteAuthMethod_whenCancelledDuringGraphSend_shouldCompleteCleanupAndInvalidateSession() async throws {
         // Arrange
         let sas = try XCTUnwrap(self.sas)
@@ -5085,7 +5501,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             },
             waitForEnrollmentValidationGracePeriod: waitForEnrollmentValidationGracePeriod,
             onValidationWaitStarted: onValidationWaitStarted,
-            graphRequestFactory: { try graph.request(account: $0) },
+            deletionOperationFactory: { try graph.operation(account: $0, correlationId: $1) },
             now: now
         )
     }
