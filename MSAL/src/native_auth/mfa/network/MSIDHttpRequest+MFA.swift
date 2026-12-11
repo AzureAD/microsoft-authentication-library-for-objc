@@ -36,20 +36,13 @@ internal extension MSIDHttpRequest {
     ) async throws -> Value {
         defer { sessionManager.session.finishTasksAndInvalidate() }
         try Task.checkCancellation()
-        return try await withCheckedThrowingContinuation(isolation: isolation) { continuation in
-            send { response, error in
-                if let error {
-                    if error is CancellationError || error is MSALNativeAuthMFAError.Reason {
-                        continuation.resume(throwing: error)
-                    } else {
-                        continuation.resume(throwing: MSALNativeAuthMFAHttpErrorHandler.transportFailure(for: error))
-                    }
-                } else if let value = response as? Value {
-                    continuation.resume(returning: value)
-                } else {
-                    continuation.resume(throwing: MSALNativeAuthMFAError.Reason.invalidResponse)
-                }
-            }
+        switch await sendAsync(isolation: isolation) {
+        case .success(let response):
+            guard let value = response as? Value else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+            return value
+        case .failure(let error):
+            if error is CancellationError || error is MSALNativeAuthMFAError.Reason { throw error }
+            throw MSALNativeAuthMFAHttpErrorHandler.transportFailure(for: error)
         }
     }
 }

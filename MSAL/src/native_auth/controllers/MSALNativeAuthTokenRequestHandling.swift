@@ -40,16 +40,7 @@ extension MSALNativeAuthTokenRequestHandling {
         requestCorrelationId: String?,
         context: MSIDRequestContext
     ) async -> Result<MSALNativeAuthCIAMTokenResponse, Error> {
-        let result: Result<Any?, Error> = await withCheckedContinuation { continuation in
-            request.send { response, error in
-                if let error = error {
-                    continuation.resume(returning: .failure(error))
-                } else {
-                    continuation.resume(returning: .success(response))
-                }
-            }
-        }
-        switch result {
+        switch await request.sendAsync() {
         case .failure(let error):
             return .failure(error)
         case .success(let response):

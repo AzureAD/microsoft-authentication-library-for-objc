@@ -89,7 +89,8 @@ Other registrations, recent-session decision history, and the host OAuth cache r
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `deleteAuthMethod`, `deleteRegistration`, `removeDeletedRegistrationLocally`, `ensureRegistrationAvailable`, and `withErrorMapping`.
 - [Graph deletion operation](../MSALNativeAuthMFAGraphDeletionOperation.swift): token requirements and metadata validation.
 - [Graph deletion request](../network/graph/MSALNativeAuthMFAGraphDeletionRequest.swift): destination validation and HTTP execution.
-- [Shared HTTP execution](../network/MSIDHttpRequest+MFA.swift): pre-send cancellation check and async Common Core callback.
+- [MFA request policy](../network/MSIDHttpRequest+MFA.swift): pre-send cancellation check, bounded errors and cleanup of the dedicated session.
+- [Shared async send](../../../util/MSIDHttpRequestProtocol+Async.swift): awaits the Common Core callback without changing its response or error.
 - [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift): `invalidateEndpoints(for:)`.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): deletion, provider-error, local-cleanup retry, and session-race cases.
 - [Injected Graph request mock](../../../../test/unit/native_auth/mock/MSALNativeAuthMFAGraphDeletionRequestMock.swift).

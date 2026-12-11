@@ -51,6 +51,21 @@ final class MSALNativeAuthBaseControllerTests: MSALNativeAuthTestCase {
         MSIDTelemetry.sharedInstance().remove(dispatcher)
     }
 
+    func test_sendAsync_whenCallerIsCancelled_shouldStillDeliverOriginalError() async throws {
+        let task = Task { @MainActor in
+            let expected = NSError(domain: NSURLErrorDomain, code: URLError.timedOut.rawValue)
+            let request = try MSALNativeAuthV2HTTPRequestMock(
+                responseJSON: [:], context: MSALNativeAuthRequestContextMock(), responseError: expected
+            )
+            withUnsafeCurrentTask { $0?.cancel() }
+            let result = await request.sendAsync()
+            XCTAssertEqual(request.sendCallCount, 1)
+            guard case .failure(let error) = result else { return XCTFail("Expected the request error") }
+            XCTAssertTrue((error as NSError) === expected)
+        }
+        try await task.value
+    }
+
     func test_makeTelemetryApiEvent() {
 
         let event = sut.makeLocalTelemetryApiEvent(name: "anEvent", telemetryApiId: .telemetryApiIdSignUp, context: contextMock)!

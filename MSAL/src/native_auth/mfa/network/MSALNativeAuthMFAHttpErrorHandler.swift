@@ -55,20 +55,20 @@ internal final class MSALNativeAuthMFAHttpErrorHandler: NSObject, MSIDHttpReques
         } catch {
             completionBlock?(nil, error)
         }
+    }
 
-        static func transportFailure(for error: Error) -> MSALNativeAuthMFAError.Reason {
-            let error = error as NSError
-            guard error.domain == NSURLErrorDomain else { return .transportFailure }
-            switch error.code {
-            case URLError.timedOut.rawValue:
-                return .transportTimedOut
-            case URLError.cannotFindHost.rawValue, URLError.cannotConnectToHost.rawValue,
-                 URLError.dnsLookupFailed.rawValue, URLError.networkConnectionLost.rawValue,
-                 URLError.notConnectedToInternet.rawValue:
-                return .connectivityFailure
-            default:
-                return .transportFailure
-            }
+    static func transportFailure(for error: Error) -> MSALNativeAuthMFAError.Reason {
+        let error = error as NSError
+        guard error.domain == NSURLErrorDomain else { return .transportFailure }
+        switch error.code {
+        case URLError.timedOut.rawValue:
+            return .transportTimedOut
+        case URLError.cannotFindHost.rawValue, URLError.cannotConnectToHost.rawValue,
+             URLError.dnsLookupFailed.rawValue, URLError.networkConnectionLost.rawValue,
+             URLError.notConnectedToInternet.rawValue:
+            return .connectivityFailure
+        default:
+            return .transportFailure
         }
     }
 }
