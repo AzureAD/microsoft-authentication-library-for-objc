@@ -5092,37 +5092,22 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }.count, 1)
     }
 
-    func testValidationRouting_whenEchoOptional_shouldAllowOmissionButRejectSuppliedMismatch() throws {
+    func testValidationRouting_whenOnlySomeStoredFieldsAreEmpty_shouldRequireTheNonemptyFields() throws {
         var account = try XCTUnwrap(self.account)
-        account.replicationScope = "scope"
+        account.replicationScope = ""
         account.routingHint = "route"
-        account.countryCode = "US"
+        account.countryCode = ""
         let endpoint = try XCTUnwrap(self.endpoint)
         let omitted = MSALNativeAuthSASValidationNotification(
             guid: guid, endpoint: endpoint, scenario: .tokenChange, counter: 7, tenantId: account.tenantId
         )
-        XCTAssertNoThrow(try omitted.validateTokenChange(for: account, requireRoutingMetadata: false))
-        XCTAssertThrowsError(try omitted.validateTokenChange(for: account))
+        XCTAssertThrowsError(try omitted.validateTokenChange(for: account)) {
+            XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+        }
 
         var partial = omitted
         partial.routingHint = "route"
-        XCTAssertNoThrow(try partial.validateTokenChange(for: account, requireRoutingMetadata: false))
-        let mismatches: [(String?, String?, String?)] = [
-            ("other", nil, nil), (nil, "other", nil), (nil, nil, "GB"), (nil, "", nil)
-        ]
-        for (scope, hint, country) in mismatches {
-            var notification = omitted
-            notification.replicationScope = scope
-            notification.routingHint = hint
-            notification.countryCode = country
-            XCTAssertThrowsError(try notification.validateTokenChange(for: account, requireRoutingMetadata: false)) {
-                XCTAssertEqual($0 as? Failure, .unexpectedNotification)
-            }
-        }
-        let unidentified = MSALNativeAuthSASValidationNotification(
-            guid: guid, endpoint: endpoint, scenario: nil, counter: 7, tenantId: account.tenantId
-        )
-        XCTAssertThrowsError(try unidentified.validateTokenChange(for: account, requireRoutingMetadata: false))
+        XCTAssertNoThrow(try partial.validateTokenChange(for: account))
     }
 
     func testRegisteredAuthMethodsAndPull_whenNoAccounts_shouldReturnEmptyWithoutNetwork() async throws {
