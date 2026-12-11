@@ -3670,7 +3670,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                 let failure = try XCTUnwrap(error as? MSALNativeAuthMFAError)
                 XCTAssertEqual(failure.reason, expectedReason)
                 XCTAssertTrue(failure.isGeneralError)
-                let userInfo = (failure as NSError).userInfo
+                let caughtError = try XCTUnwrap(error)
+                let userInfo = (caughtError as NSError).userInfo
                 XCTAssertNil(userInfo[NSUnderlyingErrorKey])
                 XCTAssertNil(userInfo[NSURLErrorFailingURLStringErrorKey])
                 XCTAssertFalse(String(describing: userInfo).contains(sensitiveMarker))
