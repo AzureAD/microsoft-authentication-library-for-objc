@@ -28,6 +28,9 @@
 import Foundation
 
 internal enum MSALNativeAuthMFASASEndpoint {
+    private static let maximumURLBytes = 4096
+    private static let padPath = "/pad"
+    private static let communicatorPath = "/mac/MobileAppCommunicator.svc"
     enum Route: MSALNativeAuthMFASASRoute {
         case activation, phoneApp
 
@@ -57,7 +60,7 @@ internal enum MSALNativeAuthMFASASEndpoint {
 
     private static func validate(_ value: String, allowsLegacyService: Bool, allowsQuery: Bool) throws -> URL {
         let trustedDomains = ["microsoft.com", "microsoft.us", "microsoft.cn"] + (allowsLegacyService ? ["phonefactor.net"] : [])
-        guard value.utf8.count <= 4096,
+        guard value.utf8.count <= maximumURLBytes,
               let parts = URLComponents(string: value),
               parts.scheme?.lowercased() == "https",
               parts.user == nil,
@@ -74,7 +77,7 @@ internal enum MSALNativeAuthMFASASEndpoint {
     }
 
     static func notification(_ value: String) throws -> URL {
-        guard value.utf8.count <= 4096 else {
+        guard value.utf8.count <= maximumURLBytes else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
 
@@ -84,22 +87,22 @@ internal enum MSALNativeAuthMFASASEndpoint {
         }
 
         if parts.percentEncodedPath.isEmpty, parts.query == nil, parts.fragment == nil {
-            return try phoneApp(absolute + "/pad")
+            return try phoneApp(absolute + padPath)
         }
         return try phoneApp(absolute)
     }
 
     static func phoneApp(_ value: String) throws -> URL {
-        guard value.utf8.count <= 4096, !value.contains("\\"),
+        guard value.utf8.count <= maximumURLBytes, !value.contains("\\"),
               !value.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains($0) }),
               let parts = URLComponents(string: value),
               parts.url?.absoluteString == value,
               let host = parts.host, !host.contains("%"),
-              ["/pad", "/mac/MobileAppCommunicator.svc", "/mac/MobileAppCommunicator.svc/"].contains(parts.percentEncodedPath) else {
+              [padPath, communicatorPath, communicatorPath + "/"].contains(parts.percentEncodedPath) else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
 
-        let isMAC = parts.percentEncodedPath != "/pad"
+        let isMAC = parts.percentEncodedPath != padPath
         if let items = parts.queryItems {
             guard isMAC, !items.isEmpty,
                   Set(items.map(\.name)).count == items.count,

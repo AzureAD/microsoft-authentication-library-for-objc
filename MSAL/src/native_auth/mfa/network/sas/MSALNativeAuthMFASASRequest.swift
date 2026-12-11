@@ -39,7 +39,8 @@ internal class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
         envelope: MSALNativeAuthMFAXml,
         headers: [String: String],
         route: any MSALNativeAuthMFASASRoute,
-        correlationId: UUID
+        correlationId: UUID,
+        makeSessionManager: () throws -> MSIDURLSessionManager = MSALNativeAuthMFARequestConfigurator.makeSessionManager
     ) throws {
         var urlRequest = URLRequest(url: endpoint)
         urlRequest.httpMethod = "POST"
@@ -56,7 +57,8 @@ internal class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
             self,
             urlRequest: urlRequest,
             correlationId: correlationId,
-            responseSerializer: MSALNativeAuthMFAXmlResponseSerializer(route)
+            responseSerializer: MSALNativeAuthMFASASResponseSerializer(route),
+            makeSessionManager: makeSessionManager
         )
     }
 
@@ -71,26 +73,5 @@ internal class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
         return response.xml
-    }
-}
-
-internal final class MSALNativeAuthMFAXmlResponseSerializer: NSObject, MSIDResponseSerialization {
-    private let route: any MSALNativeAuthMFASASRoute
-
-    init(_ route: any MSALNativeAuthMFASASRoute) {
-        self.route = route
-    }
-
-    func responseObject(for response: HTTPURLResponse?, data: Data?, context: MSIDRequestContext?) throws -> Any {
-        guard let response else {
-            throw MSALNativeAuthMFAError.Reason.invalidResponse
-        }
-        try route.validateSASResponse(response)
-
-        // Core buffers before serialization. This bounds parsing input, not download-time memory.
-        guard response.expectedContentLength <= 1_048_576, let data else {
-            throw MSALNativeAuthMFAError.Reason.invalidResponse
-        }
-        return try MSALNativeAuthMFASASResponse(MSALNativeAuthMFAXml.parse(data))
     }
 }

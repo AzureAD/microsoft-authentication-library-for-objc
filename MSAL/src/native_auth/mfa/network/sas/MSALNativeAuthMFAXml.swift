@@ -28,6 +28,7 @@
 import Foundation
 
 internal struct MSALNativeAuthMFAXml: Codable, Sendable {
+    static let maximumResponseBytes = 1_048_576
     let name: String
     var text: String = ""
     var attributes: [String: String] = [:]
@@ -72,7 +73,7 @@ internal struct MSALNativeAuthMFAXml: Codable, Sendable {
     }
 
     static func parse(_ data: Data) throws -> MSALNativeAuthMFAXml {
-        guard data.count <= 1_048_576,
+        guard data.count <= maximumResponseBytes,
               let text = String(data: data, encoding: .utf8),
               !text.localizedCaseInsensitiveContains("<!DOCTYPE"),
               !text.localizedCaseInsensitiveContains("<!ENTITY") else {

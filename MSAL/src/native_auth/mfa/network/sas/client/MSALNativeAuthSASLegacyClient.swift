@@ -39,7 +39,9 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     private var counter: String { String(UInt64(Date().timeIntervalSince1970 / 30)) }
     private var osVersion: String { ProcessInfo.processInfo.operatingSystemVersionString }
-    private let sendPhoneAppRequest: (@Sendable (URLRequest) async throws -> Data)?
+    private let makeSessionManager: @Sendable () throws -> MSIDURLSessionManager
+    private static let soapActionHeader = "SOAPAction"
+    private static let phoneAppActionHeader = "x-ms-mac-action"
     private let endpointCache = EndpointCache()
 
     private final class EndpointCache: @unchecked Sendable {
@@ -69,8 +71,10 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         }
     }
 
-    init(sendPhoneAppRequest: (@Sendable (URLRequest) async throws -> Data)? = nil) {
-        self.sendPhoneAppRequest = sendPhoneAppRequest
+    init(
+        makeSessionManager: @escaping @Sendable () throws -> MSIDURLSessionManager = { try MSALNativeAuthMFARequestConfigurator.makeSessionManager() }
+    ) {
+        self.makeSessionManager = makeSessionManager
     }
 
     func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation {
@@ -380,8 +384,9 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             children: [XML(name: "soap:Body", children: [method])]
         )
         let request = try MSALNativeAuthMFASASRequest(
-            endpoint: endpoint, envelope: envelope, headers: ["SOAPAction": namespace + "/" + operation],
-            route: Route.activation, correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID()
+            endpoint: endpoint, envelope: envelope, headers: [Self.soapActionHeader: namespace + "/" + operation],
+            route: Route.activation, correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
+            makeSessionManager: makeSessionManager
         )
         let response = try await request.execute()
         let body = try response.child("Body")
@@ -426,20 +431,13 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             ]
         )
         var requestHeaders = headers
-        requestHeaders["x-ms-mac-action"] = operation
+        requestHeaders[Self.phoneAppActionHeader] = operation
         let request = try MSALNativeAuthMFASASRequest(
             endpoint: endpoint, envelope: body, headers: requestHeaders,
-            route: Route.phoneApp, correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID()
+            route: Route.phoneApp, correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
+            makeSessionManager: makeSessionManager
         )
-        let result: XML
-        if let sendPhoneAppRequest {
-            defer { request.sessionManager.session.finishTasksAndInvalidate() }
-            guard let urlRequest = request.urlRequest else { throw Failure.invalidResponse }
-            try Task.checkCancellation()
-            result = try XML.parse(await sendPhoneAppRequest(urlRequest))
-        } else {
-            result = try await request.execute()
-        }
+        let result = try await request.execute()
         let response = try result.child("response")
         guard try response.child("status").attributes["disposition"] == "success" else {
             throw Failure.serviceFailure(operation: operation, code: "Rejected")

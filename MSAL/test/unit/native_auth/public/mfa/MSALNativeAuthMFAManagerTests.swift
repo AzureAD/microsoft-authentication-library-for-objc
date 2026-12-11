@@ -189,6 +189,61 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(try response.child("Body").name, "Body")
     }
 
+    func testLegacyConfirmation_whenSentThroughCore_shouldBindSOAPActionToEnvelope() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
+        let namespace = "http://www.phonefactor.com/PfPaWs"
+        let registrationId = "test-registration"
+        let confirmationCode = "test-confirmation"
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+            XCTAssertEqual(request.url, endpoint)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "SOAPAction"), namespace + "/ConfirmActivation")
+            XCTAssertNil(request.value(forHTTPHeaderField: "x-ms-mac-action"))
+            let envelope = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let method = try envelope.child("Body").child("ConfirmActivation")
+            XCTAssertEqual(try method.value("confirmationCode"), confirmationCode)
+            return Data("""
+                <Envelope><Body><ConfirmActivationResponse><ConfirmActivationResult>true</ConfirmActivationResult>
+                <phoneAppDetailId>\(registrationId)</phoneAppDetailId></ConfirmActivationResponse></Body></Envelope>
+                """.utf8)
+        })
+        let confirmed = try await client.confirmActivation(code: confirmationCode, endpoint: endpoint)
+        XCTAssertEqual(confirmed, registrationId)
+    }
+
+    func testSASSerializer_whenLengthUnknown_shouldBoundActualXMLAndRedactDescription() throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let response = try XCTUnwrap(HTTPURLResponse(url: endpoint, statusCode: 200, httpVersion: nil, headerFields: nil))
+        let serializer = MSALNativeAuthMFASASResponseSerializer(MSALNativeAuthMFASASEndpoint.Route.phoneApp)
+        let marker = "private-xml-marker"
+        let xml = Data("<result>\(marker)</result>".utf8)
+        let serialized = try serializer.responseObject(for: response, data: xml, context: nil)
+        let result = try XCTUnwrap(serialized as? MSALNativeAuthMFASASResponse)
+        XCTAssertEqual(result.xml.text, marker)
+        XCTAssertFalse(result.description.contains(marker))
+
+        var oversized = xml
+        oversized.append(Data(repeating: 0x20, count: MSALNativeAuthMFAXml.maximumResponseBytes + 1 - xml.count))
+        XCTAssertThrowsError(try serializer.responseObject(for: response, data: oversized, context: nil)) {
+            XCTAssertEqual($0 as? Failure, .invalidResponse)
+        }
+    }
+
+    func testLegacyConfirmation_whenHTTPFailsOrXMLIsMalformed_shouldDistinguishErrors() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
+        let cases: [(Int, Failure)] = [(404, .httpFailure(statusCode: 404)), (200, .invalidResponse)]
+        for (status, reason) in cases {
+            let transport = MSALNativeAuthMFAURLSessionMock()
+            transport.state.withValue {
+                $0.statusCode = status
+                $0.responseBody = Data("<incomplete".utf8)
+            }
+            let client = MSALNativeAuthSASLegacyClient(mockSession: transport)
+            let error = await captureMFAOperationError { try await client.confirmActivation(code: "test-confirmation", endpoint: endpoint) }
+            XCTAssertEqual(error as? Failure, reason)
+            XCTAssertEqual(transport.state.snapshot.requests.count, 1)
+        }
+    }
+
     func testGraphRequest_inheritsMSALHTTPSettingsAndEphemeralSessionTimeouts() throws {
         let account = try XCTUnwrap(self.account)
         let request = try MSALNativeAuthMFAGraphDeletionRequest(
@@ -5258,12 +5313,13 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let token = self.token
         for (code, expected) in [("6", MSALNativeAuthMFADecision.approved), ("7", .denied)] {
             let response = legacyNumberMatchingFixture(resultElements: "<validationResult>\(code)</validationResult>")
-            let requests = MSALNativeAuthMFAMockState<Int>(0)
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in
-                requests.withValue { $0 += 1 }
-                withUnsafeCurrentTask { $0?.cancel() }
-                return response
-            })
+            let session = MSALNativeAuthMFAURLSessionMock()
+            session.state.withValue {
+                $0.statusCode = 200
+                $0.responseBody = response
+                $0.cancelAfterCompletion = true
+            }
+            let client = MSALNativeAuthSASLegacyClient(mockSession: session)
             let operation = Task {
                 try await client.submitNumberMatchingResponse(
                     challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
@@ -5271,7 +5327,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             }
             let decision = try await operation.value
             XCTAssertEqual(decision, expected)
-            XCTAssertEqual(requests.snapshot, 1)
+            XCTAssertTrue(operation.isCancelled)
+            XCTAssertEqual(session.state.snapshot.requests.count, 1)
         }
     }
 
@@ -5281,10 +5338,13 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let challenge = try makeChallenge(requiresNumberMatching: true)
         let token = self.token
         let response = legacyNumberMatchingFixture(resultElements: "<validationResult>invalid</validationResult>")
-        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in
-            withUnsafeCurrentTask { $0?.cancel() }
-            return response
-        })
+        let session = MSALNativeAuthMFAURLSessionMock()
+        session.state.withValue {
+            $0.statusCode = 200
+            $0.responseBody = response
+            $0.cancelAfterCompletion = true
+        }
+        let client = MSALNativeAuthSASLegacyClient(mockSession: session)
         let operation = Task {
             try await client.submitNumberMatchingResponse(
                 challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
@@ -5294,6 +5354,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             _ = try await operation.value
             XCTFail("Accepted transport bytes still require valid SAS results")
         } catch {
+            XCTAssertTrue(operation.isCancelled)
             XCTAssertEqual(error as? Failure, .invalidResponse)
         }
     }
@@ -5305,7 +5366,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let token = self.token
         let response = legacyNumberMatchingFixture(resultElements: "<validationResult>6</validationResult>")
         let requests = MSALNativeAuthMFAMockState<Int>(0)
-        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in
             requests.withValue { $0 += 1 }
             return response
         })
@@ -5329,7 +5390,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
         let response = legacyPendingFixture(code: "101", account: account)
         let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
-        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
             requests.withValue { $0.append(request) }
             return response
         })
@@ -5386,7 +5447,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         ]
         for (element, expected) in cases {
             let response = legacyChallengeMetadataFixture(account: account, nameElement: element)
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in response })
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
             let challenge = try await client.fetchAuthenticationChallenge(
                 guid: guid, token: token, account: account, counter: nil, endpoint: endpoint
             )
@@ -5406,7 +5467,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             "<phoneAppAccountName><nested>Value</nested></phoneAppAccountName>"
         ] {
             let response = legacyChallengeMetadataFixture(account: account, nameElement: element)
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in response })
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
             do {
                 _ = try await client.fetchAuthenticationChallenge(
                     guid: guid, token: token, account: account, counter: nil, endpoint: endpoint
@@ -5426,7 +5487,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         for (requestGuid, responseGuid) in [(lower, lower.uppercased()), (mixed, lower), ("", mixed)] {
             let response = legacyChallengeMetadataFixture(account: account, nameElement: "", responseGuid: responseGuid)
             let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
                 requests.withValue { $0.append(request) }
                 return response
             })
@@ -5458,7 +5519,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         ]
         for (requestGuid, responseGuid) in cases {
             let response = legacyChallengeMetadataFixture(account: account, nameElement: "", responseGuid: responseGuid)
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in response })
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
             do {
                 _ = try await client.fetchAuthenticationChallenge(
                     guid: requestGuid, token: token, account: account, counter: nil, endpoint: endpoint
@@ -5489,7 +5550,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
         let response = legacyEndpointsFixture()
         let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
-        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
             requests.withValue { $0.append(request) }
             return response
         })
@@ -5535,7 +5596,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         defer { release.continuation.finish() }
         let response = legacyEndpointsFixture()
         let count = MSALNativeAuthMFAMockState<Int>(0)
-        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in
             let requestNumber = count.withValue { value in
                 value += 1
                 return value
@@ -5567,7 +5628,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let invalid = legacyEndpointsFixture(routed: "https://untrusted.example/pad")
         let valid = legacyEndpointsFixture()
         let count = MSALNativeAuthMFAMockState<Int>(0)
-        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in
             let requestNumber = count.withValue { value in
                 value += 1
                 return value
@@ -5600,7 +5661,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         for code in ["100", "101", "0", "102", "bad"] {
             let response = legacyPendingFixture(code: code, account: account)
             let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
                 requests.withValue { $0.append(request) }
                 return response
             })
@@ -5644,7 +5705,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let actionHeader = "x-ms-mac-action"
         let correlationHeader = "client-request-id"
         let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
-        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { urlRequest in
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { urlRequest in
             requests.withValue { $0.append(urlRequest) }
             return urlRequest.value(forHTTPHeaderField: actionHeader) == "PhoneAppCheckForAuthentication" ? discovery : details
         })
@@ -5681,7 +5742,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let discovery = legacyPendingFixture(code: "1", account: account)
         let details = legacyExpiredDetailsFixture()
         let requests = MSALNativeAuthMFAMockState<[String]>([])
-        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
             let operation = request.value(forHTTPHeaderField: "x-ms-mac-action") ?? ""
             requests.withValue { $0.append(operation) }
             return operation == "PhoneAppCheckForAuthentication" ? discovery : details
@@ -5720,7 +5781,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let noDos = legacyPendingFixture(code: "100", account: account)
         let noDevice = legacyPendingFixture(code: "101", account: distinct)
         let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
-        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
             let count = requests.withValue { value in
                 value.append(request)
                 return value.count
@@ -5792,7 +5853,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let storage = try XCTUnwrap(self.storage)
         let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
         let response = legacyNumberMatchingFixture(resultElements: "<validationResult>6</validationResult>")
-        let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
             requests.withValue { $0.append(request) }
             return response
         })
@@ -5875,7 +5936,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         """.utf8)
         for payload in [incomplete, unmatched] {
             let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
                 requests.withValue { $0.append(request) }
                 return response
             })
@@ -5905,7 +5966,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         ]
         for (key, value, expected) in invalidFields {
             let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
                 requests.withValue { $0.append(request) }
                 throw Failure.transportFailure
             })
@@ -5959,7 +6020,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         for (code, expected) in [("6", MSALNativeAuthMFADecision.approved), ("7", .denied)] {
             let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
             let response = legacyNumberMatchingFixture(resultElements: "<validationResult>\(code)</validationResult>")
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
                 requests.withValue { $0.append(request) }
                 return response
             })
@@ -6012,7 +6073,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         ]
         for (response, expected) in fixtures {
             let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
                 requests.withValue { $0.append(request) }
                 return response
             })
@@ -6029,16 +6090,16 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
-    func testLegacyNumberMatching_whenTransportOrCancellationFails_shouldPropagateWithoutFallback() async throws {
+    func testLegacyNumberMatching_whenURLLoadingFails_shouldMapErrorWithoutFallback() async throws {
         let account = try XCTUnwrap(self.account)
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
         let challenge = try makeChallenge(requiresNumberMatching: true)
-        let failures: [Error] = [Failure.transportFailure, CancellationError()]
-        for failure in failures {
+        let failures: [(URLError.Code, Failure)] = [(.timedOut, .transportTimedOut), (.cancelled, .transportFailure)]
+        for (code, expectedReason) in failures {
             let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
                 requests.withValue { $0.append(request) }
-                throw failure
+                throw URLError(code)
             })
             do {
                 let decision = try await client.submitNumberMatchingResponse(
@@ -6046,11 +6107,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                 )
                 XCTFail("Expected an error, received \(decision)")
             } catch {
-                if failure is CancellationError {
-                    XCTAssertTrue(error is CancellationError)
-                } else {
-                    XCTAssertEqual(error as? Failure, .transportFailure)
-                }
+                XCTAssertEqual(error as? Failure, expectedReason)
             }
             XCTAssertEqual(requests.snapshot.count, 1)
             XCTAssertEqual(requests.snapshot.first?.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppPinValidation")
@@ -6201,7 +6258,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
         for (element, expected) in [("<groupKey>server-group</groupKey>", "server-group"), ("", ""), ("<groupKey/>", "")] {
             let response = legacyValidationXMLFixture(groupElement: element)
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in response })
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
             let result = try await client.validateDeviceToken(guid: guid, token: token, endpoint: endpoint)
             XCTAssertEqual(result.groupKey, expected)
             XCTAssertEqual(result.accountName, "Server account")
@@ -6214,7 +6271,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
         for nameElement in ["", "<accountName/>"] {
             let response = legacyValidationXMLFixture(groupElement: "", nameElement: nameElement)
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { _ in response })
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
             do {
                 _ = try await client.validateDeviceToken(guid: guid, token: token, endpoint: endpoint)
                 XCTFail("Enrollment requires a nonempty server account name")
@@ -6287,7 +6344,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             </phoneAppCheckForAuthenticationResponse></response></pfpMessage>
             """.utf8)
             let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
-            let client = MSALNativeAuthSASLegacyClient(sendPhoneAppRequest: { request in
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
                 requests.withValue { $0.append(request) }
                 switch request.value(forHTTPHeaderField: "x-ms-mac-action") {
                 case "PhoneAppValidateDeviceToken": return validationXML

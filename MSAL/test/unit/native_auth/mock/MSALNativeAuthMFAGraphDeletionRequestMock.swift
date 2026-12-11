@@ -138,12 +138,14 @@ private final class MSALNativeAuthMFASerializedSASRequestMock: MSALNativeAuthMFA
     }
 }
 
-// Fakes below MSIDHttpRequest so Graph validation, request serialization and task startup all run.
+// Fake delivery below Core so request serialization and response handling still run.
 final class MSALNativeAuthMFAURLSessionMock: URLSession, @unchecked Sendable {
     struct State: Sendable {
         var statusCode = 204
         var responseBody = Data()
         var cancelBeforeTaskCreation = false
+        var cancelAfterCompletion = false
+        var respondToRequest: (@Sendable (URLRequest) async throws -> Data)?
         var requests: [URLRequest] = []
         var events: [String] = []
         var createdAfterInvalidation = false
@@ -177,7 +179,21 @@ final class MSALNativeAuthMFAURLSessionMock: URLSession, @unchecked Sendable {
                 completionHandler(nil, nil, MSALNativeAuthMFAError.Reason.invalidResponse)
                 return
             }
-            completionHandler(snapshot.responseBody, response, nil)
+            if let respond = snapshot.respondToRequest {
+                Task {
+                    do {
+                        let data = try await respond(request)
+                        completionHandler(data, response, nil)
+                    } catch {
+                        completionHandler(nil, nil, error)
+                    }
+                }
+            } else {
+                completionHandler(snapshot.responseBody, response, nil)
+                if snapshot.cancelAfterCompletion {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
         }
     }
 
@@ -192,6 +208,26 @@ final class MSALNativeAuthMFAURLSessionManagerMock: MSIDURLSessionManager {
     init?(session: URLSession) {
         mockSession = session
         super.init(configuration: .ephemeral, delegate: nil, delegateQueue: nil)
+    }
+
+    extension MSALNativeAuthSASLegacyClient {
+        init(mockSession: MSALNativeAuthMFAURLSessionMock) {
+            self.init(makeSessionManager: {
+                guard let manager = MSALNativeAuthMFAURLSessionManagerMock(session: mockSession) else {
+                    throw MSALNativeAuthMFAError.Reason.transportFailure
+                }
+                return manager
+            })
+        }
+
+        init(respondToRequest: @escaping @Sendable (URLRequest) async throws -> Data) {
+            let session = MSALNativeAuthMFAURLSessionMock()
+            session.state.withValue {
+                $0.statusCode = 200
+                $0.respondToRequest = respondToRequest
+            }
+            self.init(mockSession: session)
+        }
     }
 
     override var session: URLSession { mockSession }
