@@ -36,6 +36,13 @@ private struct MessageResponse: Content {
     let message: String
 }
 
+private struct AuthCapabilitiesResponse: Content {
+    let protocols: [String]
+    let methods: [String]
+    let clients: [String]
+    let workosClientID: String?
+}
+
 private struct PasskeyRegistrationOptionsResponse: Content {
     let challengeID: UUID
     let publicKey: PublicKeyCredentialCreationOptions
@@ -91,6 +98,29 @@ private struct EncryptedVaultItemResponse: Content {
         deletedAt = item.deletedAt
         isDeleted = item.deletedAt != nil
     }
+}
+
+private struct DeviceBindingChallengeResponse: Content {
+    let challengeID: UUID
+    let challenge: String
+}
+
+private struct DeviceBindingVerifyRequest: Content {
+    let challengeID: UUID
+    let challenge: String
+    let deviceID: String
+    let deviceName: String
+    let publicKey: String
+    let signature: String
+}
+
+private struct DeviceBindingResponse: Content {
+    let id: UUID
+    let deviceID: String
+    let deviceName: String
+    let keyAlgorithm: String
+    let createdAt: Date?
+    let lastUsedAt: Date?
 }
 
 private struct ResendEmailPayload: Content {
@@ -226,6 +256,78 @@ private func sendAuthEmail(to email: String, subject: String, actionPath: String
     }
 }
 
+private func oidcBrowserCompletionResponse(auth: AuthResponse) throws -> Response {
+    guard let appURL = Environment.get("AUTH_WEB_APP_URL"),
+          let components = URLComponents(string: appURL),
+          components.scheme == "https",
+          let host = components.host,
+          components.user == nil,
+          components.password == nil
+    else {
+        throw Abort(.serviceUnavailable, reason: "AUTH_WEB_APP_URL must be configured for browser-based OIDC sign-in.")
+    }
+
+    let origin = "https://\(host.lowercased())" + (components.port.map { ":\($0)" } ?? "")
+    let encoded = try JSONEncoder().encode(auth)
+    guard var payload = String(data: encoded, encoding: .utf8) else {
+        throw Abort(.internalServerError, reason: "Unable to encode the OIDC browser session.")
+    }
+    payload = payload
+        .replacingOccurrences(of: "<", with: "\\u003c")
+        .replacingOccurrences(of: ">", with: "\\u003e")
+        .replacingOccurrences(of: "&", with: "\\u0026")
+    let nonce = secureToken()
+    let html = """
+    <!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in complete</title>
+    <body><p>Completing secure sign-in…</p><script nonce="\(nonce)">
+    if (window.opener) {
+      window.opener.postMessage({type:"authplatform:oidc-success",payload:\(payload)},"\(origin)");
+      window.close();
+    } else {
+      document.body.textContent = "Sign-in completed. Return to the AuthPlatform tab.";
+    }
+    </script></body></html>
+    """
+
+    let response = Response(status: .ok)
+    response.headers.add(name: "Content-Type", value: "text/html; charset=utf-8")
+    response.headers.add(name: "Cache-Control", value: "no-store")
+    response.headers.add(name: "Referrer-Policy", value: "no-referrer")
+    response.headers.add(name: "Content-Security-Policy", value: "default-src 'none'; script-src 'nonce-\(nonce)'; base-uri 'none'; frame-ancestors 'none'")
+    response.body = .init(string: html)
+    return response
+}
+
+private func webAppActionRedirect(flow: String, token: String) throws -> Response {
+    guard let configuredURL = Environment.get("AUTH_WEB_APP_URL"),
+          let components = URLComponents(string: configuredURL),
+          components.scheme == "https",
+          components.host != nil,
+          components.user == nil,
+          components.password == nil,
+          components.query == nil,
+          components.fragment == nil
+    else {
+        throw Abort(.serviceUnavailable, reason: "AUTH_WEB_APP_URL must be configured as the HTTPS AuthPlatform web-app URL.")
+    }
+
+    var destination = components
+    destination.queryItems = [
+        URLQueryItem(name: "flow", value: flow),
+        URLQueryItem(name: "token", value: token)
+    ]
+    guard let url = destination.url else {
+        throw Abort(.internalServerError, reason: "Unable to construct the AuthPlatform web-app action URL.")
+    }
+
+    let response = Response(status: .seeOther)
+    response.headers.add(name: "Location", value: url.absoluteString)
+    response.headers.add(name: "Referrer-Policy", value: "no-referrer")
+    response.headers.add(name: "Cache-Control", value: "no-store")
+    return response
+}
+
 private func webAuthnManager() throws -> WebAuthnManager {
     guard let relyingPartyID = Environment.get("WEBAUTHN_RP_ID"),
           !relyingPartyID.isEmpty,
@@ -270,7 +372,54 @@ private func bearerToken(from request: Request) -> String? {
     return token.isEmpty ? nil : token
 }
 
-private func authenticatedUser(for request: Request) async throws -> User {
+private func verifyDeviceProof(for session: AuthSession, from request: Request, on database: Database) async throws {
+    guard let bindingID = session.deviceBindingID else { return }
+    guard let binding = try await DeviceBinding.find(bindingID, on: database),
+          binding.userID == session.userID,
+          binding.revokedAt == nil,
+          let nonce = request.headers.first(name: "X-AuthPlatform-Device-Nonce"),
+          let timestampText = request.headers.first(name: "X-AuthPlatform-Device-Timestamp"),
+          let timestamp = Int64(timestampText),
+          abs(Date().timeIntervalSince1970 - Double(timestamp)) <= 60,
+          let signatureText = request.headers.first(name: "X-AuthPlatform-Device-Signature"),
+          let signatureBytes = decodeBase64URL(signatureText),
+          let signature = try? P256.Signing.ECDSASignature(rawRepresentation: Data(signatureBytes)),
+          let publicKeyBytes = decodeBase64URL(binding.publicKey),
+          let publicKey = try? P256.Signing.PublicKey(rawRepresentation: Data(publicKeyBytes)),
+          (22...128).contains(nonce.count)
+    else {
+        throw Abort(.unauthorized, reason: "A valid cryptographic device proof is required for this session.")
+    }
+
+    let bodyData: Data
+    if let buffer = request.body.data {
+        bodyData = buffer.getData(at: buffer.readerIndex, length: buffer.readableBytes) ?? Data()
+    } else {
+        bodyData = Data()
+    }
+    let bodyHash = SHA256.hash(data: bodyData).map { String(format: "%02x", $0) }.joined()
+    let signedMessage = "\(request.method.rawValue)\n\(request.url.path)\n\(request.url.query ?? "")\n\(timestampText)\n\(nonce)\n\(bodyHash)"
+    guard publicKey.isValidSignature(signature, for: Data(signedMessage.utf8)) else {
+        throw Abort(.unauthorized, reason: "Device proof verification failed.")
+    }
+
+    try await DeviceRequestNonce.query(on: database)
+        .filter(\.$expiresAt < Date())
+        .delete()
+    let nonceRecord = DeviceRequestNonce()
+    nonceRecord.deviceBindingID = bindingID
+    nonceRecord.nonceHash = tokenDigest(nonce)
+    nonceRecord.expiresAt = Date().addingTimeInterval(2 * 60)
+    do {
+        try await nonceRecord.save(on: database)
+    } catch {
+        throw Abort(.unauthorized, reason: "Device proof was already used.")
+    }
+    binding.lastUsedAt = Date()
+    try await binding.save(on: database)
+}
+
+private func authenticatedSession(for request: Request) async throws -> AuthSession {
     guard let token = bearerToken(from: request) else {
         throw Abort(.unauthorized, reason: "A bearer access token is required.")
     }
@@ -283,6 +432,16 @@ private func authenticatedUser(for request: Request) async throws -> User {
           user.disabledAt == nil
     else {
         throw Abort(.unauthorized, reason: "Access token is invalid or expired.")
+    }
+
+    try await verifyDeviceProof(for: session, from: request, on: request.db)
+    return session
+}
+
+private func authenticatedUser(for request: Request) async throws -> User {
+    let session = try await authenticatedSession(for: request)
+    guard let user = try await User.find(session.userID, on: request.db), user.disabledAt == nil else {
+        throw Abort(.unauthorized, reason: "Account is unavailable.")
     }
     return user
 }
@@ -307,12 +466,30 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
         return ["status": "ok", "service": "auth-platform", "database": "ready"]
     }
 
-    app.get("v1", "auth", "capabilities") { _ async -> [String: [String]] in
-        [
-            "protocols": ["openid-connect", "oauth2"],
-            "methods": ["email-password", "webauthn-passkey", "microsoft-oidc", "openai-oidc"],
-            "clients": ["ios", "web"]
-        ]
+    app.get("reset-password") { request async throws -> Response in
+        let token = try request.query.get(String.self, at: "token")
+        return try webAppActionRedirect(flow: "reset", token: token)
+    }
+
+    app.get("verify-email") { request async throws -> Response in
+        let token = try request.query.get(String.self, at: "token")
+        return try webAppActionRedirect(flow: "verify", token: token)
+    }
+
+
+    app.get("v1", "auth", "capabilities") { _ async -> AuthCapabilitiesResponse in
+        let workosClientID = Environment.get("WORKOS_CLIENT_ID")
+        var methods = ["email-password", "webauthn-passkey", "microsoft-oidc", "openai-oidc"]
+        if let workosClientID, !workosClientID.isEmpty {
+            methods.append("workos-authkit")
+        }
+        return AuthCapabilitiesResponse(
+            protocols: ["openid-connect", "oauth2"],
+            methods: methods,
+            clients: ["ios", "web"],
+            // A WorkOS client ID is a public OAuth identifier. Never expose WORKOS_API_KEY.
+            workosClientID: workosClientID
+        )
     }
 
     app.post("v1", "auth", "register") { request async throws -> RegistrationResponse in
@@ -663,13 +840,267 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
         }
 
         let auth = try await issueSession(for: user, on: request)
-        var response = Response(status: .ok)
-        try response.content.encode(auth)
+        let response: Response
+        if Environment.get("AUTH_WEB_APP_URL") != nil {
+            response = try oidcBrowserCompletionResponse(auth: auth)
+        } else {
+            response = Response(status: .ok)
+            try response.content.encode(auth)
+        }
         response.headers.add(
             name: "Set-Cookie",
             value: "__Host-oidc-session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"
         )
         return response
+    }
+
+
+
+    app.post("v1", "devices", "binding", "passkey", "options") { request async throws -> PasskeyAuthenticationOptionsResponse in
+        let session = try await authenticatedSession(for: request)
+        guard let sessionID = session.id,
+              let user = try await User.find(session.userID, on: request.db),
+              user.disabledAt == nil,
+              user.emailVerifiedAt != nil
+        else { throw Abort(.unauthorized, reason: "A verified account session is required.") }
+
+        let storedCredentials = try await PasskeyCredential.query(on: request.db)
+            .filter(\.$userID == session.userID).all()
+        let descriptors = storedCredentials.compactMap { item -> PublicKeyCredentialDescriptor? in
+            guard let bytes = decodeBase64URL(item.credentialID) else { return nil }
+            return PublicKeyCredentialDescriptor(id: bytes)
+        }
+        guard !descriptors.isEmpty else {
+            throw Abort(.forbidden, reason: "Register a passkey before binding this device.")
+        }
+
+        let options = try webAuthnManager().beginAuthentication(
+            allowCredentials: descriptors,
+            userVerification: .required
+        )
+        let challenge = PasskeyChallenge()
+        challenge.userID = session.userID
+        challenge.sessionID = sessionID
+        challenge.ceremony = "device_binding"
+        challenge.challenge = Data(options.challenge).base64URLEncodedString().asString()
+        challenge.expiresAt = Date().addingTimeInterval(5 * 60)
+        try await challenge.save(on: request.db)
+        guard let challengeID = challenge.id else { throw Abort(.internalServerError) }
+        return PasskeyAuthenticationOptionsResponse(challengeID: challengeID, publicKey: options)
+    }
+
+    app.post("v1", "devices", "binding", "passkey", "verify") { request async throws -> MessageResponse in
+        let input = try request.content.decode(PasskeyAuthenticationFinishRequest.self)
+        let session = try await authenticatedSession(for: request)
+        guard let sessionID = session.id else { throw Abort(.internalServerError) }
+        let manager = try webAuthnManager()
+        let verified = try await request.db.transaction { database -> Bool in
+            guard let sql = database as? SQLDatabase else {
+                throw Abort(.internalServerError, reason: "Passkey step-up requires PostgreSQL.")
+            }
+            _ = try await sql.raw("SELECT id FROM passkey_challenges WHERE id = \(bind: input.challengeID) FOR UPDATE").all()
+            guard let challenge = try await PasskeyChallenge.find(input.challengeID, on: database),
+                  challenge.ceremony == "device_binding",
+                  challenge.userID == session.userID,
+                  challenge.sessionID == sessionID,
+                  challenge.consumedAt == nil,
+                  challenge.expiresAt > Date(),
+                  let challengeBytes = decodeBase64URL(challenge.challenge),
+                  let stored = try await PasskeyCredential.query(on: database)
+                    .filter(\.$credentialID == input.credential.id.asString()).first(),
+                  stored.userID == session.userID,
+                  stored.signatureCounter >= 0,
+                  stored.signatureCounter <= Int(UInt32.max),
+                  let publicKey = decodeBase64URL(stored.publicKey),
+                  let user = try await User.find(session.userID, on: database),
+                  user.disabledAt == nil,
+                  user.emailVerifiedAt != nil
+            else { return false }
+
+            let assertion = try manager.finishAuthentication(
+                credential: input.credential,
+                expectedChallenge: challengeBytes,
+                credentialPublicKey: publicKey,
+                credentialCurrentSignCount: UInt32(max(0, stored.signatureCounter)),
+                requireUserVerification: true
+            )
+            let now = Date()
+            stored.signatureCounter = Int(assertion.newSignCount)
+            stored.backupState = assertion.credentialBackedUp
+            stored.lastUsedAt = now
+            try await stored.save(on: database)
+            challenge.consumedAt = now
+            try await challenge.save(on: database)
+            session.strongAuthAt = now
+            try await session.save(on: database)
+
+            let event = AuditEvent()
+            event.actorUserID = session.userID
+            event.eventType = "security.device.passkey_step_up"
+            event.occurredAt = now
+            try await event.save(on: database)
+            return true
+        }
+        guard verified else {
+            throw Abort(.unauthorized, reason: "Passkey step-up failed or its challenge expired.")
+        }
+        return MessageResponse(message: "Passkey verified. Device enrollment is authorized for five minutes.")
+    }
+
+    app.post("v1", "devices", "binding", "challenge") { request async throws -> DeviceBindingChallengeResponse in
+        let session = try await authenticatedSession(for: request)
+        guard let authenticatedAt = session.strongAuthAt,
+              authenticatedAt >= Date().addingTimeInterval(-5 * 60)
+        else {
+            throw Abort(.forbidden, reason: "Sign in again before enrolling a trusted device. Device enrollment requires recent authentication.")
+        }
+        try await DeviceBindingChallenge.query(on: request.db)
+            .filter(\.$expiresAt < Date())
+            .delete()
+        let rawChallenge = secureToken()
+        let challenge = DeviceBindingChallenge()
+        challenge.userID = session.userID
+        guard let sessionID = session.id else { throw Abort(.internalServerError) }
+        challenge.sessionID = sessionID
+        challenge.challengeHash = tokenDigest(rawChallenge)
+        challenge.expiresAt = Date().addingTimeInterval(5 * 60)
+        try await challenge.save(on: request.db)
+        guard let challengeID = challenge.id else { throw Abort(.internalServerError) }
+        return DeviceBindingChallengeResponse(challengeID: challengeID, challenge: rawChallenge)
+    }
+
+    app.post("v1", "devices", "binding", "verify") { request async throws -> DeviceBindingResponse in
+        let input = try request.content.decode(DeviceBindingVerifyRequest.self)
+        let session = try await authenticatedSession(for: request)
+        guard let sessionID = session.id,
+              (16...80).contains(input.deviceID.count),
+              input.deviceID.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil,
+              !input.deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              input.deviceName.count <= 80,
+              let publicKeyBytes = decodeBase64URL(input.publicKey),
+              let signatureBytes = decodeBase64URL(input.signature),
+              let publicKey = try? P256.Signing.PublicKey(rawRepresentation: Data(publicKeyBytes)),
+              let signature = try? P256.Signing.ECDSASignature(rawRepresentation: Data(signatureBytes)),
+              publicKey.isValidSignature(signature, for: Data(input.challenge.utf8))
+        else {
+            throw Abort(.badRequest, reason: "Device binding data or cryptographic proof is invalid.")
+        }
+
+        let result = try await request.db.transaction { database -> DeviceBinding in
+            guard let sql = database as? SQLDatabase else {
+                throw Abort(.internalServerError, reason: "Atomic device binding requires PostgreSQL.")
+            }
+            _ = try await sql.raw("SELECT id FROM device_binding_challenges WHERE id = \(bind: input.challengeID) FOR UPDATE").all()
+            guard let challenge = try await DeviceBindingChallenge.find(input.challengeID, on: database),
+                  challenge.userID == session.userID,
+                  challenge.sessionID == sessionID,
+                  challenge.challengeHash == tokenDigest(input.challenge),
+                  challenge.consumedAt == nil,
+                  challenge.expiresAt > Date()
+            else { throw Abort(.unprocessableEntity, reason: "Device challenge is invalid, expired, or already used.") }
+
+            challenge.consumedAt = Date()
+            try await challenge.save(on: database)
+
+            if let existing = try await DeviceBinding.query(on: database)
+                .filter(\.$userID == session.userID)
+                .filter(\.$deviceID == input.deviceID).first() {
+                if existing.revokedAt == nil {
+                    guard existing.publicKey == input.publicKey else {
+                        throw Abort(.conflict, reason: "This device ID is already bound to a different cryptographic key.")
+                    }
+                } else {
+                    existing.deviceName = input.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    existing.publicKey = input.publicKey
+                    existing.keyAlgorithm = "P-256 ECDSA/SHA-256"
+                    existing.revokedAt = nil
+                }
+                existing.lastUsedAt = Date()
+                try await existing.save(on: database)
+                session.deviceBindingID = existing.id
+                session.strongAuthAt = nil
+                try await session.save(on: database)
+                let event = AuditEvent()
+                event.actorUserID = session.userID
+                event.eventType = "security.device.bind"
+                event.occurredAt = Date()
+                event.requestMetadata = "device_id=" + input.deviceID
+                try await event.save(on: database)
+                return existing
+            }
+
+            let binding = DeviceBinding()
+            binding.userID = session.userID
+            binding.deviceID = input.deviceID
+            binding.deviceName = input.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+            binding.publicKey = input.publicKey
+            binding.keyAlgorithm = "P-256 ECDSA/SHA-256"
+            binding.lastUsedAt = Date()
+            try await binding.save(on: database)
+            session.deviceBindingID = binding.id
+            session.strongAuthAt = nil
+            try await session.save(on: database)
+            let event = AuditEvent()
+            event.actorUserID = session.userID
+            event.eventType = "security.device.bind"
+            event.occurredAt = Date()
+            event.requestMetadata = "device_id=" + input.deviceID
+            try await event.save(on: database)
+            return binding
+        }
+        guard let id = result.id else { throw Abort(.internalServerError) }
+        return DeviceBindingResponse(id: id, deviceID: result.deviceID, deviceName: result.deviceName,
+            keyAlgorithm: result.keyAlgorithm, createdAt: result.createdAt, lastUsedAt: result.lastUsedAt)
+    }
+
+    app.get("v1", "devices") { request async throws -> [DeviceBindingResponse] in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id else { throw Abort(.internalServerError) }
+        let bindings = try await DeviceBinding.query(on: request.db)
+            .filter(\.$userID == userID)
+            .filter(\.$revokedAt == nil)
+            .sort(\.$createdAt, .descending)
+            .all()
+        return bindings.compactMap { binding in
+            guard let id = binding.id else { return nil }
+            return DeviceBindingResponse(id: id, deviceID: binding.deviceID, deviceName: binding.deviceName,
+                keyAlgorithm: binding.keyAlgorithm, createdAt: binding.createdAt, lastUsedAt: binding.lastUsedAt)
+        }
+    }
+
+    app.delete("v1", "devices", ":bindingID") { request async throws -> HTTPStatus in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id,
+              let bindingID = request.parameters.get("bindingID").flatMap(UUID.init(uuidString:)),
+              let binding = try await DeviceBinding.find(bindingID, on: request.db),
+              binding.userID == userID,
+              binding.revokedAt == nil
+        else { throw Abort(.notFound, reason: "Device binding was not found.") }
+        let now = Date()
+        binding.revokedAt = now
+        try await binding.save(on: request.db)
+        let event = AuditEvent()
+        event.actorUserID = userID
+        event.eventType = "security.device.revoke"
+        event.occurredAt = now
+        event.requestMetadata = "device_id=" + binding.deviceID
+        try await event.save(on: request.db)
+        let sessions = try await AuthSession.query(on: request.db)
+            .filter(\.$deviceBindingID == bindingID)
+            .filter(\.$revokedAt == nil)
+            .all()
+        for session in sessions {
+            session.revokedAt = now
+            try await session.save(on: request.db)
+            if let sessionID = session.id {
+                let records = try await RefreshTokenRecord.query(on: request.db)
+                    .filter(\.$sessionID == sessionID)
+                    .filter(\.$revokedAt == nil)
+                    .all()
+                for record in records { record.revokedAt = now; try await record.save(on: request.db) }
+            }
+        }
+        return .noContent
     }
 
     app.post("v1", "passkeys", "registration", "options") { request async throws -> PasskeyRegistrationOptionsResponse in
@@ -829,6 +1260,12 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
     app.post("v1", "auth", "refresh") { request async throws -> AuthResponse in
         let input = try request.content.decode(RefreshRequest.self)
         let digest = tokenDigest(input.refreshToken)
+        if let presented = try await RefreshTokenRecord.query(on: request.db)
+            .filter(\.$tokenHash == digest).first(),
+           let presentedSession = try await AuthSession.find(presented.sessionID, on: request.db),
+           presentedSession.deviceBindingID != nil {
+            try await verifyDeviceProof(for: presentedSession, from: request, on: request.db)
+        }
 
         // Lock the presented token row inside the transaction. A concurrent
         // request waits here, then observes consumed_at and triggers reuse defense.
@@ -920,6 +1357,7 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
         else {
             return .noContent
         }
+        try await verifyDeviceProof(for: session, from: request, on: request.db)
         let now = Date()
         record.revokedAt = now
         try await record.save(on: request.db)

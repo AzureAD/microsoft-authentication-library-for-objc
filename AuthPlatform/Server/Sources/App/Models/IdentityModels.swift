@@ -47,6 +47,8 @@ final class AuthSession: Model, @unchecked Sendable {
     @OptionalField(key: "revoked_at") var revokedAt: Date?
     @OptionalField(key: "user_agent") var userAgent: String?
     @OptionalField(key: "risk_metadata") var riskMetadata: String?
+    @OptionalField(key: "device_binding_id") var deviceBindingID: UUID?
+    @OptionalField(key: "strong_auth_at") var strongAuthAt: Date?
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
 
     init() {}
@@ -126,6 +128,7 @@ final class PasskeyChallenge: Model, @unchecked Sendable {
     @ID(key: .id) var id: UUID?
     @Field(key: "user_id") var userID: UUID
     @Field(key: "ceremony") var ceremony: String
+    @OptionalField(key: "session_id") var sessionID: UUID?
     @Field(key: "challenge") var challenge: String
     @Field(key: "expires_at") var expiresAt: Date
     @OptionalField(key: "consumed_at") var consumedAt: Date?
@@ -147,6 +150,50 @@ final class OIDCLoginTransaction: Model, @unchecked Sendable {
     @Field(key: "redirect_uri") var redirectURI: String
     @Field(key: "expires_at") var expiresAt: Date
     @OptionalField(key: "consumed_at") var consumedAt: Date?
+    @Timestamp(key: "created_at", on: .create) var createdAt: Date?
+
+    init() {}
+}
+
+
+final class DeviceBinding: Model, @unchecked Sendable {
+    static let schema = "device_bindings"
+
+    @ID(key: .id) var id: UUID?
+    @Field(key: "user_id") var userID: UUID
+    @Field(key: "device_id") var deviceID: String
+    @Field(key: "device_name") var deviceName: String
+    @Field(key: "public_key") var publicKey: String
+    @Field(key: "key_algorithm") var keyAlgorithm: String
+    @Timestamp(key: "created_at", on: .create) var createdAt: Date?
+    @OptionalField(key: "last_used_at") var lastUsedAt: Date?
+    @OptionalField(key: "revoked_at") var revokedAt: Date?
+
+    init() {}
+}
+
+final class DeviceBindingChallenge: Model, @unchecked Sendable {
+    static let schema = "device_binding_challenges"
+
+    @ID(key: .id) var id: UUID?
+    @Field(key: "user_id") var userID: UUID
+    @Field(key: "session_id") var sessionID: UUID
+    @Field(key: "challenge_hash") var challengeHash: String
+    @Field(key: "expires_at") var expiresAt: Date
+    @OptionalField(key: "consumed_at") var consumedAt: Date?
+    @Timestamp(key: "created_at", on: .create) var createdAt: Date?
+
+    init() {}
+}
+
+
+final class DeviceRequestNonce: Model, @unchecked Sendable {
+    static let schema = "device_request_nonces"
+
+    @ID(key: .id) var id: UUID?
+    @Field(key: "device_binding_id") var deviceBindingID: UUID
+    @Field(key: "nonce_hash") var nonceHash: String
+    @Field(key: "expires_at") var expiresAt: Date
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
 
     init() {}
