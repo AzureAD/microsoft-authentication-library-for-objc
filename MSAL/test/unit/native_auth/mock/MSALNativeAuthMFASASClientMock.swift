@@ -28,7 +28,6 @@ import Foundation
 final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     enum Call: Equatable, Sendable {
         case activationInput
-        case deviceToken(Data, MSALNativeAuthMFAAPNsEnvironment)
         case notification
         case endpoint(String)
         case activate(MSALNativeAuthMFAActivation, String, String)
@@ -48,7 +47,6 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         var calls: [Call] = []
         var registrationInputs: [MSALNativeAuthMFARegistrationParameters] = []
         var input: Result<MSALNativeAuthMFAActivation, Error>?
-        var token: Result<String, Error>?
         var notification: Result<MSALNativeAuthSASNotification?, Error>?
         var endpoint: Result<URL, Error>?
         var resolvedEndpoint: Result<URL, Error>?
@@ -92,14 +90,6 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             return value.input
         }
         return try mfaMockResult(result, operation: "activationInput")
-    }
-
-    func deviceToken(_ data: Data, environment: MSALNativeAuthMFAAPNsEnvironment) throws -> String {
-        let result = state.withValue { value in
-            value.calls.append(.deviceToken(data, environment))
-            return value.token
-        }
-        return try mfaMockResult(result, operation: "deviceToken")
     }
 
     func notification(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASNotification? {

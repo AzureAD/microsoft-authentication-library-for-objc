@@ -81,10 +81,6 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         try parameters.validatedActivation()
     }
 
-    func deviceToken(_ data: Data, environment: MSALNativeAuthMFAAPNsEnvironment) throws -> String {
-        try MSALNativeAuthSASProof.token(data, environment: environment)
-    }
-
     func notification(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASNotification? {
         let fields = try MSALNativeAuthMFANotification.fields(payload)
         guard let type = fields["type"] else { return nil }
