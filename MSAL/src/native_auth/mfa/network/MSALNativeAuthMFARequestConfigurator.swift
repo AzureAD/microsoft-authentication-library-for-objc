@@ -29,6 +29,10 @@ import Foundation
 @_implementationOnly import MSAL_Private
 
 internal enum MSALNativeAuthMFARequestConfigurator {
+    private static let appNameHeader = "AppName"
+    private static let appVersionHeader = "AppVersion"
+    private static let shortVersionKey = "CFBundleShortVersionString"
+
     static func configure(
         _ request: MSIDHttpRequest,
         urlRequest originalRequest: URLRequest,
@@ -39,7 +43,6 @@ internal enum MSALNativeAuthMFARequestConfigurator {
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.urlCredentialStorage = nil
 
         let delegate = MSIDURLSessionDelegate()
@@ -54,24 +57,21 @@ internal enum MSALNativeAuthMFARequestConfigurator {
         context.correlationId = correlationId
 
         var urlRequest = originalRequest
-        urlRequest.setValue(correlationId.uuidString, forHTTPHeaderField: "client-request-id")
-        urlRequest.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "AppName")
+        urlRequest.setValue(correlationId.uuidString, forHTTPHeaderField: MSID_OAUTH2_CORRELATION_ID_REQUEST_VALUE)
+        urlRequest.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: appNameHeader)
         urlRequest.setValue(
-            Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-            forHTTPHeaderField: "AppVersion"
+            Bundle.main.object(forInfoDictionaryKey: shortVersionKey) as? String,
+            forHTTPHeaderField: appVersionHeader
         )
 
         request.sessionManager = manager
         request.context = context
         request.urlRequest = urlRequest
-        request.parameters = [:]
         // Core's default serializer replaces allHTTPHeaderFields from this dictionary at send time.
-        request.headers = urlRequest.allHTTPHeaderFields ?? [:]
+        request.headers = urlRequest.allHTTPHeaderFields
 
         // OAuth telemetry's URL/query/body extraction is not suitable for SAS activation material.
         request.telemetry = nil
-        request.retryCounter = 0
-        request.requestInterceptor = nil
         request.responseSerializer = responseSerializer
         request.errorHandler = MSALNativeAuthMFAHttpErrorHandler()
     }

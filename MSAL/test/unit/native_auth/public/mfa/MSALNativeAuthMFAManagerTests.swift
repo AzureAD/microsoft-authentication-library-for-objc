@@ -105,7 +105,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         try super.tearDownWithError()
     }
 
-    func testGraphRequest_inheritsMSALRequestTimeoutAndEphemeralSessionTimeouts() throws {
+    func testGraphRequest_inheritsMSALHTTPSettingsAndEphemeralSessionTimeouts() throws {
         let account = try XCTUnwrap(self.account)
         let request = try MSALNativeAuthMFAGraphDeletionRequest(
             objectId: account.objectId,
@@ -117,6 +117,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
         let configuration = request.sessionManager.session.configuration
         let defaults = URLSessionConfiguration.ephemeral
+        XCTAssertEqual(request.retryCounter, MSALGlobalConfig.httpConfig.retryCount)
         XCTAssertEqual(request.requestTimeoutInterval, MSALGlobalConfig.httpConfig.timeoutIntervalForRequest)
         XCTAssertEqual(configuration.timeoutIntervalForRequest, defaults.timeoutIntervalForRequest)
         XCTAssertEqual(configuration.timeoutIntervalForResource, defaults.timeoutIntervalForResource)
@@ -149,6 +150,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             let sent = try XCTUnwrap(transport.state.snapshot.requests.first)
             XCTAssertEqual(transport.state.snapshot.requests.count, 1)
             XCTAssertEqual(sent.httpMethod, "DELETE")
+            XCTAssertEqual(sent.cachePolicy, .reloadIgnoringLocalCacheData)
             XCTAssertNil(sent.httpBody)
             XCTAssertEqual(sent.url?.absoluteString,
                            "https://graph.microsoft.com/v1.0/users/11111111-aaaa-bbbb-cccc-222222222222"
