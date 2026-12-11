@@ -29,7 +29,7 @@ import Foundation
 
 /// Defines the SAS operations used by MFA orchestration for enrollment, token updates, and authentication.
 ///
-/// Implementations own input and endpoint validation, token encoding, request proofs, wire formats, and policy decoding.
+/// Implementations own input and endpoint validation, request proofs, wire formats, and policy decoding.
 /// Implementations also own endpoint discovery and any routing cache, including concurrent access and invalidation.
 /// Results expose normalized values rather than wire envelopes or service result codes. Registration persistence,
 /// duplicate suppression, callback coordination, and public error mapping remain the caller's responsibility.
@@ -43,14 +43,6 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// - Returns: The activation code and destination to pass to `activate`.
     /// - Throws: Invalid or unsupported input, an untrusted destination, or an unavailable implementation.
     func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation
-
-    /// Encodes an APNs token using this client's wire representation.
-    /// - Parameters:
-    ///   - data: Raw device-token bytes supplied by APNs.
-    ///   - environment: APNs environment associated with the app's signed entitlement.
-    /// - Returns: The encoded token used by subsequent SAS operations.
-    /// - Throws: Invalid token input or an unavailable implementation.
-    func deviceToken(_ data: Data, environment: MSALNativeAuthMFAAPNsEnvironment) throws -> String
 
     /// Parses an Apple notification payload without fetching its challenge or completing validation.
     /// - Parameter payload: The raw notification dictionary received from Apple.

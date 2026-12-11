@@ -59,12 +59,4 @@ internal enum MSALNativeAuthSASProof {
         let digest = HMAC<Insecure.SHA1>.authenticationCode(for: message, using: SymmetricKey(data: key))
         return digest.map { String(format: "%02X", $0) }.joined()
     }
-
-    static func token(_ data: Data, environment: MSALNativeAuthMFAAPNsEnvironment) throws -> String {
-        guard !data.isEmpty, data.count <= 4096 else {
-            throw MSALNativeAuthMFAError.Reason.invalidDeviceToken
-        }
-        let prefix = environment == .sandbox ? "sb-apns2-" : "apns2-"
-        return prefix + data.map { String(format: "%02x", $0) }.joined()
-    }
 }

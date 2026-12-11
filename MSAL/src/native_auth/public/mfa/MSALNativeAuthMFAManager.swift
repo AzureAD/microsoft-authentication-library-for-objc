@@ -558,7 +558,7 @@ public actor MSALNativeAuthMFAManager {
     /// - Throws: Invalid token, conflicting work, the first account failure, storage, or cancellation errors.
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func updateDeviceToken(_ data: Data, environment: MSALNativeAuthMFAAPNsEnvironment) async throws {
-        let deviceToken = try sasClient.deviceToken(data, environment: environment)
+        let deviceToken = try MSALNativeAuthMFADeviceToken.encode(data, environment: environment)
         currentToken = deviceToken
 
         guard deviceTokenValidationState == nil, !isUpdatingDeviceToken, !isSubmittingDeletion else {
