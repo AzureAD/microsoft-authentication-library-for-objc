@@ -33,12 +33,15 @@ Pod::Spec.new do |s|
   
   common_xcconfig = { 
     'CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF' => 'NO',
+    'HEADER_SEARCH_PATHS' => '$(inherited) "$(PODS_TARGET_SRCROOT)/MSAL"',
     'GCC_PREPROCESSOR_DEFINITIONS' => '$(inherited) MSAL_COCOAPOD=1' 
   }
   
   common_source_files = [
     "MSAL/src/**/*.{h,m}", 
     "MSAL/src/public/token_provider/**/*.swift",
+    "MSAL/src/util/MSIDHttpRequestProtocol+Async.swift",
+    "MSAL/module.modulemap",
     "MSAL/IdentityCore/IdentityCore/src/**/*.{h,m,swift}"
   ]
   
@@ -74,12 +77,9 @@ Pod::Spec.new do |s|
   end
 
   s.subspec 'native-auth' do |nat|
-    nat.pod_target_xcconfig = common_xcconfig.merge({ 
-      'HEADER_SEARCH_PATHS' => "$SRCROOT/MSAL" 
-    })
+    nat.pod_target_xcconfig = common_xcconfig
     nat.source_files = common_source_files + [
-      "MSAL/src/native_auth/**/*.{h,m,swift}", 
-      "MSAL/module.modulemap"
+      "MSAL/src/native_auth/**/*.{h,m,swift}"
     ]
     apply_common_config.call(nat)
   end

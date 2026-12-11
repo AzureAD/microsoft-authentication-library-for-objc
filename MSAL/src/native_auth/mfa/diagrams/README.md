@@ -39,12 +39,12 @@ There is no public initializer or public adapter-selection API. This singleton c
 - `updatePushRegistration` remembers the latest observation in memory and updates registrations sequentially through V2 validation before advancing global token history, deferring global publication if an initially empty account token fails V2. Confirmed account updates are retained in memory and saved best-effort; see [token storage boundaries](token-update.md#token-lifetime-and-migration). `handlePushNotification` handles token/enrollment-validation callbacks, authentication notifications, and unrelated notifications.
 - `registerAuthMethod` uses the current APNs observation or global activated fallback and seeds the global activated token only if missing and no stored account still has an empty token after replacing or adding the confirmed registration. This preserves V2 validation on retry for unconfirmed empty-token accounts. It keeps activation and validation in memory, accepts new enrollment validation only while activation is in flight, and gives already-accepted validation a one-second grace period after activation returns. It confirms with the service before persisting the registration; late pushes cannot reopen enrollment.
 - `pullPendingNotifications` discovers sessions through the injected SAS contract. `respond` submits approval or denial for an original session object and keeps completion history only in memory.
-- `deleteAuthMethod` implements remote-first orchestration through an injected Graph request, then invalidates sessions and removes local account state. Confirmed remote deletion permits local-cleanup-only retries on the same manager. The default Graph request remains a fail-closed placeholder; concrete token validation and HTTP execution arrive in later layers. Keychain persistence is implemented here.
+- `deleteAuthMethod` uses the concrete Graph deletion request to validate provider token metadata and accept only HTTP 204 or 404, then invalidates sessions and removes local account state. Confirmed remote deletion permits local-cleanup-only retries on the same manager. Keychain persistence and shared HTTP execution are implemented here; tests retain request injection.
 - Removing the last registration clears global activated/previous token history while retaining the current in-memory observation. Removing one of several registrations preserves the global pair; token-change attempt markers are not persisted.
 - Validation callbacks retain their own operation correlation ID and log a link to the initiating operation. Callback cancellation becomes validation interruption for a still-active waiter, not an invented network failure. Unknown callback failures use a bounded internal category; provider errors remain untouched and unlogged.
-- Response delivery and cancellation arbitration belong to the transport contract, not implemented networking in this layer. Once an injected request reports confirmed success, the manager reconciles its effects despite later cancellation; a thrown request does not establish success.
+- Each HTTP send checks task cancellation before dispatch. Once submitted, the request awaits the Common Core callback and processes its response or error even if the caller cancels.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
-- SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). Concrete clients and networking are supplied in later implementation layers; this layer supplies Keychain storage.
+- SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). SAS networking is supplied in the legacy SAS client layer. Graph uses a DELETE request and status serializer and awaits the Common Core callback.
 - Arrows to `SAS` use exact wire-operation names, not abbreviated SDK method names, including the `Request` suffix on V2 token-change operations.
 - Within Mermaid labels, use words or commas instead of literal semicolons: Mermaid treats semicolons as statement separators.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
@@ -70,7 +70,7 @@ Challenge metadata refresh follows Authenticator: nonempty changed display/routi
 
 The manager asks its SAS client to resolve a destination for each new polling query or token-change start. Discovery, selection and derived routing caches belong to that client, not the manager. Local removal notifies the client to invalidate associated routing state. Active authentication sessions and token-change attempts retain their captured destinations independently.
 
-Concrete SAS routing and networking remain fail-closed placeholders in this layer. The legacy placeholder has no routing state to invalidate; the manager still invokes the contract on local removal. Snapshot persistence uses concrete Keychain storage.
+Concrete SAS clients and routing remain fail-closed placeholders in this layer; shared HTTP execution is implemented. The legacy placeholder has no routing state to invalidate; the manager still invokes the contract on local removal. Snapshot persistence uses concrete Keychain storage.
 
 ## Enhanced authentication pushes
 
@@ -123,3 +123,13 @@ The sample's `MSALMfaSampleModelTests` target is included in the `MSALMfaSdkSamp
 Decision history is never written to Keychain. A new manager starts with an empty cache. Registration credentials and the global activated/previous pair remain persisted; token-change attempts do not.
 
 The five-entry limit applies to duplicate metadata, not active session contexts. Existing object-identity and in-flight guards remain separate, so eviction never permits concurrent submission of a live session. Use one shared manager; this cache is not a cross-manager or cross-process lock. Host UI presentation deduplication remains the host's responsibility.
+
+## Remote-first Graph deletion and cancellation
+
+Transport diagnostics retain only bounded internal categories: recognized URL-loading timeouts, whitelisted DNS/offline/connection failures, or an unknown transport failure. All remain general public errors. Raw descriptions, URLs and underlying error metadata are discarded; URL-loading cancellation alone does not imply that the calling task was cancelled. No automatic retry follows these categories.
+
+Deletion accepts only Graph HTTP 204 or 404 after response validation. The manager records confirmed remote deletion, invalidates sessions and attempts local cleanup without a further cancellation check.
+
+The MFA deletion operation is single-use even when cancelled before token acquisition; a later attempt starts a new operation.
+
+If transport fails before confirmation, local state remains and the remote outcome may be unknown. A caller-initiated retry can reconcile a 404. If accepted deletion is followed by a local storage failure, the same manager retains its in-memory deletion guard and retries only cleanup, without acquiring another token or sending another Graph request. No durable deletion marker or automatic retry is introduced.

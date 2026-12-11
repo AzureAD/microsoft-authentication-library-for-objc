@@ -29,10 +29,11 @@ final class MSALNativeAuthMFAGraphRequestFactoryMock: Sendable {
     struct State: Sendable {
         let parameters: MSALTokenProviderParameters
         var accounts: [MSALNativeAuthMFAAccountRecord] = []
-        var tokens: [MSALTokenProviderResult] = []
+        var tokens: [String] = []
         var creationError: Error?
         var result: Result<Void, Error>?
         var onSend: (@Sendable () async throws -> Void)?
+        var httpCompletion: MSALNativeAuthMFAHttpCompletionMock?
     }
 
     let state: MSALNativeAuthMFAMockState<State>
@@ -41,11 +42,35 @@ final class MSALNativeAuthMFAGraphRequestFactoryMock: Sendable {
         state = MSALNativeAuthMFAMockState(State(parameters: parameters))
     }
 
-    func request(account: MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest {
+    func operation(account: MSALNativeAuthMFAAccountRecord, correlationId: UUID) throws -> MSALNativeAuthMFAGraphDeletionOperation {
         try state.withValue { value in
             value.accounts.append(account)
-            if let error = value.creationError { throw error }
+            if let error = value.creationError {
+                throw error
+            }
         }
-        return MSALNativeAuthMFAGraphDeletionRequestMock(factory: self)
+
+        if let completion = state.snapshot.httpCompletion {
+            let parameters = try MSALNativeAuthMFAGraphDeletionOperation.tokenParameters(for: account, correlationId: correlationId)
+            return MSALNativeAuthMFAGraphDeletionOperation(tokenParameters: parameters) { token, isolation in
+                let request = try MSALNativeAuthMFASerializedGraphRequestMock(
+                    objectId: account.objectId,
+                    phoneAppDetailId: account.phoneAppDetailId,
+                    correlationId: correlationId,
+                    accessToken: token,
+                    completion: completion
+                )
+                try await request.submit(isolation: isolation)
+            }
+        }
+
+        return MSALNativeAuthMFAGraphDeletionOperation(tokenParameters: state.snapshot.parameters) { [self] token, _ in
+            let snapshot = state.withValue {
+                $0.tokens.append(token)
+                return $0
+            }
+            try await snapshot.onSend?()
+            try mfaMockResult(snapshot.result, operation: "Graph deletion")
+        }
     }
 }
