@@ -35,15 +35,15 @@ internal protocol MSALNativeAuthMFASASRoute: Sendable {
 
 internal class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
     init(endpoint: URL, envelope: MSALNativeAuthMFAXml, headers: [String: String], route: any MSALNativeAuthMFASASRoute, correlationId: UUID) throws {
-        var wire = URLRequest(url: endpoint)
-        wire.httpMethod = "POST"
-        wire.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        for (name, value) in headers { wire.setValue(value, forHTTPHeaderField: name) }
-        wire.httpBody = Data(envelope.encoded.utf8)
-        try route.validate(wire)
+        var urlRequest = URLRequest(url: endpoint)
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        for (name, value) in headers { urlRequest.setValue(value, forHTTPHeaderField: name) }
+        urlRequest.httpBody = Data(envelope.encoded.utf8)
+        try route.validate(urlRequest)
         super.init()
         try MSALNativeAuthMFARequestConfigurator.configure(
-            self, urlRequest: wire, correlationId: correlationId, responseSerializer: MSALNativeAuthMFAXmlResponseSerializer(route)
+            self, urlRequest: urlRequest, correlationId: correlationId, responseSerializer: MSALNativeAuthMFAXmlResponseSerializer(route)
         )
     }
 

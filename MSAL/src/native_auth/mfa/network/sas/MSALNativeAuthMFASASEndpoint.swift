@@ -27,8 +27,8 @@
 
 import Foundation
 
-internal enum MSALNativeAuthMFAEndpoint {
-    enum SASRoute: MSALNativeAuthMFASASRoute {
+internal enum MSALNativeAuthMFASASEndpoint {
+    enum Route: MSALNativeAuthMFASASRoute {
         case activation, phoneApp
 
         func validate(_ request: URLRequest) throws {
@@ -37,9 +37,9 @@ internal enum MSALNativeAuthMFAEndpoint {
             }
             switch self {
             case .activation:
-                _ = try MSALNativeAuthMFAEndpoint.validate(url.absoluteString)
+                _ = try MSALNativeAuthMFASASEndpoint.validate(url.absoluteString)
             case .phoneApp:
-                _ = try MSALNativeAuthMFAEndpoint.phoneApp(url.absoluteString)
+                _ = try MSALNativeAuthMFASASEndpoint.phoneApp(url.absoluteString)
             }
         }
 
@@ -47,25 +47,6 @@ internal enum MSALNativeAuthMFAEndpoint {
             guard response.statusCode == 200 else {
                 throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: response.statusCode)
             }
-        }
-    }
-
-    static func validateGraphDeletion(_ url: URL) throws {
-        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.scheme == "https", parts.host == "graph.microsoft.com",
-              parts.port == nil, parts.user == nil, parts.password == nil,
-              parts.query == nil, parts.fragment == nil else {
-            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
-        }
-        let segments = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
-        guard segments.count == 7, segments[0].isEmpty,
-              segments[1] == "v1.0", segments[2] == "users",
-              UUID(uuidString: String(segments[3])) != nil,
-              segments[4] == "authentication", segments[5] == "microsoftAuthenticatorMethods",
-              !segments[6].isEmpty, segments[6].utf8.count <= 1024,
-              segments[6].utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0)
-                  || (97...122).contains($0) || $0 == 45 || $0 == 95 }) else {
-            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
     }
 

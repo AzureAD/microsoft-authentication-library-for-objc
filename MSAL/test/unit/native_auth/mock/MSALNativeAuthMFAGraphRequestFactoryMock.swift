@@ -48,9 +48,9 @@ final class MSALNativeAuthMFAGraphRequestFactoryMock: Sendable {
             if let error = value.creationError { throw error }
         }
         if let completion = state.snapshot.httpCompletion {
-            return try MSALNativeAuthMFAGraphDeletionOperation(account: account, correlationId: correlationId) { endpoint, correlationId, accessToken in
+            return try MSALNativeAuthMFAGraphDeletionOperation(account: account, correlationId: correlationId) { objectId, methodId, correlationId, token in
                 try MSALNativeAuthMFASerializedGraphRequestMock(
-                    endpoint: endpoint, correlationId: correlationId, accessToken: accessToken, completion: completion
+                    objectId: objectId, phoneAppDetailId: methodId, correlationId: correlationId, accessToken: token, completion: completion
                 )
             }
         }

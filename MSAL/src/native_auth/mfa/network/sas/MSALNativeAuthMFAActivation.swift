@@ -54,7 +54,7 @@ internal struct MSALNativeAuthMFAActivation: Equatable, Sendable {
             throw MSALNativeAuthMFAError.Reason.invalidActivationInput
         }
         self.code = code
-        let base = try MSALNativeAuthMFAEndpoint.validate(url.trimmingCharacters(in: .whitespacesAndNewlines))
+        let base = try MSALNativeAuthMFASASEndpoint.validate(url.trimmingCharacters(in: .whitespacesAndNewlines))
         self.endpoint = base.lastPathComponent.lowercased() == "pfpaws.asmx"
             ? base : base.appendingPathComponent("PfPaWs.asmx")
     }

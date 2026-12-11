@@ -88,12 +88,10 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
 final class MSALNativeAuthMFASerializedGraphRequestMock: MSALNativeAuthMFAGraphDeletionRequest {
     private let completion: MSALNativeAuthMFAHttpCompletionMock
 
-    init(endpoint: URL, correlationId: UUID, accessToken: String,
+    init(objectId: String, phoneAppDetailId: String, correlationId: UUID, accessToken: String,
          completion: MSALNativeAuthMFAHttpCompletionMock) throws {
         self.completion = completion
-        var wire = URLRequest(url: endpoint)
-        wire.httpMethod = "DELETE"
-        try super.init(wire, endpoint: endpoint, correlationId: correlationId, accessToken: accessToken)
+        try super.init(objectId: objectId, phoneAppDetailId: phoneAppDetailId, correlationId: correlationId, accessToken: accessToken)
     }
 
     override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {
@@ -107,7 +105,7 @@ private final class MSALNativeAuthMFASerializedSASRequestMock: MSALNativeAuthMFA
     init(endpoint: URL, completion: MSALNativeAuthMFAHttpCompletionMock) throws {
         self.completion = completion
         try super.init(endpoint: endpoint, envelope: MSALNativeAuthMFAXml(name: "request"), headers: [:],
-                       route: MSALNativeAuthMFAEndpoint.SASRoute.phoneApp, correlationId: UUID())
+                       route: MSALNativeAuthMFASASEndpoint.Route.phoneApp, correlationId: UUID())
     }
 
     override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {

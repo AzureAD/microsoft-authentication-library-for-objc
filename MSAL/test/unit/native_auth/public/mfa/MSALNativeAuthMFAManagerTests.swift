@@ -125,7 +125,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let correlationId = UUID()
         let request = try MSALNativeAuthMFASASRequest(
             endpoint: endpoint, envelope: envelope, headers: ["x-ms-mac-action": "GetDetails"],
-            route: MSALNativeAuthMFAEndpoint.SASRoute.phoneApp, correlationId: correlationId
+            route: MSALNativeAuthMFASASEndpoint.Route.phoneApp, correlationId: correlationId
         )
         let transport = MSALNativeAuthMFAURLSessionMock()
         transport.state.withValue {
@@ -161,7 +161,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         ])
         let request = try MSALNativeAuthMFASASRequest(
             endpoint: endpoint, envelope: envelope, headers: ["SOAPAction": namespace + "/ActivateNew"],
-            route: MSALNativeAuthMFAEndpoint.SASRoute.activation, correlationId: UUID()
+            route: MSALNativeAuthMFASASEndpoint.Route.activation, correlationId: UUID()
         )
         let transport = MSALNativeAuthMFAURLSessionMock()
         transport.state.withValue {
@@ -267,25 +267,15 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     @MainActor
-    func testGraphRequest_whenDestinationOrMethodMutated_shouldRejectBeforeHTTP() async throws {
-        for mutation in 0..<4 {
-            let transport = MSALNativeAuthMFAURLSessionMock()
-            let request = try makeRealGraphRequest(transport: transport) { urlRequest in
-                switch mutation {
-                case 0: urlRequest.url = try XCTUnwrap(URL(string: "https://untrusted.example/delete"))
-                case 1: urlRequest.url = try XCTUnwrap(URL(string: try XCTUnwrap(urlRequest.url).absoluteString + "?redirect=1"))
-                case 2: urlRequest.httpMethod = "POST"
-                default: urlRequest.httpBody = Data("unexpected".utf8)
-                }
-            }
-            let token = try graphToken(request.tokenParameters)
-            do {
-                try await request.execute(tokenProvider: tokenProvider(returning: token)) {}
-                XCTFail("Mutated requests must not reach HTTP")
-            } catch {
-                XCTAssertEqual(error as? Failure, mutation < 2 ? .untrustedEndpoint : .invalidResponse)
-            }
-            XCTAssertTrue(transport.state.snapshot.requests.isEmpty)
+    func testGraphRequest_whenIdentifiersAreOpaque_shouldEncodeEachPathSegment() throws {
+        let longId = String(repeating: "a", count: 1025)
+        for (id, encoded) in [("", ""), (longId, longId), ("a/b?#%", "a%2Fb%3F%23%25")] {
+            let request = try MSALNativeAuthMFAGraphDeletionRequest(
+                objectId: "user/name", phoneAppDetailId: id, correlationId: UUID(), accessToken: "test-token"
+            )
+            defer { request.sessionManager.session.finishTasksAndInvalidate() }
+            XCTAssertEqual(request.urlRequest?.url?.absoluteString, "https://graph.microsoft.com/v1.0/users/user%2Fname"
+                + "/authentication/microsoftAuthenticatorMethods/" + encoded)
         }
     }
 
@@ -345,20 +335,14 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
     @MainActor
     private func makeRealGraphRequest(
-        transport: MSALNativeAuthMFAURLSessionMock, mutate: ((inout URLRequest) throws -> Void)? = nil
+        transport: MSALNativeAuthMFAURLSessionMock
     ) throws -> MSALNativeAuthMFAGraphDeletionOperation {
         var account = try XCTUnwrap(self.account)
         account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
-        return try MSALNativeAuthMFAGraphDeletionOperation(account: account, correlationId: UUID()) { endpoint, correlationId, accessToken in
-            let request: MSALNativeAuthMFAGraphDeletionRequest
-            if let mutate {
-                var wire = URLRequest(url: endpoint)
-                wire.httpMethod = "DELETE"
-                try mutate(&wire)
-                request = try MSALNativeAuthMFAGraphDeletionRequest(wire, endpoint: endpoint, correlationId: correlationId, accessToken: accessToken)
-            } else {
-                request = try MSALNativeAuthMFAGraphDeletionRequest(endpoint: endpoint, correlationId: correlationId, accessToken: accessToken)
-            }
+        return try MSALNativeAuthMFAGraphDeletionOperation(account: account, correlationId: UUID()) { objectId, methodId, correlationId, token in
+            let request = try MSALNativeAuthMFAGraphDeletionRequest(
+                objectId: objectId, phoneAppDetailId: methodId, correlationId: correlationId, accessToken: token
+            )
             request.sessionManager.session.invalidateAndCancel()
             request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
             return request

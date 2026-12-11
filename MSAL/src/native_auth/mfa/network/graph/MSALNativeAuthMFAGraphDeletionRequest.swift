@@ -31,21 +31,32 @@ import Foundation
 internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
-    convenience init(endpoint: URL, correlationId: UUID, accessToken: String) throws {
-        var wire = URLRequest(url: endpoint)
-        wire.httpMethod = "DELETE"
-        try self.init(wire, endpoint: endpoint, correlationId: correlationId, accessToken: accessToken)
-    }
+    init(objectId: String, phoneAppDetailId: String, correlationId: UUID, accessToken: String) throws {
+        let literalCharacters = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_~"))
+        guard let user = objectId.addingPercentEncoding(withAllowedCharacters: literalCharacters),
+              let method = phoneAppDetailId.addingPercentEncoding(withAllowedCharacters: literalCharacters) else {
+            throw Failure.invalidResponse
+        }
 
-    init(_ wire: URLRequest, endpoint: URL, correlationId: UUID, accessToken: String) throws {
-        guard wire.url == endpoint else { throw Failure.untrustedEndpoint }
-        try MSALNativeAuthMFAEndpoint.validateGraphDeletion(endpoint)
-        guard wire.httpMethod == "DELETE", wire.httpBody == nil, wire.httpBodyStream == nil else { throw Failure.invalidResponse }
-        var wire = wire
-        wire.setValue("Bearer " + accessToken, forHTTPHeaderField: "Authorization")
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "graph.microsoft.com"
+        components.percentEncodedPath = "/v1.0/users/\(user)/authentication/microsoftAuthenticatorMethods/\(method)"
+        guard let endpoint = components.url else {
+            throw Failure.invalidResponse
+        }
+
+        var urlRequest = URLRequest(url: endpoint)
+        urlRequest.httpMethod = "DELETE"
+        urlRequest.setValue("Bearer " + accessToken, forHTTPHeaderField: "Authorization")
+
         super.init()
+
         try MSALNativeAuthMFARequestConfigurator.configure(
-            self, urlRequest: wire, correlationId: correlationId, responseSerializer: MSALNativeAuthMFAGraphDeletionSerializer()
+            self,
+            urlRequest: urlRequest,
+            correlationId: correlationId,
+            responseSerializer: MSALNativeAuthMFAGraphDeletionSerializer()
         )
     }
 }

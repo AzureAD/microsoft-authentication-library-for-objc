@@ -31,7 +31,7 @@ import Foundation
 internal enum MSALNativeAuthMFARequestConfigurator {
     static func configure(
         _ request: MSIDHttpRequest,
-        urlRequest: URLRequest,
+        urlRequest originalRequest: URLRequest,
         correlationId: UUID,
         responseSerializer: MSIDResponseSerialization
     ) throws {
@@ -50,16 +50,16 @@ internal enum MSALNativeAuthMFARequestConfigurator {
         }
         let context = MSIDBasicContext()
         context.correlationId = correlationId
-        var wire = urlRequest
-        wire.setValue(correlationId.uuidString, forHTTPHeaderField: "client-request-id")
-        wire.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "AppName")
-        wire.setValue(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, forHTTPHeaderField: "AppVersion")
+        var urlRequest = originalRequest
+        urlRequest.setValue(correlationId.uuidString, forHTTPHeaderField: "client-request-id")
+        urlRequest.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "AppName")
+        urlRequest.setValue(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, forHTTPHeaderField: "AppVersion")
         request.sessionManager = manager
         request.context = context
-        request.urlRequest = wire
+        request.urlRequest = urlRequest
         request.parameters = [:]
         // Core's default serializer replaces allHTTPHeaderFields from this dictionary at send time.
-        request.headers = wire.allHTTPHeaderFields ?? [:]
+        request.headers = urlRequest.allHTTPHeaderFields ?? [:]
         // OAuth telemetry's URL/query/body extraction is not suitable for SAS activation material.
         request.telemetry = nil
         request.retryCounter = 0

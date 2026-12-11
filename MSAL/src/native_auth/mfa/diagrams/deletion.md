@@ -20,7 +20,7 @@ sequenceDiagram
     alt Remote deletion already confirmed on this manager
         Note over SDK,Request: Retry local cleanup without token acquisition or send
     else Remote deletion not yet confirmed
-        SDK->>Op: Prepare destination and token parameters
+        SDK->>Op: Capture target identifiers and prepare token parameters
         SDK->>SDK: Capture registration generation and reserve deletion
         SDK->>Op: Execute with host token provider
         Op->>Provider: getAccessToken(parameters:)
@@ -30,7 +30,7 @@ sequenceDiagram
         SDK-->>Op: Mark deletion submitting
         Op->>Op: Validate token metadata
         Op->>Request: Construct authorized request and execute
-        Request->>Request: Validate destination
+        Request->>Request: Encode identifiers as Graph path segments
         Request->>Graph: DELETE selected authentication method
         Graph-->>Request: HTTP 204 or 404
         Request->>Request: Validate status
@@ -51,7 +51,7 @@ sequenceDiagram
     end
 ```
 
-The operation requests the delegated `UserAuthenticationMethod.ReadWrite` scope and essential `ngcmfa` claims. It validates tenant/object ID, HTTPS authority host, nonempty token text without whitespace/control characters, expiry, Bearer scheme and delegated scope. A login hint is not identity proof. The request validates the Graph destination before attaching the token. Only HTTP 204 or 404 confirms deletion; other responses fail without removing local credentials. The request uses shared HTTP execution without automatic retries or redirects.
+The operation requests the delegated `UserAuthenticationMethod.ReadWrite` scope and essential `ngcmfa` claims. It checks that the returned tenant/object IDs match the requested account and validates the HTTPS authority host, token text, expiry, Bearer scheme and delegated scope. A login hint is not identity proof. The request encodes the supplied object and method IDs as separate path segments on the fixed Graph origin; Graph determines whether they identify a resource. Only HTTP 204 or 404 confirms deletion; other responses fail without removing local credentials. The request uses shared HTTP execution without automatic retries or redirects.
 
 Deletion sends no SAS request: network deletion belongs to the Graph request only. `invalidateEndpoints(for:)` is a local adapter cache operation, shown as an SDK self-call; this layer's legacy placeholder has no routing state and performs no work.
 

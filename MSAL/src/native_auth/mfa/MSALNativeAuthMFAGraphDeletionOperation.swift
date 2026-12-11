@@ -31,20 +31,22 @@ import Foundation
 /// Acquires a delegated token and submits the Graph DELETE after the manager rechecks the registration.
 internal final class MSALNativeAuthMFAGraphDeletionOperation {
     private typealias Failure = MSALNativeAuthMFAError.Reason
-    typealias Builder = (URL, UUID, String) throws -> MSALNativeAuthMFAGraphDeletionRequest
+    typealias Builder = (
+        _ objectId: String, _ phoneAppDetailId: String, _ correlationId: UUID, _ accessToken: String
+    ) throws -> MSALNativeAuthMFAGraphDeletionRequest
     typealias Submit = (String, isolated (any Actor)?) async throws -> Void
     let tokenParameters: MSALTokenProviderParameters
     private let submit: Submit
     private var hasStarted = false
 
     convenience init(account: MSALNativeAuthMFAAccountRecord, correlationId: UUID, build: @escaping Builder = {
-        try MSALNativeAuthMFAGraphDeletionRequest(endpoint: $0, correlationId: $1, accessToken: $2)
+        try MSALNativeAuthMFAGraphDeletionRequest(objectId: $0, phoneAppDetailId: $1, correlationId: $2, accessToken: $3)
     }) throws {
         guard let host = account.endpoint.host?.lowercased(),
               host.hasSuffix(".microsoft.com") || host.hasSuffix(".phonefactor.net") else {
             throw Failure.unsupportedDeletionCloud
         }
-        guard UUID(uuidString: account.tenantId) != nil, UUID(uuidString: account.objectId) != nil,
+        guard UUID(uuidString: account.tenantId) != nil,
               let authority = URL(string: "https://login.microsoftonline.com/" + account.tenantId) else {
             throw Failure.invalidResponse
         }
@@ -55,12 +57,10 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
             tenantId: account.tenantId, objectId: account.objectId, loginHint: account.username,
             correlationId: correlationId
         )
-        guard let endpoint = URL(string:
-            "https://graph.microsoft.com/v1.0/users/\(account.objectId)/authentication/microsoftAuthenticatorMethods/\(account.phoneAppDetailId)"
-        ) else { throw Failure.invalidResponse }
-        try MSALNativeAuthMFAEndpoint.validateGraphDeletion(endpoint)
+        let objectId = account.objectId
+        let phoneAppDetailId = account.phoneAppDetailId
         self.init(tokenParameters: tokenParameters) { accessToken, isolation in
-            let request = try build(endpoint, correlationId, accessToken)
+            let request = try build(objectId, phoneAppDetailId, correlationId, accessToken)
             defer { request.sessionManager.session.finishTasksAndInvalidate() }
             try Task.checkCancellation()
             let result = await request.sendAsync(isolation: isolation)

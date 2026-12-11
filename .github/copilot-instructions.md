@@ -214,6 +214,15 @@ Reference example:
 }
 ```
 
+### Before handing back a change
+
+Review the diff against these rules:
+
+- Use concrete names: call a `URLRequest` variable `urlRequest`, not `wire`. Use blank lines to separate URL construction, request setup, and configuration.
+- Start from the closest existing implementation. For native authentication, check the equivalent CIAM flow or, for Authenticator parity, the corresponding Authenticator operation when available. Explain intentional differences.
+- Pass values directly when a type would only group arguments. Avoid forwarding methods and feature-specific helpers that add no behavior beyond an existing API.
+- Separate safe URL construction from server policy. Encode opaque identifiers as individual path segments; do not impose length or format restrictions without a documented requirement.
+
 ## 6. Build and Validation Instructions
 
 The repository uses a Python script `build.py` to manage build and test operations.
