@@ -29,6 +29,8 @@ import Foundation
 
 internal enum MSALNativeAuthMFADeviceToken {
     private static let maximumByteCount = 4096
+    private static let hexDigitsPerByte = 2
+    private static let hexDigits = Set("0123456789abcdefABCDEF".utf8)
     private static let sandboxPrefix = "sb-apns2-"
     private static let productionPrefix = "apns2-"
 
@@ -38,5 +40,16 @@ internal enum MSALNativeAuthMFADeviceToken {
         }
         let prefix = environment == .sandbox ? sandboxPrefix : productionPrefix
         return prefix + data.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func validateEncoded(_ token: String) throws {
+        let prefix = token.hasPrefix(sandboxPrefix) ? sandboxPrefix : productionPrefix
+        guard token.hasPrefix(prefix) else { throw MSALNativeAuthMFAError.Reason.invalidDeviceToken }
+        let hex = token.dropFirst(prefix.count).utf8
+        guard !hex.isEmpty, hex.count <= maximumByteCount * hexDigitsPerByte,
+              hex.count.isMultiple(of: hexDigitsPerByte),
+              hex.allSatisfy(hexDigits.contains) else {
+            throw MSALNativeAuthMFAError.Reason.invalidDeviceToken
+        }
     }
 }

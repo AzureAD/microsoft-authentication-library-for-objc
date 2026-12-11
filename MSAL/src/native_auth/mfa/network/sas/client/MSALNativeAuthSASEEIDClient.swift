@@ -97,7 +97,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         }
         let account = push.account
         try validateBinding(account)
-        try validateToken(token)
+        try MSALNativeAuthMFADeviceToken.validateEncoded(token)
         guard push.requiresNumberMatching else { throw Failure.unsupportedPolicy }
         guard let hash = (Data(token.utf8) as NSData).msidSHA256(),
               let tokenDigest = (hash as NSData).msidHexString() else { throw Failure.invalidResponse }
@@ -122,7 +122,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
 
     func activate(input: MSALNativeAuthMFAActivation, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
         let bundleId = try nativeBundleId()
-        try validateToken(token)
+        try MSALNativeAuthMFADeviceToken.validateEncoded(token)
         let input = try activationInput(code: input.code, url: input.endpoint.absoluteString)
         guard !deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.invalidActivationInput }
         let result = try await activation(operation: "ActivateNew", endpoint: input.endpoint, fields: [
@@ -157,7 +157,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
 
     func validateDeviceToken(guid: String, token: String, endpoint: URL) async throws -> MSALNativeAuthSASValidationResult {
         guard UUID(uuidString: guid) != nil else { throw Failure.unexpectedNotification }
-        try validateToken(token)
+        try MSALNativeAuthMFADeviceToken.validateEncoded(token)
         let result = try await phoneApp(operation: "PhoneAppValidateDeviceToken", endpoint: endpoint, fields: [
             XML(name: "accounts"),
             context(guid: guid, token: token, proof: "", needsDos: true),
@@ -177,7 +177,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL
     ) async throws {
         try validateBinding(account)
-        try validateToken(token)
+        try MSALNativeAuthMFADeviceToken.validateEncoded(token)
         let prefix = environment == .sandbox ? "sb-apns2-" : "apns2-"
         guard token.hasPrefix(prefix), account.activatedToken.hasPrefix(prefix),
               let bundleId = account.bundleId else { throw Failure.invalidDeviceToken }
@@ -193,7 +193,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL
     ) async throws {
         try validateBinding(account)
-        try validateToken(token)
+        try MSALNativeAuthMFADeviceToken.validateEncoded(token)
         guard token.hasPrefix("sb-apns2-") == account.activatedToken.hasPrefix("sb-apns2-") else {
             throw Failure.invalidDeviceToken
         }
@@ -295,7 +295,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
             guard let identifier = UUID(uuidString: guid) else { throw Failure.invalidSession }
             requestedGuid = identifier.uuidString.lowercased()
         }
-        try validateToken(token)
+        try MSALNativeAuthMFADeviceToken.validateEncoded(token)
         let proof: String
         if let account {
             try validateBinding(account)
@@ -444,7 +444,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         appLockEvidence: MSALNativeAuthMFAAppLockEvidence, approving: Bool
     ) throws -> [XML] {
         try validateBinding(account)
-        try validateToken(token)
+        try MSALNativeAuthMFADeviceToken.validateEncoded(token)
         let appLockUsed = try appLockEvidence.validatedUsage(for: challenge, approving: approving)
         guard appLockEnabled || (!challenge.requiresAppLock && !appLockUsed) else { throw Failure.unsupportedPolicy }
         guard challenge.policySupported, challenge.requiresNumberMatching,
@@ -504,17 +504,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
               !account.phoneAppDetailId.isEmpty, !account.username.isEmpty else {
             throw Failure.serviceFailure(operation: "EEIDRegistrationBinding", code: "InvalidBinding")
         }
-        try validateToken(account.activatedToken)
-    }
-
-    private func validateToken(_ token: String) throws {
-        let prefix = token.hasPrefix("sb-apns2-") ? "sb-apns2-" : "apns2-"
-        guard token.hasPrefix(prefix) else { throw Failure.invalidDeviceToken }
-        let hex = token.dropFirst(prefix.count)
-        guard !hex.isEmpty, hex.utf8.count <= 8192, hex.utf8.count.isMultiple(of: 2),
-              hex.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }) else {
-            throw Failure.invalidDeviceToken
-        }
+        try MSALNativeAuthMFADeviceToken.validateEncoded(account.activatedToken)
     }
 
     private func context(guid: String, token: String, proof: String, needsDos: Bool) -> XML {
