@@ -105,6 +105,23 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         try super.tearDownWithError()
     }
 
+    func testGraphRequest_inheritsMSALRequestTimeoutAndEphemeralSessionTimeouts() throws {
+        let account = try XCTUnwrap(self.account)
+        let request = try MSALNativeAuthMFAGraphDeletionRequest(
+            objectId: account.objectId,
+            phoneAppDetailId: account.phoneAppDetailId,
+            correlationId: UUID(),
+            accessToken: "test-token"
+        )
+        defer { request.sessionManager.session.finishTasksAndInvalidate() }
+
+        let configuration = request.sessionManager.session.configuration
+        let defaults = URLSessionConfiguration.ephemeral
+        XCTAssertEqual(request.requestTimeoutInterval, MSALGlobalConfig.httpConfig.timeoutIntervalForRequest)
+        XCTAssertEqual(configuration.timeoutIntervalForRequest, defaults.timeoutIntervalForRequest)
+        XCTAssertEqual(configuration.timeoutIntervalForResource, defaults.timeoutIntervalForResource)
+    }
+
     func testGraphDeletionSerializer_returnsConfirmedHTTPStatus() throws {
         let url = try XCTUnwrap(URL(string: "https://graph.microsoft.com"))
         let serializer = MSALNativeAuthMFAGraphDeletionSerializer()

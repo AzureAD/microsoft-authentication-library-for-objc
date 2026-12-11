@@ -40,8 +40,6 @@ internal enum MSALNativeAuthMFARequestConfigurator {
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 45
         configuration.urlCredentialStorage = nil
 
         let delegate = MSIDURLSessionDelegate()
@@ -73,7 +71,6 @@ internal enum MSALNativeAuthMFARequestConfigurator {
         // OAuth telemetry's URL/query/body extraction is not suitable for SAS activation material.
         request.telemetry = nil
         request.retryCounter = 0
-        request.requestTimeoutInterval = 30
         request.requestInterceptor = nil
         request.responseSerializer = responseSerializer
         request.errorHandler = MSALNativeAuthMFAHttpErrorHandler()
