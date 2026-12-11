@@ -67,10 +67,10 @@ internal class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
         let result = await sendAsync(isolation: isolation)
         let serialized = try result.mapError(MSALNativeAuthMFAHttpErrorHandler.callbackError).get()
 
-        guard let response = serialized as? MSALNativeAuthMFAHttpResponse<MSALNativeAuthMFAXml> else {
+        guard let response = serialized as? MSALNativeAuthMFASASResponse else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
-        return response.value
+        return response.xml
     }
 }
 
@@ -91,6 +91,6 @@ internal final class MSALNativeAuthMFAXmlResponseSerializer: NSObject, MSIDRespo
         guard response.expectedContentLength <= 1_048_576, let data else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
-        return try MSALNativeAuthMFAHttpResponse(MSALNativeAuthMFAXml.parse(data))
+        return try MSALNativeAuthMFASASResponse(MSALNativeAuthMFAXml.parse(data))
     }
 }

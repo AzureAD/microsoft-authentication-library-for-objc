@@ -28,11 +28,11 @@
 import Foundation
 
 /// Core logs the parsed object. Never interpolate XML, response bytes or credentials here.
-internal final class MSALNativeAuthMFAHttpResponse<Value: Sendable>: NSObject, Sendable {
-    let value: Value
+internal final class MSALNativeAuthMFASASResponse: NSObject, Sendable {
+    let xml: MSALNativeAuthMFAXml
 
-    init(_ value: Value) {
-        self.value = value
+    init(_ xml: MSALNativeAuthMFAXml) {
+        self.xml = xml
     }
 
     override var description: String { "MFA HTTP response (body redacted)" }
