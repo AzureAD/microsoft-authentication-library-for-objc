@@ -49,8 +49,7 @@ jobs:
 
           def request(path, method="GET"):
               headers = {"Cache-Control": "no-store"}
-              if method == "POST":
-                  headers["Authorization"] = "Bearer " + TOKEN
+              headers["Authorization"] = "Bearer " + TOKEN
               req = urllib.request.Request(BASE + path, data=b"" if method == "POST" else None,
                                            headers=headers, method=method)
               try:
@@ -62,6 +61,17 @@ jobs:
                   raise RuntimeError(f"Runner returned HTTP {exc.code} for {method} {path}.") from None
               except Exception as exc:
                   raise RuntimeError(f"Runner request failed ({type(exc).__name__}).") from None
+
+          # Verify PostgreSQL and Dropbox credentials before any backup trigger.
+          # This endpoint is read-only and must pass both checks.
+          code, verification = request("/verify")
+          if (code != 200 or verification.get("status") != "ok"
+                  or verification.get("postgresql") != "connected"
+                  or verification.get("dropbox") != "authenticated_folder_read"
+                  or verification.get("read_only") is not True
+                  or verification.get("backup_started") is not False):
+              raise SystemExit("Refusing to trigger: authenticated PostgreSQL/Dropbox preflight did not pass. No backup POST was sent.")
+          print("Authenticated PostgreSQL and Dropbox preflight passed (read-only).")
 
           code, initial = request("/status")
           if code != 200 or initial.get("status") != "idle":
