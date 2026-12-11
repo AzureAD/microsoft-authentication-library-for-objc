@@ -59,8 +59,7 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     func notification(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASNotification?
 
     /// Validates a V2 callback against the account snapshot captured before Start.
-    /// The default follows legacy SAS's exact routing-tuple comparison. Protocols with optional routing echoes
-    /// must still reject supplied mismatches and require V2 identification, tenant equality, and a counter.
+    /// Requires V2 identification, tenant equality, a counter, and an exact routing tuple (absent fields compare as empty).
     /// - Throws: `unexpectedNotification` without consuming the pending attempt when the callback does not match.
     func validateTokenChangeNotification(
         _ notification: MSALNativeAuthSASValidationNotification,

@@ -42,18 +42,13 @@ internal struct MSALNativeAuthSASValidationNotification: Sendable {
     let counter: UInt64?
     /// Tenant identifier required to match the pending account for token-change validation.
     let tenantId: String?
-    /// Optional routing evidence retained by the parser; requiredness is specific to the SAS protocol.
+    /// Routing fields omitted by the push compare as empty strings during token-change validation.
     var replicationScope: String?
     var routingHint: String?
     var countryCode: String?
 
     /// Checks the captured account context without treating local attempt IDs as server correlation.
-    /// Legacy V2 compares the full routing tuple with absent values treated as empty.
-    /// EEID may omit routing fields, but any supplied value must match the pending account.
-    func validateTokenChange(
-        for account: MSALNativeAuthMFAAccountRecord,
-        requireRoutingMetadata: Bool = true
-    ) throws {
+    func validateTokenChange(for account: MSALNativeAuthMFAAccountRecord) throws {
         guard scenario == .tokenChange, counter != nil, tenantId == account.tenantId else {
             throw MSALNativeAuthMFAError.Reason.unexpectedNotification
         }
@@ -63,7 +58,7 @@ internal struct MSALNativeAuthSASValidationNotification: Sendable {
             (countryCode, account.countryCode)
         ]
         guard routing.allSatisfy({ received, expected in
-            (!requireRoutingMetadata && received == nil) || (received ?? "") == expected
+            (received ?? "") == expected
         }) else {
             throw MSALNativeAuthMFAError.Reason.unexpectedNotification
         }

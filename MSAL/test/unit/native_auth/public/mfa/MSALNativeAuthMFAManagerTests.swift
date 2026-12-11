@@ -413,10 +413,14 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertNil(roundTrip["phoneAppDetailId"])
     }
 
-    func testEEIDTokenChangeNotification_whenRoutingOmitted_shouldAcceptAndNormalizeIdentifiers() throws {
+    func testEEIDTokenChangeNotification_whenRoutingOmitted_shouldMatchOnlyEmptyStoredRouting() throws {
         let client: any MSALNativeAuthSASClient = MSALNativeAuthSASEEIDClient()
-        let account = try eeidNotificationAccount()
-        let notification = try eeidValidationNotification(eeidTokenChangePayload(), client: client)
+        var account = try eeidNotificationAccount()
+        var payload = eeidTokenChangePayload()
+        for field in ["replicationScope", "routingHint", "countryCode"] {
+            payload.removeValue(forKey: field)
+        }
+        let notification = try eeidValidationNotification(payload, client: client)
 
         XCTAssertEqual(notification.guid, "abcdefab-2222-3333-4444-555555555555")
         XCTAssertEqual(notification.tenantId, account.tenantId)
@@ -424,16 +428,19 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertNil(notification.replicationScope)
         XCTAssertNil(notification.routingHint)
         XCTAssertNil(notification.countryCode)
+        XCTAssertThrowsError(try client.validateTokenChangeNotification(notification, for: account)) {
+            XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+        }
+        account.replicationScope = ""
+        account.routingHint = ""
+        account.countryCode = ""
         XCTAssertNoThrow(try client.validateTokenChangeNotification(notification, for: account))
     }
 
-    func testEEIDTokenChangeNotification_whenRoutingSupplied_shouldRequireEverySuppliedValueToMatch() throws {
+    func testEEIDTokenChangeNotification_whenAccountHasRouting_shouldRequireEveryFieldToMatch() throws {
         let client: any MSALNativeAuthSASClient = MSALNativeAuthSASEEIDClient()
         let account = try eeidNotificationAccount()
-        var payload = eeidTokenChangePayload()
-        payload["replicationScope"] = account.replicationScope
-        payload["routingHint"] = account.routingHint
-        payload["countryCode"] = account.countryCode
+        let payload = eeidTokenChangePayload()
         let matching = try eeidValidationNotification(payload, client: client)
 
         XCTAssertEqual(matching.replicationScope, account.replicationScope)
@@ -442,9 +449,13 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertNoThrow(try client.validateTokenChangeNotification(matching, for: account))
 
         for field in ["replicationScope", "routingHint", "countryCode"] {
-            for value in ["mismatch", ""] {
+            for value: String? in ["mismatch", "", nil] {
                 var mismatching = payload
-                mismatching[field] = value
+                if let value {
+                    mismatching[field] = value
+                } else {
+                    mismatching.removeValue(forKey: field)
+                }
                 let notification = try eeidValidationNotification(mismatching, client: client)
                 XCTAssertThrowsError(try client.validateTokenChangeNotification(notification, for: account)) {
                     XCTAssertEqual($0 as? Failure, .unexpectedNotification)
@@ -1520,7 +1531,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             "type": "validate", "guid": "ABCDEFAB-2222-3333-4444-555555555555",
             "url": "https://mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc",
             "validationScenario": "DeviceTokenChangeV2", "oathCounter": "7",
-            "tenantId": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+            "tenantId": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+            "replicationScope": "test-scope", "routingHint": "test-route", "countryCode": "US"
         ]
     }
 
@@ -5770,37 +5782,22 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }.count, 1)
     }
 
-    func testValidationRouting_whenEchoOptional_shouldAllowOmissionButRejectSuppliedMismatch() throws {
+    func testValidationRouting_whenOnlySomeStoredFieldsAreEmpty_shouldRequireTheNonemptyFields() throws {
         var account = try XCTUnwrap(self.account)
-        account.replicationScope = "scope"
+        account.replicationScope = ""
         account.routingHint = "route"
-        account.countryCode = "US"
+        account.countryCode = ""
         let endpoint = try XCTUnwrap(self.endpoint)
         let omitted = MSALNativeAuthSASValidationNotification(
             guid: guid, endpoint: endpoint, scenario: .tokenChange, counter: 7, tenantId: account.tenantId
         )
-        XCTAssertNoThrow(try omitted.validateTokenChange(for: account, requireRoutingMetadata: false))
-        XCTAssertThrowsError(try omitted.validateTokenChange(for: account))
+        XCTAssertThrowsError(try omitted.validateTokenChange(for: account)) {
+            XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+        }
 
         var partial = omitted
         partial.routingHint = "route"
-        XCTAssertNoThrow(try partial.validateTokenChange(for: account, requireRoutingMetadata: false))
-        let mismatches: [(String?, String?, String?)] = [
-            ("other", nil, nil), (nil, "other", nil), (nil, nil, "GB"), (nil, "", nil)
-        ]
-        for (scope, hint, country) in mismatches {
-            var notification = omitted
-            notification.replicationScope = scope
-            notification.routingHint = hint
-            notification.countryCode = country
-            XCTAssertThrowsError(try notification.validateTokenChange(for: account, requireRoutingMetadata: false)) {
-                XCTAssertEqual($0 as? Failure, .unexpectedNotification)
-            }
-        }
-        let unidentified = MSALNativeAuthSASValidationNotification(
-            guid: guid, endpoint: endpoint, scenario: nil, counter: 7, tenantId: account.tenantId
-        )
-        XCTAssertThrowsError(try unidentified.validateTokenChange(for: account, requireRoutingMetadata: false))
+        XCTAssertNoThrow(try partial.validateTokenChange(for: account))
     }
 
     func testRegisteredAuthMethodsAndPull_whenNoAccounts_shouldReturnEmptyWithoutNetwork() async throws {

@@ -110,13 +110,6 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         ))
     }
 
-    func validateTokenChangeNotification(
-        _ notification: MSALNativeAuthSASValidationNotification,
-        for account: MSALNativeAuthMFAAccountRecord
-    ) throws {
-        try notification.validateTokenChange(for: account, requireRoutingMetadata: false)
-    }
-
     func authenticationChallenge(
         from fields: [String: String], guid: String, token: String,
         accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
