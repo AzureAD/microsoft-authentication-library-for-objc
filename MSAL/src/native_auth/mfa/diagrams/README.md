@@ -44,7 +44,7 @@ There is no public initializer or public adapter-selection API. This singleton c
 - Validation callbacks retain their own operation correlation ID and log a link to the initiating operation. Callback cancellation becomes validation interruption for a still-active waiter, not an invented network failure. Unknown callback failures use a bounded internal category; provider errors remain untouched and unlogged.
 - Each HTTP send checks task cancellation before dispatch. Once submitted, the request awaits the Common Core callback and processes its response or error even if the caller cancels.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
-- SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). The [SAS XML request](../network/sas/MSALNativeAuthMFASASRequest.swift) owns the validated POST, Core header serialization and bounded XML response parsing. Later client layers own SOAP/PFP envelope validation, action headers and service-specific results. Graph uses a separate DELETE request and status serializer; both use the same MFA configuration and await the Common Core callback.
+- SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). SAS networking is supplied in the legacy SAS client layer. Graph uses a DELETE request and status serializer and awaits the Common Core callback.
 - Arrows to `SAS` use exact wire-operation names, not abbreviated SDK method names, including the `Request` suffix on V2 token-change operations.
 - Within Mermaid labels, use words or commas instead of literal semicolons: Mermaid treats semicolons as statement separators.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
@@ -131,7 +131,5 @@ Transport diagnostics retain only bounded internal categories: recognized URL-lo
 Deletion accepts only Graph HTTP 204 or 404 after response validation. The manager records confirmed remote deletion, invalidates sessions and attempts local cleanup without a further cancellation check.
 
 The MFA deletion operation is single-use even when cancelled before token acquisition; a later attempt starts a new operation.
-
-SAS also processes the callback for a submitted request, including HTTP failures. Receiving bytes does not establish success: protocol, identity, endpoint and policy validation still apply. Cancellation prevents the next send, not reconciliation of a confirmed effect.
 
 If transport fails before confirmation, local state remains and the remote outcome may be unknown. A caller-initiated retry can reconcile a 404. If accepted deletion is followed by a local storage failure, the same manager retains its in-memory deletion guard and retries only cleanup, without acquiring another token or sending another Graph request. No durable deletion marker or automatic retry is introduced.

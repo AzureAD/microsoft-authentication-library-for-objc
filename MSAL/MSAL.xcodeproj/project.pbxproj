@@ -517,7 +517,6 @@
 		7D1ED8DBB108BB3F25619C96 /* MSALNativeAuthV2RequestProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0BC76AE7D25569C4CF9C167 /* MSALNativeAuthV2RequestProvider.swift */; };
 		7E475EF1BD0DBD5E66BED4C1 /* MSALNativeAuthV2HrefURLResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = F18852980FF1EB62CED58B88 /* MSALNativeAuthV2HrefURLResolver.swift */; };
 		8152D13781903C8D0872832B /* MSALNativeAuthHALPollResponse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 078016E3214C182662DA4C46 /* MSALNativeAuthHALPollResponse.swift */; };
-		81BA774EABB1442F8AFBC381 /* MSALNativeAuthMFAHttpResponse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92DFE2A9DFBA43D79FEB65B6 /* MSALNativeAuthMFAHttpResponse.swift */; };
 		827CE360F94F0A5BCA875193 /* MSALNativeAuthV2HrefURLResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16CF356DB03BC6B9F96B91E9 /* MSALNativeAuthV2HrefURLResolverTests.swift */; };
 		84AEAFD45E4487CB1A9F8751 /* MSALNativeAuthV2RequestProviderMock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F81BEE5A1780C77F88EFC54 /* MSALNativeAuthV2RequestProviderMock.swift */; };
 		856B9B7A966E5D4F7D570D4C /* MSALNativeAuthV2SubmitPasswordRequestBody.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17D2A98EEFC339DB826603D0 /* MSALNativeAuthV2SubmitPasswordRequestBody.swift */; };
@@ -1344,7 +1343,6 @@
 		DE89742F2DA56FEF00C67203 /* MSALNativeAuthJITResponseValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8974262DA56FEF00C67203 /* MSALNativeAuthJITResponseValidator.swift */; };
 		DE8974922DA6DE4400C67203 /* MSALNativeAuthJITResponseValidatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8974912DA6DE2600C67203 /* MSALNativeAuthJITResponseValidatorTests.swift */; };
 		DE8974932DA6DE4400C67203 /* MSALNativeAuthJITResponseValidatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8974912DA6DE2600C67203 /* MSALNativeAuthJITResponseValidatorTests.swift */; };
-		DE8A8D286C9E483FA998D7BB /* MSALNativeAuthMFAHttpResponse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92DFE2A9DFBA43D79FEB65B6 /* MSALNativeAuthMFAHttpResponse.swift */; };
 		DE8BE7DC2A1F6BD2009642A5 /* MSALNativeAuthUserAccountResult.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8BE7DB2A1F6BD2009642A5 /* MSALNativeAuthUserAccountResult.swift */; };
 		DE8DC4512C66218900534E8F /* MSALNativeAuthInternalError.swift in Sources */ = {isa = PBXBuildFile; fileRef = E206FC5E296D65DE00AF4400 /* MSALNativeAuthInternalError.swift */; };
 		DE8DC4592C66218C00534E8F /* MSALNativeAuthCacheAccessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 289E156C2948EB8A006104D9 /* MSALNativeAuthCacheAccessor.swift */; };
@@ -1869,8 +1867,6 @@
 		F144CB29F55DE2CEC93FB187 /* SignUpDelegateSpiesV2.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5F7F663C560D9402312960 /* SignUpDelegateSpiesV2.swift */; };
 		F14D61CD4B45EE17057FF9B8 /* MSALNativeAuthSignUpUsernameAndPasswordV2EndToEndTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 247ABE3EFB4695D08EAF6992 /* MSALNativeAuthSignUpUsernameAndPasswordV2EndToEndTests.swift */; };
 		F20BDF3E3E13BBB47104DCD9 /* MSALNativeAuthV2LinkRelation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D259B6FA6FA078E5D941A12 /* MSALNativeAuthV2LinkRelation.swift */; };
-		F273DBA6141B4D459F0EB011 /* MSALNativeAuthMFASASRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F273DBA6141B4D459F0EB010 /* MSALNativeAuthMFASASRequest.swift */; };
-		F273DBA6141B4D459F0EB012 /* MSALNativeAuthMFASASRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F273DBA6141B4D459F0EB010 /* MSALNativeAuthMFASASRequest.swift */; };
 		F37802045D7C9F38899971C1 /* MSALNativeAuthResetPasswordV2EndToEndTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3D00FD456DC3F9BF81C82E /* MSALNativeAuthResetPasswordV2EndToEndTests.swift */; };
 		F819D42E8772D0CDAB08945A /* MSALNativeAuthFlowResponseDispatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EA741A0AB71BF04C23FD120 /* MSALNativeAuthFlowResponseDispatcherTests.swift */; };
 		F9BA2A6AA026A96533600735 /* MSALNativeAuthV2ResponseParserMock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E43920225999E4C62456A92 /* MSALNativeAuthV2ResponseParserMock.swift */; };
@@ -1894,22 +1890,8 @@
 		FA700000000000000000001A /* MSALNativeAuthMFAError.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7000000000000000000025 /* MSALNativeAuthMFAError.swift */; };
 		FA8000000000000000000011 /* MSALNativeAuthMFAAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8000000000000000000021 /* MSALNativeAuthMFAAction.swift */; };
 		FA8000000000000000000012 /* MSALNativeAuthMFAAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8000000000000000000021 /* MSALNativeAuthMFAAction.swift */; };
-		FA9000000000000000000001 /* MSALNativeAuthMFARegistrationParameters+Internal.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000101 /* MSALNativeAuthMFARegistrationParameters+Internal.swift */; };
-		FA9000000000000000000002 /* MSALNativeAuthMFANotification.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000102 /* MSALNativeAuthMFANotification.swift */; };
 		FA9000000000000000000003 /* MSALNativeAuthMFAActivation.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000103 /* MSALNativeAuthMFAActivation.swift */; };
-		FA9000000000000000000004 /* MSALNativeAuthMFASASEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000104 /* MSALNativeAuthMFASASEndpoint.swift */; };
-		FA9000000000000000000005 /* MSALNativeAuthMFACredentialPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000105 /* MSALNativeAuthMFACredentialPolicy.swift */; };
-		FA9000000000000000000006 /* MSALNativeAuthMFAXml.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000106 /* MSALNativeAuthMFAXml.swift */; };
-		FA9000000000000000000007 /* MSALNativeAuthMFAXmlParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000107 /* MSALNativeAuthMFAXmlParser.swift */; };
-		FA9000000000000000000008 /* MSALNativeAuthSASProof.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000108 /* MSALNativeAuthSASProof.swift */; };
-		FA9000000000000000000201 /* MSALNativeAuthMFARegistrationParameters+Internal.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000101 /* MSALNativeAuthMFARegistrationParameters+Internal.swift */; };
-		FA9000000000000000000202 /* MSALNativeAuthMFANotification.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000102 /* MSALNativeAuthMFANotification.swift */; };
 		FA9000000000000000000203 /* MSALNativeAuthMFAActivation.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000103 /* MSALNativeAuthMFAActivation.swift */; };
-		FA9000000000000000000204 /* MSALNativeAuthMFASASEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000104 /* MSALNativeAuthMFASASEndpoint.swift */; };
-		FA9000000000000000000205 /* MSALNativeAuthMFACredentialPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000105 /* MSALNativeAuthMFACredentialPolicy.swift */; };
-		FA9000000000000000000206 /* MSALNativeAuthMFAXml.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000106 /* MSALNativeAuthMFAXml.swift */; };
-		FA9000000000000000000207 /* MSALNativeAuthMFAXmlParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000107 /* MSALNativeAuthMFAXmlParser.swift */; };
-		FA9000000000000000000208 /* MSALNativeAuthSASProof.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9000000000000000000108 /* MSALNativeAuthSASProof.swift */; };
 		FAA000000000000000000001 /* MSALNativeAuthMFAAccountRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAA000000000000000000101 /* MSALNativeAuthMFAAccountRecord.swift */; };
 		FAA000000000000000000002 /* MSALNativeAuthMFAStoredState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAA000000000000000000102 /* MSALNativeAuthMFAStoredState.swift */; };
 		FAA000000000000000000007 /* MSALNativeAuthMFAStoring.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAA000000000000000000107 /* MSALNativeAuthMFAStoring.swift */; };
@@ -2595,7 +2577,6 @@
 		91AA24822BDF6DDE005037EA /* MSAL Test App (visionOS).entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "MSAL Test App (visionOS).entitlements"; sourceTree = "<group>"; };
 		91AA248C2BDF72FC005037EA /* MSAL_Test_App-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "MSAL_Test_App-Bridging-Header.h"; sourceTree = "<group>"; };
 		91AA248D2BDF7A41005037EA /* msal__test_app__vision.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = msal__test_app__vision.xcconfig; sourceTree = "<group>"; };
-		92DFE2A9DFBA43D79FEB65B6 /* MSALNativeAuthMFAHttpResponse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAHttpResponse.swift; sourceTree = "<group>"; };
 		94DBF7076275DC959B195094 /* MSALNativeAuthV2RequestProviderTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthV2RequestProviderTests.swift; sourceTree = "<group>"; };
 		94E876B01E4556B400FB96ED /* MSAL.pch */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MSAL.pch; sourceTree = "<group>"; };
 		94E876CA1E492D6000FB96ED /* MSALAuthority.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MSALAuthority.h; sourceTree = "<group>"; };
@@ -3259,7 +3240,6 @@
 		EA561CBA51E9F74E8D74868D /* MSALNativeAuthV2HrefParameters.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthV2HrefParameters.swift; sourceTree = "<group>"; };
 		EFF0849BF9C6E8094353D212 /* MSALNativeAuthHALChallengeResponse.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthHALChallengeResponse.swift; sourceTree = "<group>"; };
 		F18852980FF1EB62CED58B88 /* MSALNativeAuthV2HrefURLResolver.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthV2HrefURLResolver.swift; sourceTree = "<group>"; };
-		F273DBA6141B4D459F0EB010 /* MSALNativeAuthMFASASRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFASASRequest.swift; sourceTree = "<group>"; };
 		F3F98BF51358D728874C29F1 /* MSALNativeAuthHALCodeSentResponse.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthHALCodeSentResponse.swift; sourceTree = "<group>"; };
 		FA1000000000000000000021 /* MSALNativeAuthMFAManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAManager.swift; sourceTree = "<group>"; };
 		FA4000000000000000000021 /* MSALNativeAuthMFARegistrationParameters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFARegistrationParameters.swift; sourceTree = "<group>"; };
@@ -3271,14 +3251,7 @@
 		FA6000000000000000000022 /* MSALNativeAuthMFAError+Internal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MSALNativeAuthMFAError+Internal.swift"; sourceTree = "<group>"; };
 		FA7000000000000000000025 /* MSALNativeAuthMFAError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAError.swift; sourceTree = "<group>"; };
 		FA8000000000000000000021 /* MSALNativeAuthMFAAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAAction.swift; sourceTree = "<group>"; };
-		FA9000000000000000000101 /* MSALNativeAuthMFARegistrationParameters+Internal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MSALNativeAuthMFARegistrationParameters+Internal.swift"; sourceTree = "<group>"; };
-		FA9000000000000000000102 /* MSALNativeAuthMFANotification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFANotification.swift; sourceTree = "<group>"; };
 		FA9000000000000000000103 /* MSALNativeAuthMFAActivation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAActivation.swift; sourceTree = "<group>"; };
-		FA9000000000000000000104 /* MSALNativeAuthMFASASEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFASASEndpoint.swift; sourceTree = "<group>"; };
-		FA9000000000000000000105 /* MSALNativeAuthMFACredentialPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFACredentialPolicy.swift; sourceTree = "<group>"; };
-		FA9000000000000000000106 /* MSALNativeAuthMFAXml.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAXml.swift; sourceTree = "<group>"; };
-		FA9000000000000000000107 /* MSALNativeAuthMFAXmlParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAXmlParser.swift; sourceTree = "<group>"; };
-		FA9000000000000000000108 /* MSALNativeAuthSASProof.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthSASProof.swift; sourceTree = "<group>"; };
 		FAA000000000000000000101 /* MSALNativeAuthMFAAccountRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAAccountRecord.swift; sourceTree = "<group>"; };
 		FAA000000000000000000102 /* MSALNativeAuthMFAStoredState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAStoredState.swift; sourceTree = "<group>"; };
 		FAA000000000000000000107 /* MSALNativeAuthMFAStoring.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALNativeAuthMFAStoring.swift; sourceTree = "<group>"; };
@@ -5969,7 +5942,6 @@
 			isa = PBXGroup;
 			children = (
 				4FE800C80E184311B92E6D5A /* MSALNativeAuthMFARequestConfigurator.swift */,
-				92DFE2A9DFBA43D79FEB65B6 /* MSALNativeAuthMFAHttpResponse.swift */,
 				0E6EA777608443A3AA34ADBE /* MSALNativeAuthMFAHttpErrorHandler.swift */,
 				FA9000000000000000000303 /* sas */,
 				FA9000000000000000000304 /* graph */,
@@ -5992,12 +5964,6 @@
 		FA9000000000000000000303 /* sas */ = {
 			isa = PBXGroup;
 			children = (
-				FA9000000000000000000104 /* MSALNativeAuthMFASASEndpoint.swift */,
-				FA9000000000000000000108 /* MSALNativeAuthSASProof.swift */,
-				FA9000000000000000000107 /* MSALNativeAuthMFAXmlParser.swift */,
-				FA9000000000000000000105 /* MSALNativeAuthMFACredentialPolicy.swift */,
-				FA9000000000000000000102 /* MSALNativeAuthMFANotification.swift */,
-				FA9000000000000000000101 /* MSALNativeAuthMFARegistrationParameters+Internal.swift */,
 				FA9000000000000000000305 /* client */,
 				FAC100000000000000000101 /* MSALNativeAuthSASActivationResult.swift */,
 				FAC100000000000000000102 /* MSALNativeAuthSASValidationResult.swift */,
@@ -6006,8 +5972,6 @@
 				FAC100000000000000000105 /* MSALNativeAuthSASEndpoints.swift */,
 				FAC100000000000000000106 /* MSALNativeAuthSASValidationNotification.swift */,
 				FA9000000000000000000103 /* MSALNativeAuthMFAActivation.swift */,
-				FA9000000000000000000106 /* MSALNativeAuthMFAXml.swift */,
-				F273DBA6141B4D459F0EB010 /* MSALNativeAuthMFASASRequest.swift */,
 			);
 			path = sas;
 			sourceTree = "<group>";
@@ -7666,17 +7630,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				3B16D14CB44243B19B15B236 /* MSALNativeAuthMFARequestConfigurator.swift in Sources */,
-				81BA774EABB1442F8AFBC381 /* MSALNativeAuthMFAHttpResponse.swift in Sources */,
 				7CD73F6F275D45BBBEA008BA /* MSALNativeAuthMFAHttpErrorHandler.swift in Sources */,
-				FA9000000000000000000008 /* MSALNativeAuthSASProof.swift in Sources */,
-				FA9000000000000000000007 /* MSALNativeAuthMFAXmlParser.swift in Sources */,
-				FA9000000000000000000005 /* MSALNativeAuthMFACredentialPolicy.swift in Sources */,
-				FA9000000000000000000004 /* MSALNativeAuthMFASASEndpoint.swift in Sources */,
-				FA9000000000000000000002 /* MSALNativeAuthMFANotification.swift in Sources */,
-				FA9000000000000000000001 /* MSALNativeAuthMFARegistrationParameters+Internal.swift in Sources */,
 				FA9000000000000000000003 /* MSALNativeAuthMFAActivation.swift in Sources */,
-				FA9000000000000000000006 /* MSALNativeAuthMFAXml.swift in Sources */,
-				F273DBA6141B4D459F0EB011 /* MSALNativeAuthMFASASRequest.swift in Sources */,
 				FAB000000000000000000002 /* MSALNativeAuthMFAGraphDeletionRequest.swift in Sources */,
 				5801B48EA2DD4D0596C2A919 /* MSALNativeAuthMFAGraphDeletionOperation.swift in Sources */,
 				AB6E9EF80A8B47489DA94A12 /* MSALNativeAuthMFAGraphDeletionSerializer.swift in Sources */,
@@ -8063,17 +8018,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				5551A6173BCD494FB0AEC979 /* MSALNativeAuthMFARequestConfigurator.swift in Sources */,
-				DE8A8D286C9E483FA998D7BB /* MSALNativeAuthMFAHttpResponse.swift in Sources */,
 				E6C9A04741594F41BDE303C9 /* MSALNativeAuthMFAHttpErrorHandler.swift in Sources */,
-				FA9000000000000000000208 /* MSALNativeAuthSASProof.swift in Sources */,
-				FA9000000000000000000207 /* MSALNativeAuthMFAXmlParser.swift in Sources */,
-				FA9000000000000000000205 /* MSALNativeAuthMFACredentialPolicy.swift in Sources */,
-				FA9000000000000000000204 /* MSALNativeAuthMFASASEndpoint.swift in Sources */,
-				FA9000000000000000000202 /* MSALNativeAuthMFANotification.swift in Sources */,
-				FA9000000000000000000201 /* MSALNativeAuthMFARegistrationParameters+Internal.swift in Sources */,
 				FA9000000000000000000203 /* MSALNativeAuthMFAActivation.swift in Sources */,
-				FA9000000000000000000206 /* MSALNativeAuthMFAXml.swift in Sources */,
-				F273DBA6141B4D459F0EB012 /* MSALNativeAuthMFASASRequest.swift in Sources */,
 				FAB000000000000000000202 /* MSALNativeAuthMFAGraphDeletionRequest.swift in Sources */,
 				029F87EDC5B24822AEF54D76 /* MSALNativeAuthMFAGraphDeletionOperation.swift in Sources */,
 				0EAFD1DBD8B04A0D87589B18 /* MSALNativeAuthMFAGraphDeletionSerializer.swift in Sources */,

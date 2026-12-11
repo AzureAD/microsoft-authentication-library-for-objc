@@ -91,13 +91,6 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
         }
     }
 
-    func sendSAS(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFAXml {
-        guard let url = URL(string: "https://sas.microsoft.com/pad") else {
-            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
-        }
-        let request = try MSALNativeAuthMFASerializedSASRequestMock(endpoint: url, completion: self)
-        return try await request.execute(isolation: isolation)
-    }
 }
 
 final class MSALNativeAuthMFASerializedGraphRequestMock: MSALNativeAuthMFAGraphDeletionRequest {
@@ -112,25 +105,6 @@ final class MSALNativeAuthMFASerializedGraphRequestMock: MSALNativeAuthMFAGraphD
     ) throws {
         self.completion = completion
         try super.init(objectId: objectId, phoneAppDetailId: phoneAppDetailId, correlationId: correlationId, accessToken: accessToken)
-    }
-
-    override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {
-        completion.complete(self, completion: completionBlock)
-    }
-}
-
-private final class MSALNativeAuthMFASerializedSASRequestMock: MSALNativeAuthMFASASRequest {
-    private let completion: MSALNativeAuthMFAHttpCompletionMock
-
-    init(endpoint: URL, completion: MSALNativeAuthMFAHttpCompletionMock) throws {
-        self.completion = completion
-        try super.init(
-            endpoint: endpoint,
-            envelope: MSALNativeAuthMFAXml(name: "request"),
-            headers: [:],
-            route: MSALNativeAuthMFASASEndpoint.Route.phoneApp,
-            correlationId: UUID()
-        )
     }
 
     override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {
