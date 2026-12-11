@@ -28,104 +28,47 @@
 import Foundation
 @_implementationOnly import MSAL_Private
 
-/// Single-use Graph deletion request. Validates the provider's metadata immediately before HTTP execution.
-/// The manager owns token acquisition and registration-state checks; this request never acquires tokens itself.
 internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
-    let tokenParameters: MSALTokenProviderParameters
-    private let endpoint: URL?
-    private var tokenResult: MSALTokenProviderResult?
-    private var hasStarted = false
-
-    /// Initializes a request subclass with prepared token requirements and no executable destination.
-    init(tokenParameters: MSALTokenProviderParameters) {
-        self.tokenParameters = tokenParameters
-        endpoint = nil
-        super.init()
-    }
-
-    init(account: MSALNativeAuthMFAAccountRecord) throws {
-        guard let host = account.endpoint.host?.lowercased(),
-              host.hasSuffix(".microsoft.com") || host.hasSuffix(".phonefactor.net") else {
-            throw Failure.unsupportedDeletionCloud
-        }
-        guard UUID(uuidString: account.tenantId) != nil, UUID(uuidString: account.objectId) != nil,
-              let authority = URL(string: "https://login.microsoftonline.com/" + account.tenantId) else {
+    init(objectId: String, phoneAppDetailId: String, correlationId: UUID, accessToken: String) throws {
+        let literalCharacters = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_~"))
+        guard let user = objectId.addingPercentEncoding(withAllowedCharacters: literalCharacters),
+              let method = phoneAppDetailId.addingPercentEncoding(withAllowedCharacters: literalCharacters) else {
             throw Failure.invalidResponse
         }
-        tokenParameters = MSALTokenProviderParameters(
-            authorityURL: authority,
-            scopes: ["https://graph.microsoft.com/UserAuthenticationMethod.ReadWrite"],
-            claimsRequestJSON: #"{"access_token":{"amr":{"essential":true,"values":["ngcmfa"]}}}"#,
-            tenantId: account.tenantId, objectId: account.objectId, loginHint: account.username,
-            correlationId: MSALNativeAuthMFARequestContext.correlationId ?? UUID()
-        )
-        guard let endpoint = URL(string:
-            "https://graph.microsoft.com/v1.0/users/\(account.objectId)/authentication/microsoftAuthenticatorMethods/\(account.phoneAppDetailId)"
-        ) else { throw Failure.invalidResponse }
-        try MSALNativeAuthMFAEndpoint.Policy.graphDeletion.validate(endpoint)
-        self.endpoint = endpoint
+
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "graph.microsoft.com"
+        components.percentEncodedPath = "/v1.0/users/\(user)/authentication/microsoftAuthenticatorMethods/\(method)"
+        guard let endpoint = components.url else {
+            throw Failure.invalidResponse
+        }
+
+        var urlRequest = URLRequest(url: endpoint)
+        urlRequest.httpMethod = "DELETE"
+        urlRequest.setValue("Bearer " + accessToken, forHTTPHeaderField: "Authorization")
+
         super.init()
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "DELETE"
-        MSALNativeAuthMFARequestHeaders.apply(to: &request)
-        request.setValue(tokenParameters.correlationId.uuidString, forHTTPHeaderField: "client-request-id")
-        try MSALNativeAuthMFAHttpRequest.configure(
-            self, urlRequest: request,
-            acceptsEmptyResponse: { try MSALNativeAuthMFAEndpoint.Policy.graphDeletion.acceptsEmptyResponse($0) }
+
+        try MSALNativeAuthMFARequestConfigurator.configure(
+            self,
+            urlRequest: urlRequest,
+            correlationId: correlationId,
+            responseSerializer: MSALNativeAuthMFAGraphDeletionSerializer()
         )
     }
 
-    /// Keeps the mutable request on the manager's actor while the shared executor bridges the callback API.
-    func send(
-        tokenResult: MSALTokenProviderResult,
-        isolation: isolated (any Actor)? = #isolation
-    ) async throws {
-        guard !hasStarted else { throw Failure.operationInProgress }
-        self.tokenResult = tokenResult
-        defer { self.tokenResult = nil }
-        _ = try await MSALNativeAuthMFAHttpRequest.send(
-            self, preserveAcceptedResponseOnCancellation: true, isolation: isolation
-        )
-    }
+    func submit(isolation: isolated (any Actor)?) async throws {
+        defer { sessionManager.session.finishTasksAndInvalidate() }
 
-    override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {
-        guard !hasStarted else {
-            completionBlock?(nil, Failure.operationInProgress)
-            return
-        }
-        hasStarted = true
-        do {
-            guard let tokenResult else { throw Failure.invalidDeletionToken }
-            try validateToken(tokenResult)
-            guard let endpoint, var request = urlRequest, request.url == endpoint else { throw Failure.untrustedEndpoint }
-            try MSALNativeAuthMFAEndpoint.Policy.graphDeletion.validate(request)
-            request.setValue("Bearer " + tokenResult.accessToken, forHTTPHeaderField: "Authorization")
-            urlRequest = request
-        } catch {
-            completionBlock?(nil, error)
-            return
-        }
-        super.send(completionBlock)
-    }
+        try Task.checkCancellation()
+        let result = await sendAsync(isolation: isolation)
+        let response = try result.mapError(MSALNativeAuthMFAHttpErrorHandler.callbackError).get()
 
-    private func validateToken(_ result: MSALTokenProviderResult) throws {
-        let parameters = tokenParameters
-        guard let tenantId = parameters.tenantId, let objectId = parameters.objectId,
-              result.tenantId.caseInsensitiveCompare(tenantId) == .orderedSame,
-              result.objectId.caseInsensitiveCompare(objectId) == .orderedSame,
-              result.authorityURL.scheme == "https", result.authorityURL.host == parameters.authorityURL.host else {
-            throw Failure.deletionAccountMismatch
+        guard response is Int else {
+            throw Failure.invalidResponse
         }
-        let forbidden = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
-        guard !result.accessToken.isEmpty, result.accessToken.utf8.count <= 65_536,
-              !result.accessToken.unicodeScalars.contains(where: { forbidden.contains($0) }),
-              let expires = result.expiresOn, expires > Date(),
-              result.authenticationScheme.caseInsensitiveCompare("Bearer") == .orderedSame,
-              result.scopes.contains(where: {
-                  $0.caseInsensitiveCompare("UserAuthenticationMethod.ReadWrite") == .orderedSame
-                      || $0.caseInsensitiveCompare(parameters.scopes[0]) == .orderedSame
-              }) else { throw Failure.invalidDeletionToken }
     }
 }

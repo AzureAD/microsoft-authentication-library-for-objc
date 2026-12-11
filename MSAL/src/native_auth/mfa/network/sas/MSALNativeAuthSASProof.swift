@@ -30,10 +30,16 @@ import CryptoKit
 
 internal enum MSALNativeAuthSASProof {
     static func validation(secret: String, counter: UInt64) throws -> String {
-        guard !secret.isEmpty else { throw MSALNativeAuthMFAError.Reason.missingSecretKey }
+        guard !secret.isEmpty else {
+            throw MSALNativeAuthMFAError.Reason.missingSecretKey
+        }
+
         let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".utf8)
         let input = Array(secret.uppercased().utf8)
-        guard !input.isEmpty, input.count <= 1024 else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+        guard !input.isEmpty, input.count <= 1024 else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
+
         var key = Data()
         var buffer: UInt32 = 0
         var bits = 0
@@ -46,6 +52,7 @@ internal enum MSALNativeAuthSASProof {
             guard !padding, let index = alphabet.firstIndex(of: character) else {
                 throw MSALNativeAuthMFAError.Reason.invalidResponse
             }
+
             buffer = (buffer << 5) | UInt32(index)
             bits += 5
             if bits >= 8 {
@@ -54,7 +61,11 @@ internal enum MSALNativeAuthSASProof {
             }
             buffer &= (1 << bits) - 1
         }
-        guard !key.isEmpty, buffer == 0 else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+
+        guard !key.isEmpty, buffer == 0 else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
+
         let message = Data((0..<8).reversed().map { UInt8((counter >> ($0 * 8)) & 255) })
         let digest = HMAC<Insecure.SHA1>.authenticationCode(for: message, using: SymmetricKey(data: key))
         return digest.map { String(format: "%02X", $0) }.joined()

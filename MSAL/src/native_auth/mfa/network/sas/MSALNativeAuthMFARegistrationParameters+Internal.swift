@@ -32,6 +32,7 @@ internal extension MSALNativeAuthMFARegistrationParameters {
         if let qrCode {
             return try MSALNativeAuthMFAActivation(qrCode: qrCode)
         }
+
         guard let activationCode, let activationURL else {
             throw MSALNativeAuthMFAError.Reason.invalidActivationInput
         }

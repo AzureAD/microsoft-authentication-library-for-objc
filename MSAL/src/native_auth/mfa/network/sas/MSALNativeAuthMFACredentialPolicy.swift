@@ -35,36 +35,50 @@ internal struct MSALNativeAuthMFACredentialPolicy {
             requiresNumberMatching = false
             return
         }
-        guard encoded.utf8.count <= 4096, let data = Data(base64Encoded: encoded), !data.isEmpty else {
+
+        guard encoded.utf8.count <= 4096,
+              let data = Data(base64Encoded: encoded),
+              !data.isEmpty else {
             throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
         }
-        let fields = try Self.fields(Array(data))
+
         // UserCredentialPolicy fields: phone (2), companion (4), platform (5).
+        let fields = try Self.fields(Array(data))
         guard Set(fields.keys).isSubset(of: [2, 4, 5]), let phone = fields[2] else {
             throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
         }
+
         let phoneValues = try Self.scalarFields(phone, allowed: Set(1...8))
         // EEID also uses the omitted/default DEVICE_BASED_PUSH mode; legacy acceptance is unchanged.
         let supportedModes: Set<UInt64> = allowsDeviceBasedPush ? [0, 1, 2] : [1, 2]
         guard (phoneValues[1] ?? 0) <= 1,
               supportedModes.contains(phoneValues[2] ?? 0),
-              (phoneValues[3] ?? 0) == 0, (phoneValues[4] ?? 0) == 0,
-              (phoneValues[6] ?? 0) == 0, (phoneValues[7] ?? 0) <= 2,
+              (phoneValues[3] ?? 0) == 0,
+              (phoneValues[4] ?? 0) == 0,
+              (phoneValues[6] ?? 0) == 0,
+              (phoneValues[7] ?? 0) <= 2,
               (phoneValues[8] ?? 0) == 0 else {
             throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
         }
+
         var requiresNumber = try Self.numberMatching(phoneValues[5] ?? 0)
         if let companion = fields[4] {
             // Support only explicit number-matching/availability settings, not other companion capabilities.
             let values = try Self.scalarFields(companion, allowed: [5, 7])
-            guard (values[7] ?? 0) <= 2 else { throw MSALNativeAuthMFAError.Reason.unsupportedPolicy }
+            guard (values[7] ?? 0) <= 2 else {
+                throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
+            }
             let companionRequiresNumber = try Self.numberMatching(values[5] ?? 0)
             requiresNumber = requiresNumber || companionRequiresNumber
         }
+
         if let platform = fields[5] {
             let values = try Self.scalarFields(platform, allowed: [1])
-            guard (values[1] ?? 0) == 0 else { throw MSALNativeAuthMFAError.Reason.unsupportedPolicy }
+            guard (values[1] ?? 0) == 0 else {
+                throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
+            }
         }
+
         requiresNumberMatching = requiresNumber
     }
 
@@ -82,12 +96,19 @@ internal struct MSALNativeAuthMFACredentialPolicy {
     }
 
     private static func scalarFields(_ field: Field, allowed: Set<Int>) throws -> [Int: UInt64] {
-        guard case .message(let bytes) = field else { throw MSALNativeAuthMFAError.Reason.unsupportedPolicy }
+        guard case .message(let bytes) = field else {
+            throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
+        }
         let fields = try Self.fields(bytes)
-        guard Set(fields.keys).isSubset(of: allowed) else { throw MSALNativeAuthMFAError.Reason.unsupportedPolicy }
+        guard Set(fields.keys).isSubset(of: allowed) else {
+            throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
+        }
+
         var values: [Int: UInt64] = [:]
         for (key, field) in fields {
-            guard case .scalar(let value) = field else { throw MSALNativeAuthMFAError.Reason.unsupportedPolicy }
+            guard case .scalar(let value) = field else {
+                throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
+            }
             values[key] = value
         }
         return values
@@ -106,6 +127,7 @@ internal struct MSALNativeAuthMFACredentialPolicy {
             guard fields[number] == nil, fields.count < 16 else {
                 throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
             }
+
             switch tag & 7 {
             case 0:
                 fields[number] = .scalar(try varint(bytes, offset: &offset))
@@ -127,12 +149,18 @@ internal struct MSALNativeAuthMFACredentialPolicy {
     private static func varint(_ bytes: [UInt8], offset: inout Int) throws -> UInt64 {
         var value: UInt64 = 0
         for index in 0..<10 {
-            guard offset < bytes.count else { throw MSALNativeAuthMFAError.Reason.unsupportedPolicy }
+            guard offset < bytes.count else {
+                throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
+            }
             let byte = bytes[offset]
             offset += 1
-            guard index < 9 || byte <= 1 else { throw MSALNativeAuthMFAError.Reason.unsupportedPolicy }
+            guard index < 9 || byte <= 1 else {
+                throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
+            }
             value |= UInt64(byte & 0x7f) << (index * 7)
-            if byte & 0x80 == 0 { return value }
+            if byte & 0x80 == 0 {
+                return value
+            }
         }
         throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
     }

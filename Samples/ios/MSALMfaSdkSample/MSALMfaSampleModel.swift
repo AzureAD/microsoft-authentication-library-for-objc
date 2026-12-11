@@ -500,7 +500,11 @@ final class MSALMfaSampleModel: ObservableObject
                 generations[$0.registrationId] == registrationGenerations[$0.registrationId]
             })
         }
-        catch is CancellationError {}
+        catch is CancellationError
+        {
+            // Enrollment is already confirmed; cancelling follow-up discovery is not an enrollment failure.
+            return
+        }
         catch
         {
             guard activeOperation == operation, !Task.isCancelled, revision == deletionRevision else { return }
@@ -637,6 +641,7 @@ final class MSALMfaSampleModel: ObservableObject
     }
 
     // Consume the prompt before scheduling work so dismissal and repeated taps cannot submit it twice.
+    @discardableResult
     func respondToChallenge(id: UUID, approve: Bool, number: String) -> Task<Void, Never>?
     {
         guard canHandleChallenges, let prompt = challengePrompt, prompt.id == id, !isRespondingToChallenge else { return nil }

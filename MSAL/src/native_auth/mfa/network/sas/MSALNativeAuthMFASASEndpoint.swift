@@ -27,64 +27,27 @@
 
 import Foundation
 
-internal enum MSALNativeAuthMFAEndpoint {
-    enum Policy: Sendable {
-        case activation
-        case phoneApp
-        case graphDeletion
+internal enum MSALNativeAuthMFASASEndpoint {
+    enum Route: MSALNativeAuthMFASASRoute {
+        case activation, phoneApp
 
         func validate(_ request: URLRequest) throws {
-            guard let url = request.url else { throw MSALNativeAuthMFAError.Reason.untrustedEndpoint }
-            try validate(url)
-            if case .graphDeletion = self {
-                guard request.httpMethod == "DELETE", request.httpBody == nil else {
-                    throw MSALNativeAuthMFAError.Reason.invalidResponse
-                }
+            guard let url = request.url, request.httpMethod == "POST", request.httpBody != nil else {
+                throw MSALNativeAuthMFAError.Reason.invalidResponse
             }
-        }
 
-        func acceptsEmptyResponse(_ response: HTTPURLResponse) throws -> Bool {
-            let statusCode = response.statusCode
-            if case .graphDeletion = self {
-                guard statusCode == 204 || statusCode == 404 else {
-                    throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: statusCode)
-                }
-                return true
-            }
-            guard statusCode == 200 else {
-                throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: statusCode)
-            }
-            return false
-        }
-
-        func validate(_ url: URL) throws {
             switch self {
             case .activation:
-                _ = try MSALNativeAuthMFAEndpoint.validate(url.absoluteString)
+                _ = try MSALNativeAuthMFASASEndpoint.validate(url.absoluteString)
             case .phoneApp:
-                _ = try MSALNativeAuthMFAEndpoint.phoneApp(url.absoluteString)
-            case .graphDeletion:
-                try MSALNativeAuthMFAEndpoint.validateGraphDeletion(url)
+                _ = try MSALNativeAuthMFASASEndpoint.phoneApp(url.absoluteString)
             }
         }
-    }
 
-    static func validateGraphDeletion(_ url: URL) throws {
-        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.scheme == "https", parts.host == "graph.microsoft.com",
-              parts.port == nil, parts.user == nil, parts.password == nil,
-              parts.query == nil, parts.fragment == nil else {
-            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
-        }
-        let segments = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
-        guard segments.count == 7, segments[0].isEmpty,
-              segments[1] == "v1.0", segments[2] == "users",
-              UUID(uuidString: String(segments[3])) != nil,
-              segments[4] == "authentication", segments[5] == "microsoftAuthenticatorMethods",
-              !segments[6].isEmpty, segments[6].utf8.count <= 1024,
-              segments[6].utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0)
-                  || (97...122).contains($0) || $0 == 45 || $0 == 95 }) else {
-            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
+        func validateSASResponse(_ response: HTTPURLResponse) throws {
+            guard response.statusCode == 200 else {
+                throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: response.statusCode)
+            }
         }
     }
 
@@ -93,15 +56,17 @@ internal enum MSALNativeAuthMFAEndpoint {
     }
 
     private static func validate(_ value: String, allowsLegacyService: Bool, allowsQuery: Bool) throws -> URL {
+        let trustedDomains = ["microsoft.com", "microsoft.us", "microsoft.cn"] + (allowsLegacyService ? ["phonefactor.net"] : [])
         guard value.utf8.count <= 4096,
               let parts = URLComponents(string: value),
               parts.scheme?.lowercased() == "https",
-              parts.user == nil, parts.password == nil, parts.fragment == nil,
-              (allowsQuery || parts.query == nil), parts.port == nil || parts.port == 443,
+              parts.user == nil,
+              parts.password == nil,
+              parts.fragment == nil,
+              (allowsQuery || parts.query == nil),
+              parts.port == nil || parts.port == 443,
               let host = parts.host?.lowercased(),
-              (["microsoft.com", "microsoft.us", "microsoft.cn"] + (allowsLegacyService ? ["phonefactor.net"] : [])).contains(where: {
-                  host == $0 || host.hasSuffix("." + $0)
-              }),
+              trustedDomains.contains(where: { domain in host == domain || host.hasSuffix("." + domain) }),
               let url = parts.url else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
@@ -112,10 +77,12 @@ internal enum MSALNativeAuthMFAEndpoint {
         guard value.utf8.count <= 4096 else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
+
         let absolute = value.contains("://") ? value : "https://" + value
         guard let parts = URLComponents(string: absolute) else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
+
         if parts.percentEncodedPath.isEmpty, parts.query == nil, parts.fragment == nil {
             return try phoneApp(absolute + "/pad")
         }
@@ -131,17 +98,21 @@ internal enum MSALNativeAuthMFAEndpoint {
               ["/pad", "/mac/MobileAppCommunicator.svc", "/mac/MobileAppCommunicator.svc/"].contains(parts.percentEncodedPath) else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
+
         let isMAC = parts.percentEncodedPath != "/pad"
         if let items = parts.queryItems {
             guard isMAC, !items.isEmpty,
                   Set(items.map(\.name)).count == items.count,
                   items.allSatisfy({ item in
-                      guard ["su", "ignored"].contains(item.name), let value = item.value, !value.isEmpty else { return false }
+                      guard ["su", "ignored"].contains(item.name), let value = item.value, !value.isEmpty else {
+                          return false
+                      }
                       return !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
                   }) else {
                 throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
             }
         }
+
         return try validate(value, allowsLegacyService: !isMAC, allowsQuery: isMAC)
     }
 }

@@ -53,8 +53,9 @@ internal struct MSALNativeAuthMFAActivation: Equatable, Sendable {
               !code.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
             throw MSALNativeAuthMFAError.Reason.invalidActivationInput
         }
+
         self.code = code
-        let base = try MSALNativeAuthMFAEndpoint.validate(url.trimmingCharacters(in: .whitespacesAndNewlines))
+        let base = try MSALNativeAuthMFASASEndpoint.validate(url.trimmingCharacters(in: .whitespacesAndNewlines))
         self.endpoint = base.lastPathComponent.lowercased() == "pfpaws.asmx"
             ? base : base.appendingPathComponent("PfPaWs.asmx")
     }
@@ -62,10 +63,13 @@ internal struct MSALNativeAuthMFAActivation: Equatable, Sendable {
     init(qrCode: String) throws {
         guard qrCode.utf8.count <= 8192,
               let parts = URLComponents(string: qrCode),
-              parts.user == nil, parts.password == nil, parts.fragment == nil,
+              parts.user == nil,
+              parts.password == nil,
+              parts.fragment == nil,
               let items = parts.queryItems else {
             throw MSALNativeAuthMFAError.Reason.invalidActivationInput
         }
+
         let isLegacyActivation = parts.host?.lowercased() == "activate_account"
         let accountTypes = items.filter { $0.name == "accountType" }
         let isHTTPSActivation = parts.scheme?.lowercased() == "https"
@@ -77,12 +81,14 @@ internal struct MSALNativeAuthMFAActivation: Equatable, Sendable {
         guard isLegacyActivation || isHTTPSActivation else {
             throw MSALNativeAuthMFAError.Reason.invalidActivationInput
         }
+
         let codes = items.filter { $0.name == "code" }
         let urls = items.filter { $0.name == "url" }
         guard codes.count == 1, urls.count == 1,
               let code = codes.first?.value, let url = urls.first?.value else {
             throw MSALNativeAuthMFAError.Reason.invalidActivationInput
         }
+
         try self.init(code: code, url: url)
     }
 }

@@ -50,9 +50,16 @@ internal enum MSALNativeAuthMFANotification {
 
     static func fields(_ payload: [AnyHashable: Any]) throws -> [String: String] {
         let source = payload["data"] as? [AnyHashable: Any] ?? payload
-        guard let type = source["type"] else { return [:] }
-        guard let type = type as? String else { throw MSALNativeAuthMFAError.Reason.unexpectedNotification }
-        guard ["auth", "validate"].contains(type) else { return [:] }
+        guard let type = source["type"] else {
+            return [:]
+        }
+        guard let type = type as? String else {
+            throw MSALNativeAuthMFAError.Reason.unexpectedNotification
+        }
+        guard ["auth", "validate"].contains(type) else {
+            return [:]
+        }
+
         var fields = ["type": type]
         for key in ["guid", "url", "oathCounter", "tenantId", "deviceToken"] {
             if let value = source[key] {
@@ -62,6 +69,7 @@ internal enum MSALNativeAuthMFANotification {
                 fields[key] = text
             }
         }
+
         // Scenario compatibility and empty routing semantics belong to the protocol adapter.
         for key in ["validationScenario", "replicationScope", "routingHint", "countryCode", "deviceTokenChangeVersion"] {
             if let value = source[key] {
@@ -71,6 +79,7 @@ internal enum MSALNativeAuthMFANotification {
                 fields[key] = text
             }
         }
+
         if type == "auth" {
             for key in enhancedKeys {
                 if let value = source[key] {
@@ -81,6 +90,7 @@ internal enum MSALNativeAuthMFANotification {
                 }
             }
         }
+
         return fields
     }
 
@@ -111,8 +121,10 @@ internal enum MSALNativeAuthMFANotification {
                 }
             }
         }
+
         let policy = try MSALNativeAuthMFACredentialPolicy(
-            encoded: fields["userCredentialPolicy"] ?? "", allowsDeviceBasedPush: allowsDeviceBasedPush
+            encoded: fields["userCredentialPolicy"] ?? "",
+            allowsDeviceBasedPush: allowsDeviceBasedPush
         )
         let entropy = ["firstEntropyChallenge", "secondEntropyChallenge", "thirdEntropyChallenge"].compactMap {
             nonblank(fields[$0])
@@ -128,8 +140,13 @@ internal enum MSALNativeAuthMFANotification {
             "pinRetries", "fraudAllowed", "fraudBlock", "oathTokenEnabled", "oathCounter"
         ]
         guard required.allSatisfy({ fields[$0] != nil }),
-              let hash = nonblank(fields["userObjectId"]) else { return nil }
-        guard fields["guid"] == guid, UUID(uuidString: guid) != nil, nonblank(fields["url"]) != nil,
+              let hash = nonblank(fields["userObjectId"]) else {
+            return nil
+        }
+
+        guard fields["guid"] == guid,
+              UUID(uuidString: guid) != nil,
+              nonblank(fields["url"]) != nil,
               let expiration = fields["expiration"].flatMap(UInt64.init),
               let counter = fields["oathCounter"].flatMap(UInt64.init),
               fields["pinRetries"].flatMap(Int32.init) != nil,
@@ -138,13 +155,19 @@ internal enum MSALNativeAuthMFANotification {
               }) else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
-        guard let account = try enhancedAccount(fields: fields, hash: hash, accounts: accounts) else { return nil }
+
+        guard let account = try enhancedAccount(fields: fields, hash: hash, accounts: accounts) else {
+            return nil
+        }
         if let tenant = fields["tenantId"],
            tenant.caseInsensitiveCompare(account.tenantId) != .orderedSame {
             throw MSALNativeAuthMFAError.Reason.unknownAccount
         }
+
         return EnhancedChallenge(
-            account: account, expiresAt: Date(timeIntervalSince1970: TimeInterval(expiration)), counter: counter,
+            account: account,
+            expiresAt: Date(timeIntervalSince1970: TimeInterval(expiration)),
+            counter: counter,
             requiresNumberMatching: policy.requiresNumberMatching || !entropy.isEmpty,
             replicationScope: nonblank(fields["replicationScope"]) ?? account.replicationScope,
             routingHint: nonblank(fields["routingHint"]) ?? account.routingHint,
@@ -160,23 +183,37 @@ internal enum MSALNativeAuthMFANotification {
     ) throws -> MSALNativeAuthMFAAccountRecord? {
         if let id = nonblank(fields["phoneAppDetailId"]) {
             let matches = accounts.filter { id.caseInsensitiveCompare($0.phoneAppDetailId) == .orderedSame }
-            guard matches.count <= 1 else { throw MSALNativeAuthMFAError.Reason.unknownAccount }
-            if let account = matches.first { return account }
+            guard matches.count <= 1 else {
+                throw MSALNativeAuthMFAError.Reason.unknownAccount
+            }
+            if let account = matches.first {
+                return account
+            }
         }
+
         guard let groupKey = nonblank(fields["groupKey"]),
-              groupKey.caseInsensitiveCompare("EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE") != .orderedSame else { return nil }
+              groupKey.caseInsensitiveCompare("EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE") != .orderedSame else {
+            return nil
+        }
+
         let matches = accounts.filter { account in
-            guard groupKey.caseInsensitiveCompare(account.groupKey) == .orderedSame else { return false }
+            guard groupKey.caseInsensitiveCompare(account.groupKey) == .orderedSame else {
+                return false
+            }
             // Authenticator hashes the stored object ID's exact UTF-8 bytes, not a lowercased UUID.
             let digest = SHA256.hash(data: Data(account.objectId.utf8)).map { String(format: "%02x", $0) }.joined()
             return hash.caseInsensitiveCompare(digest) == .orderedSame
         }
-        guard matches.count <= 1 else { throw MSALNativeAuthMFAError.Reason.unknownAccount }
+        guard matches.count <= 1 else {
+            throw MSALNativeAuthMFAError.Reason.unknownAccount
+        }
         return matches.first
     }
 
     private static func nonblank(_ value: String?) -> String? {
-        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
         return value
     }
 }

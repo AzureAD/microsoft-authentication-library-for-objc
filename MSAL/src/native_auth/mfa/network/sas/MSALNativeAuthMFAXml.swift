@@ -43,12 +43,16 @@ internal struct MSALNativeAuthMFAXml: Codable, Sendable {
 
     func value(_ name: String) throws -> String {
         let node = try child(name)
-        guard node.children.isEmpty else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+        guard node.children.isEmpty else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
         return node.text
     }
 
     func optionalValue(_ name: String) throws -> String? {
-        guard children.contains(where: { $0.name == name }) else { return nil }
+        guard children.contains(where: { $0.name == name }) else {
+            return nil
+        }
         return try value(name)
     }
 
@@ -74,12 +78,17 @@ internal struct MSALNativeAuthMFAXml: Codable, Sendable {
               !text.localizedCaseInsensitiveContains("<!ENTITY") else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
+
         let delegate = MSALNativeAuthMFAXmlParser()
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true
         parser.shouldResolveExternalEntities = false
         parser.delegate = delegate
-        guard parser.parse(), !delegate.invalid, delegate.stack.isEmpty, let root = delegate.root else {
+
+        guard parser.parse(),
+              !delegate.invalid,
+              delegate.stack.isEmpty,
+              let root = delegate.root else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
         return root

@@ -85,6 +85,10 @@ public actor MSALNativeAuthMFAManager {
         @TaskLocal static var correlationId: UUID?
     }
 
+    internal nonisolated static var currentOperationCorrelationId: UUID? {
+        OperationContext.correlationId
+    }
+
     /// Coordinates one enrollment or token-change attempt with its asynchronous validation push.
     /// Lives only in memory; a restart does not resume validation callbacks.
     private struct DeviceTokenValidationState {
@@ -175,8 +179,8 @@ public actor MSALNativeAuthMFAManager {
     /// Observes waiter installation so callback and cancellation tests do not depend on timer scheduling.
     private let onValidationWaitStarted: (@Sendable () -> Void)?
 
-    /// Creates an account-specific Graph deletion request and its token requirements before invoking the host provider.
-    private let graphRequestFactory: @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest
+    typealias DeletionOperationFactory = @Sendable (MSALNativeAuthMFAAccountRecord, UUID) throws -> MSALNativeAuthMFAGraphDeletionOperation
+    private let deletionOperationFactory: DeletionOperationFactory
 
     /// Loaded snapshot plus accepted changes, including best-effort updates whose writes failed.
     private var cachedState: MSALNativeAuthMFAStoredState?
@@ -214,7 +218,10 @@ public actor MSALNativeAuthMFAManager {
     // Recognize expired originals without retaining their objects, credentials or challenge payloads.
     private var expiredSessions: [ObjectIdentifier: WeakSession] = [:]
 
-    /// Authenticator-style five-entry memory cache. Completion does not refresh order or reinsert evicted entries.
+    /// Authenticator-parity cap for the in-memory recent challenge-ID duplicate-delivery guard.
+    private static let recentAuthSessionCapacity = 5
+
+    /// Completion does not refresh order or reinsert evicted entries.
     /// This is not durable replay protection; SAS owns terminal challenge validation.
     private var recentAuthSessions: [RecentAuthSession] = []
 
@@ -230,7 +237,9 @@ public actor MSALNativeAuthMFAManager {
         now = { Date() }
         waitForEnrollmentValidationGracePeriod = { try await Task.sleep(for: .seconds(1)) }
         onValidationWaitStarted = nil
-        graphRequestFactory = { try MSALNativeAuthMFAGraphDeletionRequest(account: $0) }
+        deletionOperationFactory = { account, correlationId in
+            try MSALNativeAuthMFAGraphDeletionOperation(account: account, correlationId: correlationId)
+        }
     }
 
     internal init(
@@ -241,8 +250,8 @@ public actor MSALNativeAuthMFAManager {
             try await Task.sleep(for: .seconds(1))
         },
         onValidationWaitStarted: (@Sendable () -> Void)? = nil,
-        graphRequestFactory: @escaping @Sendable (MSALNativeAuthMFAAccountRecord) throws -> MSALNativeAuthMFAGraphDeletionRequest = {
-            try MSALNativeAuthMFAGraphDeletionRequest(account: $0)
+        deletionOperationFactory: @escaping DeletionOperationFactory = { account, correlationId in
+            try MSALNativeAuthMFAGraphDeletionOperation(account: account, correlationId: correlationId)
         },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -251,7 +260,7 @@ public actor MSALNativeAuthMFAManager {
         self.deviceNameProvider = deviceNameProvider ?? { MSIDDeviceId.deviceHardwareType() }
         self.waitForEnrollmentValidationGracePeriod = waitForEnrollmentValidationGracePeriod
         self.onValidationWaitStarted = onValidationWaitStarted
-        self.graphRequestFactory = graphRequestFactory
+        self.deletionOperationFactory = deletionOperationFactory
         self.now = now
     }
 
@@ -380,7 +389,8 @@ public actor MSALNativeAuthMFAManager {
     /// The SDK checks the returned tenant/object ID, authority host, expiry, Bearer scheme and Graph scope before deletion.
     /// A login hint is not identity proof. Tokens are neither parsed nor stored with MFA registrations.
     /// HTTP 204 or 404 permits local removal; other failures retain the local registration and throw.
-    /// A transport failure or cancellation can leave the remote outcome unknown; a caller-initiated retry reconciles a 404.
+    /// Cancellation is checked before submission. Once submitted, DELETE is awaited even if the caller cancels.
+    /// A transport failure can leave the remote outcome unknown; a caller-initiated retry reconciles a 404.
     /// After confirmed remote success, sessions stay invalidated even if cancellation or local persistence failure occurs.
     /// Retrying on the same manager finishes pending local cleanup without another token or Graph request.
     /// Retrieval and decisions remain available while token acquisition is pending. A target decision still submitting
@@ -394,8 +404,13 @@ public actor MSALNativeAuthMFAManager {
         registrationId: String,
         tokenProvider: any MSALTokenProvider
     ) async throws {
-        try await withErrorMapping { manager in
-            try await manager.deleteRegistration(registrationId: registrationId, tokenProvider: tokenProvider)
+        let correlationId = UUID()
+        try await withErrorMapping(correlationId: correlationId) { manager in
+            try await manager.deleteRegistration(
+                registrationId: registrationId,
+                tokenProvider: tokenProvider,
+                correlationId: correlationId
+            )
         }
     }
 
@@ -438,21 +453,18 @@ public actor MSALNativeAuthMFAManager {
     // MARK: - Private
 
     private func withErrorMapping<Value: Sendable>(
+        correlationId: UUID = UUID(),
         _ operation: @Sendable (isolated MSALNativeAuthMFAManager) async throws -> Value
     ) async throws -> Value {
-        let correlationId = UUID()
-
-        return try await MSALNativeAuthMFARequestContext.$correlationId.withValue(correlationId) {
-            try await OperationContext.$correlationId.withValue(correlationId) {
-                do {
-                    return try await operation(self)
-                } catch let error as MSALNativeAuthMFATokenProviderError {
-                    throw error.underlying
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
-                }
+        try await OperationContext.$correlationId.withValue(correlationId) {
+            do {
+                return try await operation(self)
+            } catch let error as MSALNativeAuthMFATokenProviderError {
+                throw error.underlying
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw MSALNativeAuthMFAError.from(error, correlationId: correlationId)
             }
         }
     }
@@ -478,10 +490,10 @@ public actor MSALNativeAuthMFAManager {
     ///   - registrationId: Identifier of the locally registered authentication method.
     ///   - tokenProvider: Acquires the delegated token required by the Graph deletion request.
     /// - Throws: Missing or changed registration, conflicting work, token/provider, network, storage, or cancellation errors.
-    // swiftlint:disable:next function_body_length
     private func deleteRegistration(
         registrationId: String,
-        tokenProvider: any MSALTokenProvider
+        tokenProvider: any MSALTokenProvider,
+        correlationId: UUID
     ) async throws {
         let storedState = try loadState()
         guard registrationIdBeingDeleted == nil else {
@@ -497,7 +509,7 @@ public actor MSALNativeAuthMFAManager {
             return
         }
 
-        let request = try graphRequestFactory(account)
+        let operation = try deletionOperationFactory(account, correlationId)
         let registrationGeneration = registrationGenerations[registrationId]
         registrationIdBeingDeleted = registrationId
         defer {
@@ -505,28 +517,20 @@ public actor MSALNativeAuthMFAManager {
             isSubmittingDeletion = false
         }
 
-        let tokenResult: MSALTokenProviderResult
-        do {
-            tokenResult = try await tokenProvider.getAccessToken(parameters: request.tokenParameters)
-        } catch {
-            throw MSALNativeAuthMFATokenProviderError(underlying: error)
-        }
+        try await operation.execute(tokenProvider: tokenProvider, isolation: self) {
+            // Token acquisition can present UI and allow other manager operations to run.
+            guard deviceTokenValidationState == nil,
+                  !isUpdatingDeviceToken,
+                  !decisionReservations.values.contains(where: { $0.account.phoneAppDetailId == registrationId }) else {
+                throw Failure.operationInProgress
+            }
 
-        // Token acquisition can present UI and allow other manager operations to run.
-        try Task.checkCancellation()
-        guard deviceTokenValidationState == nil, !isUpdatingDeviceToken,
-              !decisionReservations.values.contains(where: { context in
-                  context.account.phoneAppDetailId == registrationId
-              }) else {
-            throw Failure.operationInProgress
-        }
+            guard registrationGeneration == registrationGenerations[registrationId] else {
+                throw Failure.unknownAccount
+            }
 
-        guard registrationGeneration == registrationGenerations[registrationId] else {
-            throw Failure.unknownAccount
+            isSubmittingDeletion = true
         }
-
-        isSubmittingDeletion = true
-        try await request.send(tokenResult: tokenResult)
 
         // A confirmed remote deletion must invalidate sessions even if the local save fails or the caller cancels.
         remotelyDeletedRegistrationIds.insert(account.phoneAppDetailId)
@@ -936,10 +940,11 @@ public actor MSALNativeAuthMFAManager {
     private func fetchPendingSessions() async throws -> [MSALNativeAuthMFAAuthSession] {
         defer { pruneExpiredSessionContexts() }
         let storedState = try loadState()
+        let activeAccounts = storedState.accounts.filter { !remotelyDeletedRegistrationIds.contains($0.phoneAppDetailId) }
         let requestedGenerations = registrationGenerations
         var checkedQueries: [(account: MSALNativeAuthMFAAccountRecord, endpoint: URL)] = []
 
-        for account in storedState.accounts {
+        for account in activeAccounts {
             try Task.checkCancellation()
             try ensureRegistrationAvailable(account.phoneAppDetailId)
             let registrationGeneration = requestedGenerations[account.phoneAppDetailId]
@@ -976,7 +981,7 @@ public actor MSALNativeAuthMFAManager {
             let matchingAccounts = try loadState().accounts.filter { $0.phoneAppDetailId == pendingAuthentication.registrationId }
             guard matchingAccounts.count == 1,
                   let matchingAccount = matchingAccounts.first,
-                  storedState.accounts.contains(where: { $0.phoneAppDetailId == matchingAccount.phoneAppDetailId }),
+                  activeAccounts.contains(where: { $0.phoneAppDetailId == matchingAccount.phoneAppDetailId }),
                   requestedGenerations[matchingAccount.phoneAppDetailId] == registrationGenerations[matchingAccount.phoneAppDetailId],
                   matchingAccount.username.caseInsensitiveCompare(pendingAuthentication.username) == .orderedSame,
                   matchingAccount.groupKey == pendingAuthentication.groupKey else {
@@ -1132,7 +1137,7 @@ public actor MSALNativeAuthMFAManager {
             return
         }
         recentAuthSessions.removeAll { $0.id == guid }
-        if recentAuthSessions.count == 5 {
+        if recentAuthSessions.count == Self.recentAuthSessionCapacity {
             recentAuthSessions.removeFirst()
         }
         recentAuthSessions.append(RecentAuthSession(
@@ -1331,7 +1336,6 @@ public actor MSALNativeAuthMFAManager {
     ///   - fields: Enhanced push fields to project; absent or incomplete data uses SAS retrieval.
     /// - Returns: The existing or newly created session bound to the matched registration.
     /// - Throws: Invalid/completed challenge, mismatched/unavailable account, missing token, unsupported policy, or operation errors.
-    // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func fetchAuthSession(
         guid: String,
         endpoint: URL,
@@ -1349,24 +1353,9 @@ public actor MSALNativeAuthMFAManager {
         }
 
         let requestedSessionId = UUID(uuidString: guid)
-        if let requestedSessionId {
-            guard !isCompletedAuthSession(requestedSessionId) else {
-                throw Failure.completedSession
-            }
-
-            if let existingContext = sessionContexts[requestedSessionId] {
-                try validateSessionContext(existingContext)
-                guard decisionReservations[requestedSessionId]?.session !== existingContext.session else {
-                    throw Failure.completedSession
-                }
-
-                guard account == nil || account?.phoneAppDetailId == existingContext.account.phoneAppDetailId else {
-                    throw Failure.unknownAccount
-                }
-
-                rememberAuthSession(requestedSessionId, registrationId: existingContext.account.phoneAppDetailId)
-                return existingContext.session
-            }
+        if let requestedSessionId,
+           let session = try reuseCachedAuthSession(sessionId: requestedSessionId, account: account) {
+            return session
         }
 
         guard let deviceToken = currentDeviceToken(in: storedState) else {
@@ -1374,17 +1363,10 @@ public actor MSALNativeAuthMFAManager {
         }
 
         let requestedGenerations = registrationGenerations
-        let challenge: MSALNativeAuthSASAuthenticationResult
-        if !fields.isEmpty,
-           let enhanced = try sasClient.authenticationChallenge(
-               from: fields, guid: guid, token: deviceToken, accounts: storedState.accounts, endpoint: endpoint
-           ) {
-            challenge = enhanced
-        } else {
-            challenge = try await sasClient.fetchAuthenticationChallenge(
-                guid: guid, token: deviceToken, account: account, counter: counter, endpoint: endpoint
-            )
-        }
+        let challenge = try await retrieveAuthenticationChallenge(
+            guid: guid, endpoint: endpoint, account: account, counter: counter,
+            fields: fields, deviceToken: deviceToken, accounts: storedState.accounts
+        )
         guard let sessionId = UUID(uuidString: challenge.guid), guid.isEmpty || requestedSessionId == sessionId else {
             throw Failure.invalidResponse
         }
@@ -1396,21 +1378,49 @@ public actor MSALNativeAuthMFAManager {
         }
         try validateExpiration(challenge)
 
-        // Reconcile accepted, validated details even if the caller cancelled after delivery.
-        var updatedState = try (cachedState ?? storage.load())
+        return try reconcileAuthSession(
+            challenge: challenge, sessionId: sessionId, endpoint: endpoint, account: account, deviceToken: deviceToken
+        )
+    }
+
+    private func retrieveAuthenticationChallenge(
+        guid: String,
+        endpoint: URL,
+        account: MSALNativeAuthMFAAccountRecord?,
+        counter: UInt64?,
+        fields: [String: String],
+        deviceToken: String,
+        accounts: [MSALNativeAuthMFAAccountRecord]
+    ) async throws -> MSALNativeAuthSASAuthenticationResult {
+        if !fields.isEmpty,
+           let enhanced = try sasClient.authenticationChallenge(
+               from: fields, guid: guid, token: deviceToken, accounts: accounts, endpoint: endpoint
+           ) {
+            return enhanced
+        }
+        return try await sasClient.fetchAuthenticationChallenge(
+            guid: guid, token: deviceToken, account: account, counter: counter, endpoint: endpoint
+        )
+    }
+
+    private func reuseCachedAuthSession(
+        sessionId: UUID,
+        account: MSALNativeAuthMFAAccountRecord?,
+        challenge: MSALNativeAuthSASAuthenticationResult? = nil
+    ) throws -> MSALNativeAuthMFAAuthSession? {
         guard !isCompletedAuthSession(sessionId) else {
             throw Failure.completedSession
         }
+        guard let existingContext = sessionContexts[sessionId] else { return nil }
+        try validateSessionContext(existingContext)
+        guard decisionReservations[sessionId]?.session !== existingContext.session else {
+            throw Failure.completedSession
+        }
 
-        if let existingContext = sessionContexts[sessionId] {
-            try validateSessionContext(existingContext)
-            guard decisionReservations[sessionId]?.session !== existingContext.session else {
-                throw Failure.completedSession
-            }
-
-            guard account == nil || account?.phoneAppDetailId == existingContext.account.phoneAppDetailId else {
-                throw Failure.unknownAccount
-            }
+        guard account == nil || account?.phoneAppDetailId == existingContext.account.phoneAppDetailId else {
+            throw Failure.unknownAccount
+        }
+        if let challenge {
             guard challenge.registrationId == existingContext.challenge.registrationId,
                   challenge.tenantId == existingContext.challenge.tenantId,
                   challenge.objectId == existingContext.challenge.objectId,
@@ -1418,11 +1428,27 @@ public actor MSALNativeAuthMFAManager {
                   challenge.policySupported else {
                 throw Failure.invalidResponse
             }
-
-            rememberAuthSession(sessionId, registrationId: existingContext.account.phoneAppDetailId)
-            return existingContext.session
         }
 
+        rememberAuthSession(sessionId, registrationId: existingContext.account.phoneAppDetailId)
+        return existingContext.session
+    }
+
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    private func reconcileAuthSession(
+        challenge: MSALNativeAuthSASAuthenticationResult,
+        sessionId: UUID,
+        endpoint: URL,
+        account: MSALNativeAuthMFAAccountRecord?,
+        deviceToken: String
+    ) throws -> MSALNativeAuthMFAAuthSession {
+        // Reconcile accepted, validated details even if the caller cancelled after delivery.
+        var updatedState = try (cachedState ?? storage.load())
+        if let session = try reuseCachedAuthSession(sessionId: sessionId, account: account, challenge: challenge) {
+            return session
+        }
+
+        let registrationId = challenge.registrationId
         let tenantId = challenge.tenantId
         let objectId = challenge.objectId
         guard var matchingAccount = updatedState.accounts.first(where: { storedAccount in

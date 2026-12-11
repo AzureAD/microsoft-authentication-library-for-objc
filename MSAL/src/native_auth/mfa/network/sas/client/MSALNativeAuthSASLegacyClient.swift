@@ -26,19 +26,20 @@
 //------------------------------------------------------------------------------
 
 import Foundation
+@_implementationOnly import MSAL_Private
 
 // swiftlint:disable file_length
 // swiftlint:disable:next type_body_length
 internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
     private typealias XML = MSALNativeAuthMFAXml
     private typealias Failure = MSALNativeAuthMFAError.Reason
-    private typealias Policy = MSALNativeAuthMFAEndpoint.Policy
+    private typealias Route = MSALNativeAuthMFASASEndpoint.Route
 
     private let namespace = "http://www.phonefactor.com/PfPaWs"
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     private var counter: String { String(UInt64(Date().timeIntervalSince1970 / 30)) }
     private var osVersion: String { ProcessInfo.processInfo.operatingSystemVersionString }
-    private let sendPhoneAppRequest: @Sendable (URLRequest) async throws -> Data
+    private let sendPhoneAppRequest: (@Sendable (URLRequest) async throws -> Data)?
     private let endpointCache = EndpointCache()
 
     private final class EndpointCache: @unchecked Sendable {
@@ -68,12 +69,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         }
     }
 
-    init(sendPhoneAppRequest: @escaping @Sendable (URLRequest) async throws -> Data = { request in
-        try await MSALNativeAuthMFAHttpRequest.send(
-            request, validate: MSALNativeAuthMFAEndpoint.Policy.phoneApp.validate,
-            acceptsEmptyResponse: { try MSALNativeAuthMFAEndpoint.Policy.phoneApp.acceptsEmptyResponse($0) }
-        )
-    }) {
+    init(sendPhoneAppRequest: (@Sendable (URLRequest) async throws -> Data)? = nil) {
         self.sendPhoneAppRequest = sendPhoneAppRequest
     }
 
@@ -91,7 +87,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         guard let guid = fields["guid"], UUID(uuidString: guid) != nil, let url = fields["url"] else {
             throw Failure.unexpectedNotification
         }
-        let endpoint = try MSALNativeAuthMFAEndpoint.notification(url)
+        let endpoint = try MSALNativeAuthMFASASEndpoint.notification(url)
         if type == "auth" { return .authentication(guid: guid, endpoint: endpoint, fields: fields) }
         let scenario: MSALNativeAuthSASValidationScenario?
         switch fields["validationScenario"]?.lowercased() {
@@ -109,7 +105,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
     }
 
     func endpoint(for scope: String, in endpoints: MSALNativeAuthSASEndpoints) throws -> URL {
-        try MSALNativeAuthMFAEndpoint.phoneApp(endpoints.endpoints[scope] ?? endpoints.defaultURL)
+        try MSALNativeAuthMFASASEndpoint.phoneApp(endpoints.endpoints[scope] ?? endpoints.defaultURL)
     }
 
     func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
@@ -133,7 +129,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         from fields: [String: String], guid: String, token: String,
         accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
     ) throws -> MSALNativeAuthSASAuthenticationResult? {
-        _ = try MSALNativeAuthMFAEndpoint.phoneApp(endpoint.absoluteString)
+        _ = try MSALNativeAuthMFASASEndpoint.phoneApp(endpoint.absoluteString)
         guard let enhanced = try MSALNativeAuthMFANotification.enhancedChallenge(
             from: fields, guid: guid, accounts: accounts, allowsDeviceBasedPush: false
         ) else { return nil }
@@ -235,7 +231,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         guard let counter = UInt64(try result.value("oathCounter")) else { throw Failure.invalidResponse }
         return try MSALNativeAuthSASPendingAuthentication(
             guid: "", registrationId: registrationId, groupKey: result.optionalValue("groupKey") ?? "",
-            endpoint: MSALNativeAuthMFAEndpoint.notification(host), username: result.value("username"), counter: counter
+            endpoint: MSALNativeAuthMFASASEndpoint.notification(host), username: result.value("username"), counter: counter
         )
     }
 
@@ -383,11 +379,11 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             name: "soap:Envelope", attributes: ["xmlns:soap": "http://schemas.xmlsoap.org/soap/envelope/"],
             children: [XML(name: "soap:Body", children: [method])]
         )
-        var request = try request(endpoint: endpoint, body: envelope, endpointPolicy: .activation)
-        request.setValue(namespace + "/" + operation, forHTTPHeaderField: "SOAPAction")
-        let response = try XML.parse(await MSALNativeAuthMFAHttpRequest.send(
-            request, validate: Policy.activation.validate, acceptsEmptyResponse: { try Policy.activation.acceptsEmptyResponse($0) }
-        ))
+        let request = try MSALNativeAuthMFASASRequest(
+            endpoint: endpoint, envelope: envelope, headers: ["SOAPAction": namespace + "/" + operation],
+            route: Route.activation, correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID()
+        )
+        let response = try await request.execute()
         let body = try response.child("Body")
         if body.children.contains(where: { $0.name == "Fault" }) {
             throw Failure.serviceFailure(operation: operation, code: "SOAPFault")
@@ -429,11 +425,21 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
                 ])
             ]
         )
-        var request = try request(endpoint: endpoint, body: body, endpointPolicy: .phoneApp)
-        request.setValue(operation, forHTTPHeaderField: "x-ms-mac-action")
-        for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-        try Task.checkCancellation()
-        let result = try XML.parse(await sendPhoneAppRequest(request))
+        var requestHeaders = headers
+        requestHeaders["x-ms-mac-action"] = operation
+        let request = try MSALNativeAuthMFASASRequest(
+            endpoint: endpoint, envelope: body, headers: requestHeaders,
+            route: Route.phoneApp, correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID()
+        )
+        let result: XML
+        if let sendPhoneAppRequest {
+            defer { request.sessionManager.session.finishTasksAndInvalidate() }
+            guard let urlRequest = request.urlRequest else { throw Failure.invalidResponse }
+            try Task.checkCancellation()
+            result = try XML.parse(await sendPhoneAppRequest(urlRequest))
+        } else {
+            result = try await request.execute()
+        }
         let response = try result.child("response")
         guard try response.child("status").attributes["disposition"] == "success" else {
             throw Failure.serviceFailure(operation: operation, code: "Rejected")
@@ -442,13 +448,4 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         return try response.child(expected)
     }
 
-    private func request(endpoint: URL, body: XML, endpointPolicy: Policy) throws -> URLRequest {
-        try endpointPolicy.validate(endpoint)
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.httpBody = Data(body.encoded.utf8)
-        request.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        MSALNativeAuthMFARequestHeaders.apply(to: &request)
-        return request
-    }
 }

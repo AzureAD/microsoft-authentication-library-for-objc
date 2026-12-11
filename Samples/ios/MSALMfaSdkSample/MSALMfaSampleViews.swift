@@ -87,7 +87,7 @@ struct MSALMfaSampleAccountsView: View
                 }
                 MSALMfaSampleAccountsContent(model: model, content: AnyView(accountsContent))
                 { id, approve, number in
-                    _ = model.respondToChallenge(id: id, approve: approve, number: number)
+                    model.respondToChallenge(id: id, approve: approve, number: number)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
