@@ -41,7 +41,7 @@ internal final class MSALNativeAuthMFAHttpErrorHandler: NSObject, MSIDHttpReques
         completionBlock: MSIDHttpRequestDidCompleteBlock?
     ) {
         if let error {
-            completionBlock?(nil, MSALNativeAuthMFAHttpRequest.transportFailure(for: error))
+            completionBlock?(nil, Self.transportFailure(for: error))
             return
         }
         guard let httpResponse, let responseSerializer else {
@@ -54,6 +54,21 @@ internal final class MSALNativeAuthMFAHttpErrorHandler: NSObject, MSIDHttpReques
             completionBlock?(result, nil)
         } catch {
             completionBlock?(nil, error)
+        }
+
+        static func transportFailure(for error: Error) -> MSALNativeAuthMFAError.Reason {
+            let error = error as NSError
+            guard error.domain == NSURLErrorDomain else { return .transportFailure }
+            switch error.code {
+            case URLError.timedOut.rawValue:
+                return .transportTimedOut
+            case URLError.cannotFindHost.rawValue, URLError.cannotConnectToHost.rawValue,
+                 URLError.dnsLookupFailed.rawValue, URLError.networkConnectionLost.rawValue,
+                 URLError.notConnectedToInternet.rawValue:
+                return .connectivityFailure
+            default:
+                return .transportFailure
+            }
         }
     }
 }

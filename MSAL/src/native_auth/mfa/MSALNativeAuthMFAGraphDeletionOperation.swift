@@ -60,7 +60,7 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
         try MSALNativeAuthMFAEndpoint.validateGraphDeletion(endpoint)
         self.init(tokenParameters: tokenParameters) { accessToken, isolation in
             let request = try build(endpoint, correlationId, accessToken)
-            try await request.execute(isolation: isolation)
+            _ = try await request.sendMFARequest(returning: Int.self, isolation: isolation)
         }
     }
 

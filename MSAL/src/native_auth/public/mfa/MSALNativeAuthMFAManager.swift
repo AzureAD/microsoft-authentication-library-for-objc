@@ -383,7 +383,8 @@ public actor MSALNativeAuthMFAManager {
     /// The SDK checks the returned tenant/object ID, authority host, expiry, Bearer scheme and Graph scope before deletion.
     /// A login hint is not identity proof. Tokens are neither parsed nor stored with MFA registrations.
     /// HTTP 204 or 404 permits local removal; other failures retain the local registration and throw.
-    /// A transport failure or cancellation can leave the remote outcome unknown; a caller-initiated retry reconciles a 404.
+    /// Cancellation is checked before submission. Once submitted, DELETE is awaited even if the caller cancels.
+    /// A transport failure can leave the remote outcome unknown; a caller-initiated retry reconciles a 404.
     /// After confirmed remote success, sessions stay invalidated even if cancellation or local persistence failure occurs.
     /// Retrying on the same manager finishes pending local cleanup without another token or Graph request.
     /// Retrieval and decisions remain available while token acquisition is pending. A target decision still submitting

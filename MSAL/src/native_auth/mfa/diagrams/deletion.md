@@ -28,11 +28,12 @@ sequenceDiagram
         Op->>Op: Check cancellation
         Op->>SDK: Recheck conflicting operations and registration generation
         SDK-->>Op: Mark deletion submitting
+        Op->>Op: Validate token metadata
         Op->>Request: Construct authorized request and execute
-        Request->>Request: Validate token metadata and destination
+        Request->>Request: Validate destination
         Request->>Graph: DELETE selected authentication method
         Graph-->>Request: HTTP 204 or 404
-        Request->>Request: Validate status and arbitrate callback against cancellation
+        Request->>Request: Validate status
         Request-->>Op: Confirm deletion
         Op-->>SDK: Return successfully
         SDK->>SDK: Remember remote deletion and change registration generation
@@ -50,7 +51,7 @@ sequenceDiagram
     end
 ```
 
-The operation requests the delegated `UserAuthenticationMethod.ReadWrite` scope and essential `ngcmfa` claims. Before sending, the Graph request validates tenant/object ID, HTTPS authority host, nonempty bounded token text without whitespace/control characters, expiry, Bearer scheme, delegated scope and the Graph destination. A login hint is not identity proof. Only HTTP 204 or 404 confirms deletion; other responses fail without removing local credentials. The request uses shared HTTP execution without automatic retries or redirects.
+The operation requests the delegated `UserAuthenticationMethod.ReadWrite` scope and essential `ngcmfa` claims. It validates tenant/object ID, HTTPS authority host, nonempty token text without whitespace/control characters, expiry, Bearer scheme and delegated scope. A login hint is not identity proof. The request validates the Graph destination before attaching the token. Only HTTP 204 or 404 confirms deletion; other responses fail without removing local credentials. The request uses shared HTTP execution without automatic retries or redirects.
 
 Deletion sends no SAS request: network deletion belongs to the Graph request only. `invalidateEndpoints(for:)` is a local adapter cache operation, shown as an SDK self-call; this layer's legacy placeholder has no routing state and performs no work.
 
@@ -79,15 +80,16 @@ sequenceDiagram
     SDK-->>App: Return successfully
 ```
 
-The shared HTTP operation arbitrates its serialized callback and cancellation under one lock, delivering at most one completion. If an accepted response wins, later cancellation does not replace it, and local cleanup deliberately bypasses cancellation checks. If cancellation wins first, a later response cannot become success and the remote outcome may be unknown; there is no automatic retry or rollback. Sending DELETE alone is not confirmation. A host-initiated retry may reconcile HTTP 404. The local-cleanup-only retry requires the same manager and a still-stored account; remote-deletion markers are not durable.
+Cancellation is checked before sending DELETE. Once sent, the manager awaits confirmation even if the caller cancels, and local cleanup deliberately bypasses cancellation checks. A transport failure can leave the remote outcome unknown; there is no automatic retry or rollback. A host-initiated retry may reconcile HTTP 404. The local-cleanup-only retry requires the same manager and a still-stored account; remote-deletion markers are not durable.
 
 Other registrations, recent-session decision history, and the host OAuth cache remain untouched. Removing the last account clears global activated/previous tokens but retains the current in-memory observation; removing one of several accounts preserves the global pair. The legacy SAS placeholder's invalidation method is a no-op because it owns no routing state.
 
 ## Source references
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `deleteAuthMethod`, `deleteRegistration`, `removeDeletedRegistrationLocally`, `ensureRegistrationAvailable`, and `withErrorMapping`.
-- [Graph deletion request](../network/graph/MSALNativeAuthMFAGraphDeletionRequest.swift): token requirements, metadata validation and HTTP execution.
-- [Shared HTTP execution](../network/MSALNativeAuthMFAHttpRequest.swift): serialized response/cancellation arbitration and non-retrying transport.
+- [Graph deletion operation](../MSALNativeAuthMFAGraphDeletionOperation.swift): token requirements and metadata validation.
+- [Graph deletion request](../network/graph/MSALNativeAuthMFAGraphDeletionRequest.swift): destination validation and HTTP execution.
+- [Shared HTTP execution](../network/MSIDHttpRequest+MFA.swift): pre-send cancellation check and async Common Core callback.
 - [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift): `invalidateEndpoints(for:)`.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): deletion, provider-error, local-cleanup retry, and session-race cases.
 - [Injected Graph request mock](../../../../test/unit/native_auth/mock/MSALNativeAuthMFAGraphDeletionRequestMock.swift).

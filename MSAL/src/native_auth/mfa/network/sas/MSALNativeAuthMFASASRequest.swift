@@ -48,8 +48,7 @@ internal final class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
     }
 
     func execute(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFAXml {
-        let response = try await MSALNativeAuthMFAHttpRequest.send(self, returning: MSALNativeAuthMFAHttpResponse<MSALNativeAuthMFAXml>.self,
-                                                                  isolation: isolation)
+        let response = try await sendMFARequest(returning: MSALNativeAuthMFAHttpResponse<MSALNativeAuthMFAXml>.self, isolation: isolation)
         return response.value
     }
 }

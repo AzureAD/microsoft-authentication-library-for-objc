@@ -48,8 +48,4 @@ internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
             self, urlRequest: wire, correlationId: correlationId, responseSerializer: MSALNativeAuthMFAGraphDeletionSerializer()
         )
     }
-
-    func execute(isolation: isolated (any Actor)?) async throws {
-        _ = try await MSALNativeAuthMFAHttpRequest.send(self, returning: Int.self, isolation: isolation)
-    }
 }
