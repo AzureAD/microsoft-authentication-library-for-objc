@@ -77,16 +77,11 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
     }
 
     func sendSAS(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFAXml {
-        let request = MSALNativeAuthMFASerializedHttpRequestMock(completion: self)
         guard let url = URL(string: "https://sas.microsoft.com/pad") else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
-        try MSALNativeAuthMFARequestConfigurator.configure(
-            request, urlRequest: URLRequest(url: url), correlationId: UUID(),
-            responseSerializer: MSALNativeAuthMFAXmlResponseSerializer(MSALNativeAuthMFAEndpoint.SASRoute.phoneApp)
-        )
-        let response = try await request.sendMFARequest(returning: MSALNativeAuthMFAHttpResponse<MSALNativeAuthMFAXml>.self, isolation: isolation)
-        return response.value
+        let request = try MSALNativeAuthMFASerializedSASRequestMock(endpoint: url, completion: self)
+        return try await request.execute(isolation: isolation)
     }
 }
 
@@ -106,12 +101,13 @@ final class MSALNativeAuthMFASerializedGraphRequestMock: MSALNativeAuthMFAGraphD
     }
 }
 
-private final class MSALNativeAuthMFASerializedHttpRequestMock: MSIDHttpRequest {
+private final class MSALNativeAuthMFASerializedSASRequestMock: MSALNativeAuthMFASASRequest {
     private let completion: MSALNativeAuthMFAHttpCompletionMock
 
-    init(completion: MSALNativeAuthMFAHttpCompletionMock) {
+    init(endpoint: URL, completion: MSALNativeAuthMFAHttpCompletionMock) throws {
         self.completion = completion
-        super.init()
+        try super.init(endpoint: endpoint, envelope: MSALNativeAuthMFAXml(name: "request"), headers: [:],
+                       route: MSALNativeAuthMFAEndpoint.SASRoute.phoneApp, correlationId: UUID())
     }
 
     override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {

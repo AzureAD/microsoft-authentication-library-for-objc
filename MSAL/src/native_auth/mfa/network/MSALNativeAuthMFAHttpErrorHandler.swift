@@ -57,7 +57,12 @@ internal final class MSALNativeAuthMFAHttpErrorHandler: NSObject, MSIDHttpReques
         }
     }
 
-    static func transportFailure(for error: Error) -> MSALNativeAuthMFAError.Reason {
+    static func callbackError(_ error: Error) -> Error {
+        if error is CancellationError || error is MSALNativeAuthMFAError.Reason { return error }
+        return transportFailure(for: error)
+    }
+
+    private static func transportFailure(for error: Error) -> MSALNativeAuthMFAError.Reason {
         let error = error as NSError
         guard error.domain == NSURLErrorDomain else { return .transportFailure }
         switch error.code {

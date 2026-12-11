@@ -33,7 +33,7 @@ internal protocol MSALNativeAuthMFASASRoute: Sendable {
     func validateSASResponse(_ response: HTTPURLResponse) throws
 }
 
-internal final class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
+internal class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
     init(endpoint: URL, envelope: MSALNativeAuthMFAXml, headers: [String: String], route: any MSALNativeAuthMFASASRoute, correlationId: UUID) throws {
         var wire = URLRequest(url: endpoint)
         wire.httpMethod = "POST"
@@ -48,7 +48,13 @@ internal final class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
     }
 
     func execute(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFAXml {
-        let response = try await sendMFARequest(returning: MSALNativeAuthMFAHttpResponse<MSALNativeAuthMFAXml>.self, isolation: isolation)
+        defer { sessionManager.session.finishTasksAndInvalidate() }
+        try Task.checkCancellation()
+        let result = await sendAsync(isolation: isolation)
+        let serialized = try result.mapError(MSALNativeAuthMFAHttpErrorHandler.callbackError).get()
+        guard let response = serialized as? MSALNativeAuthMFAHttpResponse<MSALNativeAuthMFAXml> else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
         return response.value
     }
 }

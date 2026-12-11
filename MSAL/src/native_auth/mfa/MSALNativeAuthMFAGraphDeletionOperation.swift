@@ -26,6 +26,7 @@
 // ------------------------------------------------------------------------------
 
 import Foundation
+@_implementationOnly import MSAL_Private
 
 /// Acquires a delegated token and submits the Graph DELETE after the manager rechecks the registration.
 internal final class MSALNativeAuthMFAGraphDeletionOperation {
@@ -60,7 +61,11 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
         try MSALNativeAuthMFAEndpoint.validateGraphDeletion(endpoint)
         self.init(tokenParameters: tokenParameters) { accessToken, isolation in
             let request = try build(endpoint, correlationId, accessToken)
-            _ = try await request.sendMFARequest(returning: Int.self, isolation: isolation)
+            defer { request.sessionManager.session.finishTasksAndInvalidate() }
+            try Task.checkCancellation()
+            let result = await request.sendAsync(isolation: isolation)
+            let response = try result.mapError(MSALNativeAuthMFAHttpErrorHandler.callbackError).get()
+            guard response is Int else { throw Failure.invalidResponse }
         }
     }
 
