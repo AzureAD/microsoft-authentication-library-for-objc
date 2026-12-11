@@ -207,6 +207,50 @@ We'd like your thoughts on this library. Please complete [this short survey.](ht
 
 We enthusiastically welcome contributions and feedback. You can clone the repo and start contributing now.
 
+### Caller-key DPoP validation
+
+The existing iOS and macOS test apps include a test-only **DPoP** scheme selector. Set `dpopValidateResource` to `NO` in a profile for Broker-only acquisition: no resource URL is required, the returned token's type/key association is still validated, and no resource proof or additional API request is generated. DPoP uses the same result details as Bearer and PoP, including the access-token hash and existing metadata.
+
+Resource validation remains enabled by default for existing profiles. Add `dpopRequestUrl` (an approved HTTPS API that validates DPoP) and optionally `dpopHttpMethod` (defaults to `GET`). The helper keeps the access token opaque and raw in `Authorization: DPoP <AT>` and signs a separate fresh `DPoP` proof JWT with `ath`, method, and normalized target URL. It never wraps the AT in a legacy SHR.
+
+The test app calls the normal interactive/silent MSAL acquire APIs without a device-information or SSO-only capability preflight. Transport selection and fail-closed behavior belong to the companion Common/Broker implementation: iOS uses normal Broker SSO/URL selection when that routing change is included; macOS remains SSO-only with XPC disabled. There is no local RT or Bearer downgrade. Use compatible receivers with their normal caller-key DPoP rollout enabled; the helper does not force receiver gates.
+
+Each resource-enabled result can run one resource validation or one acceptance batch. A resource attempt may answer a `401` DPoP `use_dpop_nonce` challenge once, using a bounded `DPoP-Nonce` value and a freshly signed proof (`jti` and current `iat`) with the same AT and signer. Nonces stay within that exact target/attempt, never reach Broker/PRT requests, and are not shared across acceptance cases or acquisitions. Redirects and changed response targets are rejected without forwarding credentials. Cookies, credential storage, and response caching are disabled. Repeated/missing/invalid nonce challenges are inconclusive, not success.
+
+This is not a public MSAL constructor/proof API, a token-endpoint DPoP retry implementation, or OneAuth OS-user key discovery/recovery validation.
+
+#### Prepared enforcing-endpoint acceptance path
+
+Keep the personal Broker-only profile unchanged (`dpopValidateResource=NO`). In a **separate local resource profile**, extend an already-approved client/authority/scope configuration with:
+
+```objc
+@"dpopValidateResource": @YES,
+@"dpopValidateBinding": @YES,
+@"dpopRequestUrl": @"https://api.example.invalid/dpop/validate",
+@"dpopHttpMethod": @"GET"
+```
+
+Replace the illustrative `.invalid` URL with the approved enforcing endpoint; no live endpoint, client ID, or tenant is shipped in this example. The endpoint must be safe to call repeatedly, require no redirects, validate the actual issuer token's key binding (not merely the proof signature), and return:
+
+| Case (same acquired AT) | Expected observation |
+| --- | --- |
+| Matching key A | HTTP 2xx, after at most one resource nonce retry |
+| Wrong ephemeral key B | HTTP 401 with `WWW-Authenticate: DPoP error="invalid_dpop_proof"`, after at most one nonce retry using B |
+| No proof | HTTP 401 with the same explicit proof-error challenge; the AT is still sent, but no `DPoP` header |
+
+`req_cnf` remains bound to A throughout; B is an in-memory nonpersistent RSA key used only for the negative attempt. A failed positive baseline skips both negatives. Unexpected negative 2xx responses fail acceptance. Generic `invalid_token`, Bearer challenges, unrelated 4xx/5xx, network errors, and unresolved nonce challenges are inconclusive; they are not counted as binding rejection. A missing-proof request that only gets `use_dpop_nonce` is likewise inconclusive, since adding a proof would invalidate that negative case. This conservative harness expects a single well-formed DPoP challenge; ambiguous/mixed challenges are not proof of enforcement.
+
+1. Use approved, provisioned client/receiver builds containing the companion Common/Broker routing and issuance changes. For an SSO route, verify an active deployed SSO configuration; macOS requires this and XPC/pressure testing disabled. Unsigned build checks and mocked flights do not install or enable a provider.
+2. Open `MSAL.xcworkspace`, select `MSAL Test App (Mac)` or `MSAL Test App (iOS)`, choose the separate resource profile and **DPoP**, and acquire interactively. The existing result view automatically runs the batch and reports only case/verdict, HTTP status, request count, and bounded diagnostics. Repeat via silent acquisition with a fresh result.
+3. Keep production rollout and local validation separate. Do not publish local client/profile values or force-on receiver gates. With support unavailable, acquisition must fail explicitly rather than downgrade.
+
+`MSALTestAppDPoPSchemeTests` uses synthetic tokens, ephemeral keys and in-memory HTTP fixtures. A separate macOS integration case saves and reopens a UUID-scoped native Common Keychain cache, projects both fresh and cached results through MSAL, and verifies each proof's RSA signature and trusted token-to-key association independently of the request headers. It cleans its test namespace and restores the cache hint and namespace settings. These cases prove **synthetic resource enforcement and cache integration**, not live eSTS/API or signing-entitlement qualification. Run them in the existing Mac/iOS unit-test targets. Full suites remain `python3 build.py --no-clean --targets macFramework` and `python3 build.py --no-clean --targets iosFramework` on a coordinated host.
+
+Resource observations complete after HTTP headers and cancel response bodies.
+They evaluate status and protocol headers; redirects remain rejected.
+
+**Live eSTS key binding has NOT been demonstrated by this harness implementation or by the earlier resource 401 nonce challenge.** Actual acceptance requires the approved tenant/client/scopes, a compatible deployed receiver and issuer issuance profile, a successful matching-key baseline, both explicit negative rejections, and service-side confirmation that the API compared the proof key with the issuer-validated token binding. The UI deliberately labels issuer binding as unverified. No AT claims are parsed on the client; no token, proof, nonce, private key, or real identifier is included in acceptance diagnostics. Replay enforcement and OneAuth integration require separate validation.
+
 This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/). For more information see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/) or contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additional questions or comments.
 
 ## Security library

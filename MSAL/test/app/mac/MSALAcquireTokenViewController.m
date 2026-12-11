@@ -37,6 +37,8 @@
 #import "MSALWebviewParameters.h"
 #import "MSALAuthenticationSchemePop.h"
 #import "MSALAuthenticationSchemeBearer.h"
+#import "MSALTestAppDPoPScheme.h"
+#import "MSALResult+Internal.h"
 #import "MSALAuthenticationSchemeProtocol.h"
 #import "MSIDExecutionFlowLogger.h"
 
@@ -68,6 +70,7 @@ static NSString * const defaultScope = @"User.Read";
 @property (atomic, weak) IBOutlet NSSegmentedControl *xpcModeSegment;
 @property (atomic, weak) IBOutlet NSSegmentedControl *xpcPressureTestSegment;
 @property (nonatomic) NSTimer *timer;
+@property (nonatomic, weak) MSALTestAppDPoPScheme *displayedDPoPScheme;
 
 @end
 
@@ -76,6 +79,8 @@ static NSString * const defaultScope = @"User.Read";
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    self.authSchemeSegment.segmentCount = 3;
+    [self.authSchemeSegment setLabel:@"DPoP" forSegment:2];
     
     WKWebViewConfiguration *defaultWKWebConfig = [MSALWebviewParameters defaultWKWebviewConfiguration];
     self.webView = [[WKWebView alloc] initWithFrame:CGRectZero
@@ -177,16 +182,59 @@ static NSString * const defaultScope = @"User.Read";
 
 - (void)updateResultView:(MSALResult *)result executionFlow:(NSString *)executionFlow
 {
+    MSALTestAppDPoPScheme *scheme = [result.authScheme isKindOfClass:MSALTestAppDPoPScheme.class]
+        ? (MSALTestAppDPoPScheme *)result.authScheme : nil;
+    self.displayedDPoPScheme = scheme;
     NSString *resultText = [NSString stringWithFormat:@"{\n\taccessToken = %@\n\texpiresOn = %@\n\ttenantId = %@\n\tuser = %@\n\tscopes = %@\n\tauthority = %@\n\tcorrelationId = %@\n}\nexecutionFlow: %@",
                             [result.accessToken msidTokenHash], result.expiresOn, result.tenantProfile.tenantId, result.account, result.scopes, result.authority,result.correlationId, executionFlow];
     
     [self.resultTextView setString:resultText];
     
-    NSLog(@"%@", resultText);
+    if (result.authScheme.scheme != MSALAuthSchemeDPoP)
+    {
+        NSLog(@"%@", resultText);
+    }
+    if (scheme)
+    {
+        if (!scheme.resourceValidationEnabled)
+        {
+            return;
+        }
+        __weak typeof(self) weakSelf = self;
+        void (^displayValidation)(NSString *) = ^(NSString *message)
+        {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf || strongSelf.displayedDPoPScheme != scheme ||
+                    ![strongSelf.resultTextView.string isEqualToString:resultText])
+                {
+                    return;
+                }
+                [strongSelf.resultTextView setString:[strongSelf.resultTextView.string stringByAppendingFormat:@"\n%@", message]];
+            });
+        };
+        if (scheme.bindingValidationEnabled)
+        {
+            [scheme validateResourceBindingWithCompletion:^(NSArray<MSALTestAppDPoPResourceResult *> *results)
+            {
+                displayValidation([MSALTestAppDPoPScheme bindingSummaryForResults:results]);
+            }];
+        }
+        else
+        {
+            [scheme validateResourceWithCompletion:^(NSInteger status, NSError *error)
+            {
+                NSString *message = error ? @"DPoP resource validation failed/inconclusive." :
+                    [NSString stringWithFormat:@"DPoP resource HTTP status: %ld", (long)status];
+                displayValidation(message);
+            }];
+        }
+    }
 }
 
 - (void)updateResultViewError:(NSError *)error executionFlow:(NSString *)executionFlow
 {
+    self.displayedDPoPScheme = nil;
     NSString *resultText = [NSString stringWithFormat:@"%@\nexecutionFlow: %@", error, executionFlow];
     [self.resultTextView setString:resultText];
     NSLog(@"%@", resultText);
@@ -237,6 +285,16 @@ static NSString * const defaultScope = @"User.Read";
 - (id<MSALAuthenticationSchemeProtocol>)authScheme
 {
     NSString *authSchemeType = [self.authSchemeSegment labelForSegment:[self.authSchemeSegment selectedSegment]];
+    if ([authSchemeType isEqualToString:@"DPoP"])
+    {
+        NSError *error = nil;
+        MSALTestAppDPoPScheme *scheme = [MSALTestAppDPoPScheme schemeWithProfile:[MSALTestAppSettings currentProfile] error:&error];
+        if (!scheme)
+        {
+            [self showAlert:@"DPoP profile error" informativeText:error.localizedDescription];
+        }
+        return scheme;
+    }
     
     if ([authSchemeType isEqualToString:@"Pop"])
     {
@@ -479,6 +537,11 @@ static NSString * const defaultScope = @"User.Read";
     parameters.promptType = [self promptType];
     parameters.extraQueryParameters = extraQueryParameters;
     parameters.authenticationScheme = [self authScheme];
+    if (!parameters.authenticationScheme)
+    {
+        [self.webView setHidden:YES];
+        return;
+    }
     parameters.msalXpcMode = [self xpcMode];
     parameters.correlationId = correlationId;
     MSIDExecutionFlowRegister(correlationId);
@@ -553,6 +616,10 @@ static NSString * const defaultScope = @"User.Read";
     MSALSilentTokenParameters *parameters = [[MSALSilentTokenParameters alloc] initWithScopes:self.selectedScopes account:currentAccount];
     parameters.authority = self.settings.authority;
     parameters.authenticationScheme = [self authScheme];
+    if (!parameters.authenticationScheme)
+    {
+        return;
+    }
     parameters.msalXpcMode = [self xpcMode];
     parameters.extraQueryParameters = extraQueryParameters;
     NSUUID *uuid = [NSUUID UUID];
@@ -561,7 +628,7 @@ static NSString * const defaultScope = @"User.Read";
     void (^acquireTokenSilentBlock)(void) = ^{
         NSDate *startTime = [NSDate date];
         BOOL isXpcPressureTest = [self xpcPressureTest];
-        [application acquireTokenSilentWithParameters:parameters completionBlock:^(MSALResult *result, NSError *error)
+        void (^resultCompletion)(MSALResult *, NSError *) = ^(MSALResult *result, NSError *error)
          {
             if (!isXpcPressureTest)
             {
@@ -594,7 +661,8 @@ static NSString * const defaultScope = @"User.Read";
                      [[NSNotificationCenter defaultCenter] postNotificationName:MSALTestAppCacheChangeNotification object:self];
                  });
             });
-         }];
+         };
+        [application acquireTokenSilentWithParameters:parameters completionBlock:resultCompletion];
     };
     
     if ([self xpcPressureTest])
@@ -696,7 +764,7 @@ static NSString * const defaultScope = @"User.Read";
                                                                                       webviewParameters:[self msalTestWebViewParameters]];
     parameters.loginHint = [self.loginHintTextField stringValue];
     parameters.account = settings.currentAccount;
-    parameters.authenticationScheme = [self authScheme];
+    parameters.authenticationScheme = isSSOSeedingCall ? [MSALAuthenticationSchemeBearer new] : [self authScheme];
     parameters.promptType = [self promptType];
     parameters.extraQueryParameters =[NSDictionary msidDictionaryFromWWWFormURLEncodedString:[self.extraQueryParamsTextField stringValue]];
     

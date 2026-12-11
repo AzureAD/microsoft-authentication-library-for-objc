@@ -48,6 +48,8 @@
 #import "MSALWebviewParameters.h"
 #import "MSALAuthenticationSchemePop.h"
 #import "MSALAuthenticationSchemeBearer.h"
+#import "MSALTestAppDPoPScheme.h"
+#import "MSALResult+Internal.h"
 #import "MSIDAssymetricKeyKeychainGenerator.h"
 #import "MSIDAssymetricKeyLookupAttributes.h"
 #import "MSIDConstants.h"
@@ -97,6 +99,7 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
 @property (weak, nonatomic) IBOutlet UISegmentedControl *authSchemeSegmentControl;
 @property (weak, nonatomic) IBOutlet UISegmentedControl *atsThreadStarvationSegment;
 @property (nonatomic) NSString *accountIdentifier;
+@property (nonatomic, weak) MSALTestAppDPoPScheme *displayedDPoPScheme;
 @end
 
 @implementation MSALTestAppAcquireTokenViewController
@@ -124,6 +127,7 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    [self.authSchemeSegmentControl insertSegmentWithTitle:@"DPoP" atIndex:2 animated:NO];
 
     WKWebViewConfiguration *defaultWKWebConfig = [MSALWebviewParameters defaultWKWebviewConfiguration];
     self.customWebview = [[WKWebView alloc] initWithFrame:self.wkWebViewContainer.frame configuration:defaultWKWebConfig];
@@ -237,14 +241,10 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
     MSALInteractiveTokenParameters *parameters = [[MSALInteractiveTokenParameters alloc] initWithScopes:isSSOSeedingCall ? [MSALTestAppSettings getScopes] : [settings.scopes allObjects]
                                                                                       webviewParameters:[self msalTestWebViewParameters]];
     
-    if (self.authSchemeSegmentControl.selectedSegmentIndex == 0 || isSSOSeedingCall)
+    parameters.authenticationScheme = isSSOSeedingCall ? [MSALAuthenticationSchemeBearer new] : [self authScheme];
+    if (!parameters.authenticationScheme)
     {
-        parameters.authenticationScheme = [MSALAuthenticationSchemeBearer new];
-    }
-    else
-    {
-        NSURL *requestUrl = [NSURL URLWithString:@"https://signedhttprequest.azurewebsites.net/api/validateSHR"];
-        parameters.authenticationScheme = [[MSALAuthenticationSchemePop alloc] initWithHttpMethod:MSALHttpMethodPOST requestUrl:requestUrl nonce:nil additionalParameters:nil];
+        return nil;
     }
     
     parameters.loginHint = self.loginHintTextField.text;
@@ -261,6 +261,26 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
     }
     
     return parameters;
+}
+
+- (id<MSALAuthenticationSchemeProtocol>)authScheme
+{
+    if (self.authSchemeSegmentControl.selectedSegmentIndex == 2)
+    {
+        NSError *error = nil;
+        MSALTestAppDPoPScheme *scheme = [MSALTestAppDPoPScheme schemeWithProfile:[MSALTestAppSettings currentProfile] error:&error];
+        if (!scheme)
+        {
+            self.resultTextView.text = error.localizedDescription;
+        }
+        return scheme;
+    }
+    if (self.authSchemeSegmentControl.selectedSegmentIndex == 0)
+    {
+        return [MSALAuthenticationSchemeBearer new];
+    }
+    NSURL *url = [NSURL URLWithString:@"https://signedhttprequest.azurewebsites.net/api/validateSHR"];
+    return [[MSALAuthenticationSchemePop alloc] initWithHttpMethod:MSALHttpMethodPOST requestUrl:url nonce:nil additionalParameters:nil];
 }
 
 - (MSALWebviewParameters *)msalTestWebViewParameters
@@ -397,6 +417,11 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
     }
     
     MSALInteractiveTokenParameters *params = [self tokenParams:NO];
+    if (!params)
+    {
+        [self hideCustomeWebViewIfNeed];
+        return;
+    }
     MSIDExecutionFlowRegister(params.correlationId);
     __block BOOL fBlockHit = NO;
     void (^completionBlock)(MSALResult *result, NSError *error) = ^(MSALResult *result, NSError *error) {
@@ -472,14 +497,10 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
     __auto_type account = settings.currentAccount;
     MSALSilentTokenParameters *parameters = [[MSALSilentTokenParameters alloc] initWithScopes:scopes account:account];
     
-    if (self.authSchemeSegmentControl.selectedSegmentIndex == 0)
+    parameters.authenticationScheme = [self authScheme];
+    if (!parameters.authenticationScheme)
     {
-        parameters.authenticationScheme = [MSALAuthenticationSchemeBearer new];
-    }
-    else
-    {
-        NSURL *requestUrl = [NSURL URLWithString:@"https://signedhttprequest.azurewebsites.net/api/validateSHR"];
-        parameters.authenticationScheme = [[MSALAuthenticationSchemePop alloc] initWithHttpMethod:MSALHttpMethodPOST requestUrl:requestUrl nonce:nil additionalParameters:nil];
+        return;
     }
     
     if (self.claimsSegmentedControl.selectedSegmentIndex == 1)
@@ -493,7 +514,7 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
     MSIDExecutionFlowRegister(correlationId);
     __block BOOL fBlockHit = NO;
     self.acquireSilentButton.enabled = NO;
-    [application acquireTokenSilentWithParameters:parameters completionBlock:^(MSALResult *result, NSError *error)
+    void (^completionBlock)(MSALResult *, NSError *) = ^(MSALResult *result, NSError *error)
     {
         if (fBlockHit)
         {
@@ -516,7 +537,8 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
                 [[NSNotificationCenter defaultCenter] postNotificationName:MSALTestAppCacheChangeNotification object:self];
             });
         });
-    }];
+    };
+    [application acquireTokenSilentWithParameters:parameters completionBlock:completionBlock];
 }
 
 - (IBAction)onClearCacheButtonTapped:(id)sender
@@ -725,17 +747,56 @@ static void sharedModeAccountChangedCallback(__unused CFNotificationCenterRef ce
 
 - (void)updateResultViewError:(NSError *)error executionFlow:(NSString *)executionFlow
 {
+    self.displayedDPoPScheme = nil;
     NSString *resultText = [NSString stringWithFormat:@"%@\n executionFlow: %@", error, executionFlow];
     [self.resultTextView setText:resultText];
 }
 
 - (void)updateResultView:(MSALResult *)result executionFlow:(NSString *)executionFlow
 {
+    MSALTestAppDPoPScheme *scheme = [result.authScheme isKindOfClass:MSALTestAppDPoPScheme.class]
+        ? (MSALTestAppDPoPScheme *)result.authScheme : nil;
+    self.displayedDPoPScheme = scheme;
     NSString *resultText = [NSString stringWithFormat:@"{\n\taccessToken = %@\n\texpiresOn = %@\n\ttenantId = %@\n\tuser = %@\n\tscopes = %@\n\tauthority = %@\n\tcorrelationId = %@\n} executionFlow: %@",
                             [result.accessToken msidTokenHash], result.expiresOn, result.tenantProfile.tenantId, result.account, result.scopes, result.authority,result.correlationId, executionFlow];
-    
+
     [self.resultTextView setText:resultText];
-   
+    if (scheme)
+    {
+        if (!scheme.resourceValidationEnabled)
+        {
+            return;
+        }
+        __weak typeof(self) weakSelf = self;
+        void (^displayValidation)(NSString *) = ^(NSString *message)
+        {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf || strongSelf.displayedDPoPScheme != scheme ||
+                    ![strongSelf.resultTextView.text isEqualToString:resultText])
+                {
+                    return;
+                }
+                strongSelf.resultTextView.text = [strongSelf.resultTextView.text stringByAppendingFormat:@"\n%@", message];
+            });
+        };
+        if (scheme.bindingValidationEnabled)
+        {
+            [scheme validateResourceBindingWithCompletion:^(NSArray<MSALTestAppDPoPResourceResult *> *results)
+            {
+                displayValidation([MSALTestAppDPoPScheme bindingSummaryForResults:results]);
+            }];
+        }
+        else
+        {
+            [scheme validateResourceWithCompletion:^(NSInteger status, NSError *error)
+            {
+                NSString *message = error ? @"DPoP resource validation failed/inconclusive." :
+                    [NSString stringWithFormat:@"DPoP resource HTTP status: %ld", (long)status];
+                displayValidation(message);
+            }];
+        }
+    }
 }
 
 - (MSALPromptType)promptTypeValue

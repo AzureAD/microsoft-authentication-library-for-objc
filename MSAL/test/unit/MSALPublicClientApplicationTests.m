@@ -85,7 +85,9 @@
 #import "MSALWPJMetaData+Internal.h"
 #import "MSIDDeviceInfo.h"
 #import "MSALTestCacheTokenResponse.h"
+#import "MSALAuthenticationSchemeBearer.h"
 #import "MSALAuthenticationSchemePop.h"
+#import "MSALAuthenticationSchemeProtocolInternal.h"
 #import "MSALWipeCacheForAllAccountsConfig.h"
 #import "MSIDWorkPlaceJoinConstants.h"
 #import "MSIDWorkPlaceJoinUtilBase.h"
@@ -4814,6 +4816,166 @@
     self.capturedInteractiveParameters = parameters;
     [self captureAndReverseParametersIfNeeded:parameters];
     return self.controllerToReturn;
+}
+
+@end
+
+@interface MSALFailedNativeAuthenticationScheme : MSALAuthenticationSchemeBearer
+
+@property (nonatomic) MSALAuthScheme schemeToReturn;
+@property (nonatomic) NSUInteger nativeConstructionCallCount;
+
+@end
+
+@implementation MSALFailedNativeAuthenticationScheme
+
+- (MSALAuthScheme)scheme
+{
+    return self.schemeToReturn;
+}
+
+- (NSString *)authenticationScheme
+{
+    switch (self.scheme)
+    {
+        case MSALAuthSchemeDPoP:
+            return @"DPoP";
+        case MSALAuthSchemePop:
+            return @"Pop";
+        default:
+            return @"Bearer";
+    }
+}
+
+- (nullable MSIDAuthenticationScheme *)createMSIDAuthenticationSchemeWithParams:(nullable NSDictionary *)params
+{
+    (void)params;
+    self.nativeConstructionCallCount += 1;
+    return nil;
+}
+
+@end
+
+@interface MSALAuthenticationSchemeTestApplication : MSALPublicClientApplication
+@end
+
+@implementation MSALAuthenticationSchemeTestApplication
+
+- (nullable MSIDDevicePopManager *)popManagerForAuthenticationScheme:(nullable id<MSALAuthenticationSchemeProtocol>)authenticationScheme
+{
+    (void)authenticationScheme;
+    return nil;
+}
+
+@end
+
+@interface MSALPublicClientApplicationAuthenticationSchemeTests : MSALTestCase
+
+@property (nonatomic) MSALBrokeredAvailability previousBrokerAvailability;
+
+@end
+
+@implementation MSALPublicClientApplicationAuthenticationSchemeTests
+
+- (void)setUp
+{
+    [super setUp];
+    [MSIDTestBundle overrideBundleId:UNIT_TEST_DEFAULT_BUNDLE_ID];
+    [MSIDTestBundle overrideObject:@[@{@"CFBundleURLSchemes" : @[UNIT_TEST_DEFAULT_REDIRECT_SCHEME]}]
+                           forKey:@"CFBundleURLTypes"];
+    self.previousBrokerAvailability = MSALGlobalConfig.brokerAvailability;
+    MSALGlobalConfig.brokerAvailability = MSALBrokeredAvailabilityNone;
+}
+
+- (void)tearDown
+{
+    MSALGlobalConfig.brokerAvailability = self.previousBrokerAvailability;
+    [super tearDown];
+}
+
+- (void)assertFailedNativeScheme:(MSALAuthScheme)schemeType interactive:(BOOL)interactive
+{
+    MSALPublicClientApplicationConfig *config = [[MSALPublicClientApplicationConfig alloc] initWithClientId:UNIT_TEST_CLIENT_ID
+                                                                                              redirectUri:UNIT_TEST_DEFAULT_REDIRECT_URI
+                                                                                                authority:nil];
+    NSError *error = nil;
+    MSALPublicClientApplication *application = [MSALAuthenticationSchemeTestApplication applicationWithConfiguration:config
+                                                                                              tokenCacheDataSource:[MSIDTestCacheDataSource new]
+                                                                                                             error:&error];
+    XCTAssertNotNil(application);
+    XCTAssertNil(error);
+    MSALTestRequestControllerFactory *controllerFactory = [MSALTestRequestControllerFactory new];
+    application.requestControllerFactory = controllerFactory;
+
+    MSALTokenParameters *parameters = nil;
+    if (interactive)
+    {
+        MSALWebviewParameters *webviewParameters = [[MSALWebviewParameters alloc] initWithAuthPresentationViewController:[self.class sharedViewControllerStub]];
+        parameters = [[MSALInteractiveTokenParameters alloc] initWithScopes:@[@"User.Read"] webviewParameters:webviewParameters];
+    }
+    else
+    {
+        MSALAccountId *accountId = [[MSALAccountId alloc] initWithAccountIdentifier:@"uid.utid" objectId:@"uid" tenantId:@"utid"];
+        MSALAccount *account = [[MSALAccount alloc] initWithUsername:@"user@contoso.com"
+                                                    homeAccountId:accountId
+                                                      environment:@"login.microsoftonline.com"
+                                                   tenantProfiles:nil];
+        parameters = [[MSALSilentTokenParameters alloc] initWithScopes:@[@"User.Read"] account:account];
+    }
+
+    MSALFailedNativeAuthenticationScheme *scheme = [MSALFailedNativeAuthenticationScheme new];
+    scheme.schemeToReturn = schemeType;
+    parameters.authenticationScheme = scheme;
+    dispatch_queue_t queue = dispatch_queue_create("com.microsoft.msal.invalid-scheme-test", DISPATCH_QUEUE_SERIAL);
+    static char completionQueueKey;
+    dispatch_queue_set_specific(queue, &completionQueueKey, (__bridge void *)queue, NULL);
+    parameters.completionBlockQueue = queue;
+
+    XCTestExpectation *expectation = [self expectationWithDescription:@"Invalid native scheme completes once on the requested queue"];
+    expectation.assertForOverFulfill = YES;
+    __block NSUInteger completionCount = 0;
+    MSALCompletionBlock completion = ^(MSALResult *result, NSError *completionError)
+    {
+        completionCount += 1;
+        XCTAssertEqual(dispatch_get_specific(&completionQueueKey), (__bridge void *)queue);
+        XCTAssertNil(result);
+        XCTAssertEqualObjects(completionError.domain, MSALErrorDomain);
+        XCTAssertEqual(completionError.code, MSALErrorInternal);
+        XCTAssertEqual([completionError.userInfo[MSALInternalErrorCodeKey] integerValue], MSALInternalErrorUnexpected);
+        [expectation fulfill];
+    };
+
+    if (interactive)
+    {
+        [application acquireTokenWithParameters:(MSALInteractiveTokenParameters *)parameters completionBlock:completion];
+    }
+    else
+    {
+        [application acquireTokenSilentWithParameters:(MSALSilentTokenParameters *)parameters completionBlock:completion];
+    }
+
+    [self waitForExpectations:@[expectation] timeout:5];
+    XCTAssertEqual(completionCount, 1U);
+    XCTAssertEqual(scheme.nativeConstructionCallCount, 1U);
+    XCTAssertEqual(controllerFactory.silentControllerCallCount, 0U);
+    XCTAssertEqual(controllerFactory.interactiveControllerCallCount, 0U);
+    XCTAssertEqual(controllerFactory.controllerToReturn.acquireTokenCallCount, 0U);
+}
+
+- (void)testAcquireTokenSilent_whenNativeSchemeConstructionFails_shouldRejectBeforeCreatingController
+{
+    for (NSNumber *scheme in @[@(MSALAuthSchemeDPoP), @(MSALAuthSchemeBearer), @(MSALAuthSchemePop)])
+    {
+        [self assertFailedNativeScheme:scheme.integerValue interactive:NO];
+    }
+}
+
+- (void)testAcquireTokenInteractive_whenNativeSchemeConstructionFails_shouldRejectBeforeCreatingController
+{
+    for (NSNumber *scheme in @[@(MSALAuthSchemeDPoP), @(MSALAuthSchemeBearer), @(MSALAuthSchemePop)])
+    {
+        [self assertFailedNativeScheme:scheme.integerValue interactive:YES];
+    }
 }
 
 @end
