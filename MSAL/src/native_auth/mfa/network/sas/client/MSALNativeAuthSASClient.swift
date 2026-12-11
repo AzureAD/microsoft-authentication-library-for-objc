@@ -58,14 +58,6 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// - Throws: Malformed SAS content, an untrusted endpoint, or an unavailable implementation.
     func notification(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASNotification?
 
-    /// Validates a V2 callback against the account snapshot captured before Start.
-    /// Requires V2 identification, tenant equality, a counter, and an exact routing tuple (absent fields compare as empty).
-    /// - Throws: `unexpectedNotification` without consuming the pending attempt when the callback does not match.
-    func validateTokenChangeNotification(
-        _ notification: MSALNativeAuthSASValidationNotification,
-        for account: MSALNativeAuthMFAAccountRecord
-    ) throws
-
     /// Resolves the validated destination for a new operation, using this protocol's discovery/cache policy.
     /// The caller retains the returned route for the operation; later resolution must not redirect active work.
     /// - Throws: Invalid or untrusted routing information, cancellation, or discovery failures.
@@ -250,13 +242,6 @@ internal extension MSALNativeAuthSASClient {
     ) throws -> MSALNativeAuthSASAuthenticationResult? {
         // Clients opt into enhanced pushes only when they can preserve their decision binding.
         return nil
-    }
-
-    func validateTokenChangeNotification(
-        _ notification: MSALNativeAuthSASValidationNotification,
-        for account: MSALNativeAuthMFAAccountRecord
-    ) throws {
-        try notification.validateTokenChange(for: account)
     }
 }
 
