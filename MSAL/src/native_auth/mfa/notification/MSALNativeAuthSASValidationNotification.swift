@@ -34,7 +34,7 @@ import Foundation
 internal struct MSALNativeAuthSASValidationNotification: Sendable {
     /// Notification identifier used to retrieve enrollment validation.
     let guid: String
-    /// Callback destination subject to client trust checks and manager routing checks.
+    /// Trusted callback destination, matched against the account or captured Start host for token changes.
     let endpoint: URL
     /// Protocol-identified scenario. An absent scenario can identify enrollment, but never a V2 token change.
     let scenario: MSALNativeAuthSASValidationScenario?
@@ -54,7 +54,7 @@ internal struct MSALNativeAuthSASValidationNotification: Sendable {
     }
 
     /// Checks the captured account context without treating local attempt IDs as server correlation.
-    func validateTokenChange(for account: MSALNativeAuthMFAAccountRecord) throws {
+    func validateTokenChange(for account: MSALNativeAuthMFAAccountRecord, startEndpoint: URL? = nil) throws {
         guard scenario == .tokenChange, counter != nil, let tenantId, Self.matchesTenant(tenantId, account.tenantId) else {
             throw MSALNativeAuthMFAError.Reason.unexpectedNotification
         }
@@ -67,6 +67,10 @@ internal struct MSALNativeAuthSASValidationNotification: Sendable {
             (received ?? "") == expected
         }) else {
             throw MSALNativeAuthMFAError.Reason.unexpectedNotification
+        }
+        guard let callbackHost = endpoint.host?.lowercased(),
+              callbackHost == account.endpoint.host?.lowercased() || callbackHost == startEndpoint?.host?.lowercased() else {
+            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
     }
 }

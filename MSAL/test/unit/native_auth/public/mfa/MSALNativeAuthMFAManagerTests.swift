@@ -6083,7 +6083,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     func testLegacyNotification_whenScenarioMissingOrEmpty_shouldRequireV2MarkerForTokenChange() throws {
-        let account = try XCTUnwrap(self.account)
+        let account = try legacyValidationAccount()
         let scenarios: [String?] = [nil, ""]
         let markers: [String?] = [nil, "", "V1", "unknown", "V2", "v2", "v2 "]
         for scenario in scenarios {
@@ -6128,7 +6128,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     func testValidationNotification_whenTenantUUIDCasingDiffers_shouldStillRequireSameTenantAndCounter() throws {
-        let account = try XCTUnwrap(self.account)
+        let account = try legacyValidationAccount()
         var payload = try legacyValidationPayload()
         payload["tenantId"] = account.tenantId.uppercased()
         XCTAssertNoThrow(try legacyValidation(payload).validateTokenChange(for: account))
@@ -6145,7 +6145,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     func testLegacyNotification_whenRoutingPresent_shouldRequireExactCapturedTuple() throws {
-        var account = try XCTUnwrap(self.account)
+        var account = try legacyValidationAccount()
         account.replicationScope = "scope"
         account.routingHint = "route"
         account.countryCode = "US"
@@ -6176,7 +6176,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     func testLegacyNotification_whenCapturedRoutingEmpty_shouldAcceptOnlyOmittedOrEmptyRouting() throws {
-        let account = try XCTUnwrap(self.account)
+        let account = try legacyValidationAccount()
         let payload = try legacyValidationPayload()
         XCTAssertNoThrow(try legacyValidation(payload).validateTokenChange(for: account))
         for key in ["replicationScope", "routingHint", "countryCode"] {
@@ -6192,7 +6192,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     func testLegacyNotification_whenTokenChangeMetadataInvalid_shouldRejectValidation() throws {
-        let account = try XCTUnwrap(self.account)
+        let account = try legacyValidationAccount()
         let invalidFields: [(String, String?)] = [
             ("tenantId", nil), ("tenantId", "different-tenant"),
             ("oathCounter", nil), ("oathCounter", "invalid"), ("oathCounter", "-1"),
@@ -6208,10 +6208,16 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    private func legacyValidationAccount() throws -> MSALNativeAuthMFAAccountRecord {
+        var account = try XCTUnwrap(self.account)
+        account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        return account
+    }
+
     private func legacyValidationPayload() throws -> [AnyHashable: Any] {
-        let account = try XCTUnwrap(self.account)
+        let account = try legacyValidationAccount()
         return [
-            "type": "validate", "guid": guid, "url": "https://sas.microsoft.com/pad",
+            "type": "validate", "guid": guid, "url": account.endpoint.absoluteString,
             "validationScenario": "DeviceTokenChangeV2", "oathCounter": "7", "tenantId": account.tenantId
         ]
     }

@@ -857,12 +857,7 @@ public actor MSALNativeAuthMFAManager {
             guard let account = pendingValidation.account else {
                 throw Failure.unexpectedNotification
             }
-            try validationNotification.validateTokenChange(for: account)
-            guard let callbackHost = validationEndpoint.host?.lowercased(),
-                  callbackHost == account.endpoint.host?.lowercased()
-                    || callbackHost == pendingValidation.requestEndpoint?.host?.lowercased() else {
-                throw Failure.untrustedEndpoint
-            }
+            try validationNotification.validateTokenChange(for: account, startEndpoint: pendingValidation.requestEndpoint)
         }
 
         guard !pendingValidation.isProcessingNotification else {
