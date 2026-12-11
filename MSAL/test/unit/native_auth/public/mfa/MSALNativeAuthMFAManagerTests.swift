@@ -115,7 +115,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         )
         defer { request.sessionManager.session.finishTasksAndInvalidate() }
 
-        let configuration = request.sessionManager.session.configuration
+        let configuration = request.sessionManager.configuration
         let defaults = URLSessionConfiguration.ephemeral
         XCTAssertEqual(request.retryCounter, MSALGlobalConfig.httpConfig.retryCount)
         XCTAssertEqual(request.requestTimeoutInterval, MSALGlobalConfig.httpConfig.timeoutIntervalForRequest)
@@ -3615,17 +3615,70 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             let provider = try XCTUnwrap(self.provider)
             let registrationId = try XCTUnwrap(self.account).phoneAppDetailId
             let sut = try makeManager()
+            let requestCount = provider.state.snapshot.requests.count
 
             let error = await captureMFAOperationError {
                 try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
             }
 
             XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .httpFailure(statusCode: statusCode))
-            let tokenRequest = try XCTUnwrap(provider.state.snapshot.requests.first)
+            let requests = provider.state.snapshot.requests
+            XCTAssertEqual(requests.count, requestCount + 1)
+            let tokenRequest = try XCTUnwrap(requests.last)
             XCTAssertEqual((error as? MSALNativeAuthMFAError)?.correlationId, tokenRequest.correlationId)
             XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [registrationId])
             XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
             XCTAssertEqual(transport.sendCount.snapshot, 1)
+        }
+    }
+
+    func testDeleteAuthMethod_whenGraphTransportFails_shouldSanitizeErrorAndRetainRegistration() async throws {
+        let cases: [(String, URLError.Code, Failure)] = [
+            (NSURLErrorDomain, .timedOut, .transportTimedOut),
+            (NSURLErrorDomain, .cannotFindHost, .connectivityFailure),
+            (NSURLErrorDomain, .cannotConnectToHost, .connectivityFailure),
+            (NSURLErrorDomain, .dnsLookupFailed, .connectivityFailure),
+            (NSURLErrorDomain, .networkConnectionLost, .connectivityFailure),
+            (NSURLErrorDomain, .notConnectedToInternet, .connectivityFailure),
+            (NSURLErrorDomain, .cancelled, .transportFailure),
+            (NSURLErrorDomain, .badServerResponse, .transportFailure),
+            ("test.unknown-domain", .timedOut, .transportFailure)
+        ]
+        let sensitiveMarker = "private-transport-marker"
+        let storage = try XCTUnwrap(self.storage)
+        let provider = try XCTUnwrap(self.provider)
+        let registrationId = try XCTUnwrap(self.account).phoneAppDetailId
+
+        for (domain, code, expectedReason) in cases {
+            let transportError = NSError(domain: domain, code: code.rawValue, userInfo: [
+                NSLocalizedDescriptionKey: sensitiveMarker,
+                NSURLErrorFailingURLStringErrorKey: "https://example.invalid/\(sensitiveMarker)",
+                NSUnderlyingErrorKey: NSError(domain: sensitiveMarker, code: code.rawValue)
+            ])
+            for bypassErrorHandler in [false, true] {
+                let transport = try configureSerializedGraph(
+                    statusCode: 204,
+                    cancellationOrder: .none,
+                    transportError: transportError,
+                    bypassErrorHandler: bypassErrorHandler
+                )
+                let sut = try makeManager()
+                let error = await captureMFAOperationError {
+                    try await sut.deleteAuthMethod(registrationId: registrationId, tokenProvider: provider)
+                }
+
+                let failure = try XCTUnwrap(error as? MSALNativeAuthMFAError)
+                XCTAssertEqual(failure.reason, expectedReason)
+                XCTAssertTrue(failure.isGeneralError)
+                let userInfo = (failure as NSError).userInfo
+                XCTAssertNil(userInfo[NSUnderlyingErrorKey])
+                XCTAssertNil(userInfo[NSURLErrorFailingURLStringErrorKey])
+                XCTAssertFalse(String(describing: userInfo).contains(sensitiveMarker))
+                XCTAssertFalse(failure.localizedDescription.contains(sensitiveMarker))
+                XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [registrationId])
+                XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+                XCTAssertEqual(transport.sendCount.snapshot, 1)
+            }
         }
     }
 
@@ -4746,7 +4799,9 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
     private func configureSerializedGraph(
         statusCode: Int,
-        cancellationOrder: MSALNativeAuthMFAHttpCompletionMock.CancellationOrder
+        cancellationOrder: MSALNativeAuthMFAHttpCompletionMock.CancellationOrder,
+        transportError: NSError? = nil,
+        bypassErrorHandler: Bool = false
     ) throws -> MSALNativeAuthMFAHttpCompletionMock {
         var account = try XCTUnwrap(self.account)
         account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
@@ -4756,7 +4811,10 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         storage.state.withValue { $0.stored.accounts = [account] }
 
         let transport = MSALNativeAuthMFAHttpCompletionMock(
-            statusCode: statusCode, cancellationOrder: cancellationOrder
+            statusCode: statusCode,
+            cancellationOrder: cancellationOrder,
+            transportError: transportError,
+            bypassErrorHandler: bypassErrorHandler
         )
         let graph = try XCTUnwrap(self.graph)
         graph.state.withValue { $0.httpCompletion = transport }
