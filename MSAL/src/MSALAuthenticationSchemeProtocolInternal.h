@@ -42,6 +42,14 @@ NS_ASSUME_NONNULL_BEGIN
                                  popManager:(nullable MSIDDevicePopManager *)popManager
                                       error:(NSError **)error;
 
+// Return the scheme for this result (self if reusable) and write its client token,
+// or return nil with an error to reject the result. A nil accessToken indicates
+// no usable token was returned. Legacy PoP can return metadata with a signing error.
+- (nullable instancetype)prepareForResultWithAccessToken:(nullable MSIDAccessToken *)accessToken
+                                              popManager:(nullable MSIDDevicePopManager *)popManager
+                                           correlationId:(nullable NSUUID *)correlationId
+                                       clientAccessToken:(NSString * _Nullable * _Nonnull)clientAccessToken
+                                                   error:(NSError * _Nullable * _Nullable)error;
 
 @end
 

@@ -1,5 +1,6 @@
 #TBD
 
+* Use one internal result-preparation contract for all authentication schemes while keeping DPoP proof state isolated to each result.
 * Observe DPoP test-resource headers without buffering response bodies, retaining bounded retry and redirect handling.
 * Keep pending DPoP resource-validation results from appending to replaced test-app output.
 * Reject authentication-scheme construction failures consistently in silent and interactive token acquisition.

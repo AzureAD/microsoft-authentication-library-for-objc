@@ -45,6 +45,23 @@
 #import "MSALDevicePopManagerUtil.h"
 #import "NSString+MSIDExtensions.h"
 
+@interface MSALResultPreparingBearerScheme : MSALAuthenticationSchemeBearer
+@end
+
+@implementation MSALResultPreparingBearerScheme
+
+- (instancetype)prepareForResultWithAccessToken:(nullable MSIDAccessToken *)accessToken
+                                     popManager:(nullable MSIDDevicePopManager *)popManager
+                                  correlationId:(nullable __unused NSUUID *)correlationId
+                              clientAccessToken:(NSString * _Nullable * _Nonnull)clientAccessToken
+                                          error:(NSError * _Nullable * _Nullable)error
+{
+    *clientAccessToken = accessToken ? [self getClientAccessToken:accessToken popManager:popManager error:error] : @"";
+    return [self.class new];
+}
+
+@end
+
 @interface MSALResultTests : MSALTestCase
 
 @end
@@ -263,6 +280,45 @@
     XCTAssertEqualObjects(result.authorizationHeader, @"");
     XCTAssertNotNil(result);
     XCTAssertNil(error);
+}
+
+- (void)testMSALResultWithTokenResult_whenSchemePreparesIndependentState_shouldUsePreparedScheme
+{
+    MSALAADAuthority *authority = [[MSALAADAuthority alloc] initWithURL:[NSURL URLWithString:@"https://login.microsoftonline.com/tenant_id"] error:nil];
+    MSIDTokenResult *tokenResult = [MSIDTokenResult new];
+    tokenResult.rawIdToken = @"eyJhbGciOiJub25lIn0.eyJ0aWQiOiJ0ZW5hbnRfaWQifQ.";
+    tokenResult.accessToken = [MSIDAccessToken new];
+    tokenResult.accessToken.accessToken = @"opaque-test-token";
+    MSALResultPreparingBearerScheme *requestScheme = [MSALResultPreparingBearerScheme new];
+
+    NSError *error = nil;
+    MSALResult *result = [MSALResult resultWithMSIDTokenResult:tokenResult authority:authority authScheme:requestScheme popManager:nil error:&error];
+
+    XCTAssertNotNil(result);
+    XCTAssertNil(error);
+    XCTAssertTrue([result.authScheme isKindOfClass:MSALResultPreparingBearerScheme.class]);
+    XCTAssertNotEqual(result.authScheme, requestScheme);
+    XCTAssertEqualObjects(result.authorizationHeader, @"Bearer opaque-test-token");
+}
+
+- (void)testMSALResultWithTokenResult_whenPopSigningFails_shouldPreserveResultMetadataAndError
+{
+    MSALAADAuthority *authority = [[MSALAADAuthority alloc] initWithURL:[NSURL URLWithString:@"https://login.microsoftonline.com/tenant_id"] error:nil];
+    MSIDTokenResult *tokenResult = [MSIDTokenResult new];
+    tokenResult.rawIdToken = @"eyJhbGciOiJub25lIn0.eyJ0aWQiOiJ0ZW5hbnRfaWQifQ.";
+    tokenResult.accessToken = [MSIDAccessToken new];
+    tokenResult.accessToken.accessToken = @"opaque-test-token";
+    MSALAuthenticationSchemePop *scheme = [self generateAuthSchemePopInstance];
+
+    NSError *error = nil;
+    MSALResult *result = [MSALResult resultWithMSIDTokenResult:tokenResult authority:authority authScheme:scheme popManager:nil error:&error];
+
+    XCTAssertNotNil(result);
+    XCTAssertEqualObjects(result.idToken, tokenResult.rawIdToken);
+    XCTAssertNil(result.accessToken);
+    XCTAssertEqualObjects(result.authorizationHeader, @"");
+    XCTAssertEqualObjects(error.domain, MSIDErrorDomain);
+    XCTAssertEqual(error.code, MSIDErrorInternal);
 }
 
 - (MSALAuthenticationSchemePop *) generateAuthSchemePopInstance

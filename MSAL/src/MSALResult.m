@@ -139,49 +139,38 @@
         account.accountClaims = claims.jsonDictionary;
     }
     
-    NSString *resultAccessToken = @"";
-    NSArray *resultScopes = @[];
-    BOOL isDPoP = authScheme.scheme == MSALAuthSchemeDPoP;
-    if (isDPoP)
+    MSIDAccessToken *accessToken = tokenResult.accessToken;
+    if ([NSString msidIsStringNilOrBlank:accessToken.accessToken])
     {
-        if (![authScheme conformsToProtocol:@protocol(NSCopying)])
-        {
-            MSIDFillAndLogError(error, MSIDErrorInvalidInternalParameter, @"DPoP results require a per-result authentication scheme.", tokenResult.correlationId);
-            return nil;
-        }
-        authScheme = [(id<NSCopying>)authScheme copyWithZone:nil];
+        accessToken = nil;
     }
-    
-    NSError * __autoreleasing projectionError = nil;
-    if (![NSString msidIsStringNilOrBlank:tokenResult.accessToken.accessToken])
+    else
     {
         MSID_LOG_WITH_CTX(MSIDLogLevelInfo, nil, @"Parsing result access token");
-        resultAccessToken = [authScheme getClientAccessToken:tokenResult.accessToken
-                                                 popManager:popManager
-                                                      error:isDPoP ? &projectionError : error];
-        resultScopes = [tokenResult.accessToken.scopes array];
     }
-    else if (!isDPoP)
+
+    // Error conversion can also project metadata without a request scheme.
+    NSString *resultAccessToken = accessToken ? nil : @"";
+    id<MSALAuthenticationSchemeProtocol, MSALAuthenticationSchemeProtocolInternal> resultScheme = authScheme;
+    if (authScheme)
+    {
+        resultScheme = [authScheme prepareForResultWithAccessToken:accessToken
+                                                        popManager:popManager
+                                                     correlationId:tokenResult.correlationId
+                                                 clientAccessToken:&resultAccessToken
+                                                             error:error];
+        if (!resultScheme)
+        {
+            return nil;
+        }
+    }
+
+    if (!accessToken)
     {
         MSID_LOG_WITH_CTX(MSIDLogLevelInfo, nil, @"Access token missing in token result. Continuing without it");
     }
 
-    if (isDPoP && [NSString msidIsStringNilOrBlank:resultAccessToken])
-    {
-        if (projectionError)
-        {
-            if (error)
-            {
-                *error = projectionError;
-            }
-        }
-        else
-        {
-            MSIDFillAndLogError(error, MSIDErrorServerInvalidResponse, @"Caller-key DPoP result has no valid access token.", tokenResult.correlationId);
-        }
-        return nil;
-    }
-        
+    NSArray *resultScopes = accessToken ? [accessToken.scopes array] : @[];
     return [self resultWithAccessToken:resultAccessToken
                           refreshToken:tokenResult.refreshToken.refreshToken
                              expiresOn:tokenResult.accessToken.expiresOn
@@ -192,7 +181,7 @@
                                 scopes:resultScopes
                              authority:authority
                          correlationId:tokenResult.correlationId
-                            authScheme:authScheme];
+                            authScheme:resultScheme];
 }
 
 @end

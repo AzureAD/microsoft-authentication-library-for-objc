@@ -194,45 +194,80 @@
     return MSID_OAUTH2_DPOP;
 }
 
-- (NSDictionary *)getSchemeParameters:(MSIDDevicePopManager *)popManager
+- (nullable MSIDAssymetricKeyPair *)resolvedCallerKeyPairWithPopManager:(nullable MSIDDevicePopManager *)popManager
 {
     @synchronized(self)
     {
         self.keyPair = self.keyPair ?: popManager.keyPair;
+        return self.keyPair;
     }
-    NSData *publicData = [self.keyPair.stkJwk dataUsingEncoding:NSUTF8StringEncoding];
+}
+
+- (NSDictionary *)getSchemeParameters:(MSIDDevicePopManager *)popManager
+{
+    MSIDAssymetricKeyPair *keyPair = [self resolvedCallerKeyPairWithPopManager:popManager];
+    NSData *publicData = [keyPair.stkJwk dataUsingEncoding:NSUTF8StringEncoding];
     NSDictionary *jwk = publicData ? [NSJSONSerialization JSONObjectWithData:publicData options:0 error:nil] : nil;
-    if (![jwk[@"kty"] isEqualToString:@"RSA"] || !self.keyPair.kid.length ||
-        !self.keyPair.publicKeyRef || SecKeyGetBlockSize(self.keyPair.publicKeyRef) < 256)
+    if (![jwk[@"kty"] isEqualToString:@"RSA"] || !keyPair.kid.length ||
+        !keyPair.publicKeyRef || SecKeyGetBlockSize(keyPair.publicKeyRef) < 256)
     {
         MSID_LOG_WITH_CTX(MSIDLogLevelError, nil, @"The DPoP validation client requires an available caller-owned RSA key.");
         return nil;
     }
-    NSData *confirmation = [NSJSONSerialization dataWithJSONObject:@{@"kid": self.keyPair.kid, @"xms_ksl": @"sw"}
+    NSData *confirmation = [NSJSONSerialization dataWithJSONObject:@{@"kid": keyPair.kid, @"xms_ksl": @"sw"}
                                                           options:0 error:nil];
     return @{MSID_OAUTH2_TOKEN_TYPE: MSID_OAUTH2_DPOP,
              MSID_OAUTH2_REQUEST_CONFIRMATION: [confirmation msidBase64UrlEncodedString]};
 }
 
-- (id)copyWithZone:(NSZone *)zone
-{
-    MSALTestAppDPoPScheme *copy = [[self.class allocWithZone:zone] initWithRequestURL:self.requestURL
-                                                                       httpMethod:self.httpMethod
-                                                                          keyPair:self.keyPair
-                                                        resourceValidationEnabled:self.resourceValidationEnabled
-                                                                            error:nil];
-    copy.proofSigningKeyPair = self.proofSigningKeyPair;
-    copy.authorizationHeaders = self.authorizationHeaders;
-    copy.proofUsed = self.proofUsed;
-    copy.bindingValidationEnabled = self.bindingValidationEnabled;
-    copy.resourceAccessToken = self.resourceAccessToken;
-    copy.resourceProofSigningKeyPair = self.resourceProofSigningKeyPair;
-    return copy;
-}
-
 - (MSIDAuthenticationScheme *)createMSIDAuthenticationSchemeWithParams:(NSDictionary *)parameters
 {
     return [[MSIDAuthenticationSchemeDPoP alloc] initWithSchemeParameters:parameters];
+}
+
+- (nullable instancetype)prepareForResultWithAccessToken:(nullable MSIDAccessToken *)accessToken
+                                              popManager:(nullable MSIDDevicePopManager *)popManager
+                                           correlationId:(nullable NSUUID *)correlationId
+                                       clientAccessToken:(NSString * _Nullable * _Nonnull)clientAccessToken
+                                                   error:(NSError * _Nullable * _Nullable)error
+{
+    if (!accessToken)
+    {
+        MSIDFillAndLogError(error, MSIDErrorServerInvalidResponse, @"Caller-key DPoP result has no valid access token.", correlationId);
+        return nil;
+    }
+
+    MSALTestAppDPoPScheme *resultScheme = [[self.class alloc] initWithRequestURL:self.requestURL
+                                                                  httpMethod:self.httpMethod
+                                                                     keyPair:[self resolvedCallerKeyPairWithPopManager:popManager]
+                                                   resourceValidationEnabled:self.resourceValidationEnabled
+                                                                       error:error];
+    if (!resultScheme)
+    {
+        return nil;
+    }
+    resultScheme.proofSigningKeyPair = self.proofSigningKeyPair;
+    resultScheme.bindingValidationEnabled = self.bindingValidationEnabled;
+
+    NSError *projectionError = nil;
+    NSString *projectedAccessToken = [resultScheme getClientAccessToken:accessToken popManager:nil error:&projectionError];
+    if ([NSString msidIsStringNilOrBlank:projectedAccessToken])
+    {
+        if (projectionError)
+        {
+            if (error)
+            {
+                *error = projectionError;
+            }
+        }
+        else
+        {
+            MSIDFillAndLogError(error, MSIDErrorServerInvalidResponse, @"Caller-key DPoP result has no valid access token.", correlationId);
+        }
+        return nil;
+    }
+    *clientAccessToken = projectedAccessToken;
+    return resultScheme;
 }
 
 - (NSString *)getClientAccessToken:(MSIDAccessToken *)accessToken
