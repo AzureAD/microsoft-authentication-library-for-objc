@@ -32,6 +32,14 @@ import Foundation
 internal final class MSALNativeAuthMFAGraphDeletionOperation {
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
+    private static let supportedHostSuffixes = [".microsoft.com", ".phonefactor.net"]
+    private static let authorityBaseURL = "https://login.microsoftonline.com/"
+    private static let deletionPermission = "UserAuthenticationMethod.ReadWrite"
+    private static let deletionScope = "https://graph.microsoft.com/\(deletionPermission)"
+    private static let mfaClaimsRequestJSON = #"{"access_token":{"amr":{"essential":true,"values":["ngcmfa"]}}}"#
+    private static let httpsScheme = "https"
+    private static let bearerScheme = "Bearer"
+
     typealias Submit = (_ accessToken: String, _ isolation: isolated (any Actor)?) async throws -> Void
 
     let tokenParameters: MSALTokenProviderParameters
@@ -61,19 +69,19 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
 
     static func tokenParameters(for account: MSALNativeAuthMFAAccountRecord, correlationId: UUID) throws -> MSALTokenProviderParameters {
         guard let host = account.endpoint.host?.lowercased(),
-              host.hasSuffix(".microsoft.com") || host.hasSuffix(".phonefactor.net") else {
+              supportedHostSuffixes.contains(where: host.hasSuffix) else {
             throw Failure.unsupportedDeletionCloud
         }
 
         guard UUID(uuidString: account.tenantId) != nil,
-              let authority = URL(string: "https://login.microsoftonline.com/" + account.tenantId) else {
+              let authority = URL(string: authorityBaseURL + account.tenantId) else {
             throw Failure.invalidResponse
         }
 
         return MSALTokenProviderParameters(
             authorityURL: authority,
-            scopes: ["https://graph.microsoft.com/UserAuthenticationMethod.ReadWrite"],
-            claimsRequestJSON: #"{"access_token":{"amr":{"essential":true,"values":["ngcmfa"]}}}"#,
+            scopes: [deletionScope],
+            claimsRequestJSON: mfaClaimsRequestJSON,
             tenantId: account.tenantId,
             objectId: account.objectId,
             loginHint: account.username,
@@ -111,7 +119,7 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
               let objectId = tokenParameters.objectId,
               result.tenantId.caseInsensitiveCompare(tenantId) == .orderedSame,
               result.objectId.caseInsensitiveCompare(objectId) == .orderedSame,
-              result.authorityURL.scheme == "https",
+              result.authorityURL.scheme == Self.httpsScheme,
               result.authorityURL.host == tokenParameters.authorityURL.host else {
             throw Failure.deletionAccountMismatch
         }
@@ -121,13 +129,13 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
               !result.accessToken.unicodeScalars.contains(where: { invalidTokenCharacters.contains($0) }),
               let expiresOn = result.expiresOn,
               expiresOn > Date(),
-              result.authenticationScheme.caseInsensitiveCompare("Bearer") == .orderedSame else {
+              result.authenticationScheme.caseInsensitiveCompare(Self.bearerScheme) == .orderedSame else {
             throw Failure.invalidDeletionToken
         }
 
         guard let requestedScope = tokenParameters.scopes.first,
               result.scopes.contains(where: { scope in
-                  scope.caseInsensitiveCompare("UserAuthenticationMethod.ReadWrite") == .orderedSame
+                  scope.caseInsensitiveCompare(Self.deletionPermission) == .orderedSame
                       || scope.caseInsensitiveCompare(requestedScope) == .orderedSame
               }) else {
             throw Failure.invalidDeletionToken

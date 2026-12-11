@@ -219,6 +219,7 @@ Reference example:
 Review the diff against these rules:
 
 - Use concrete names: call a `URLRequest` variable `urlRequest`, not `wire`. Use blank lines to separate URL construction, request setup, and configuration.
+- Use named constants instead of hardcoded literals throughout the codebase. Name each constant for what it means, not its literal value. Reuse a constant when the meaning is the same; otherwise keep it local to its owner.
 - Start from the closest existing implementation. For native authentication, check the equivalent CIAM flow or, for Authenticator parity, the corresponding Authenticator operation when available. Explain intentional differences.
 - Pass values directly when a type would only group arguments. Avoid forwarding methods and feature-specific helpers that add no behavior beyond an existing API.
 - Separate safe URL construction from server policy. Encode opaque identifiers as individual path segments; do not impose length or format restrictions without a documented requirement.
