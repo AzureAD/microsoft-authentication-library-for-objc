@@ -83,27 +83,8 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         try parameters.validatedActivation()
     }
 
-    func notification(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASNotification? {
-        let fields = try MSALNativeAuthMFANotification.fields(payload)
-        guard let type = fields["type"] else { return nil }
-        guard let guid = fields["guid"], UUID(uuidString: guid) != nil, let url = fields["url"] else {
-            throw Failure.unexpectedNotification
-        }
-        let endpoint = try MSALNativeAuthMFAEndpoint.notification(url)
-        if type == "auth" { return .authentication(guid: guid, endpoint: endpoint, fields: fields) }
-        let scenario: MSALNativeAuthSASValidationScenario?
-        switch fields["validationScenario"]?.lowercased() {
-        case nil, "":
-            scenario = fields["deviceTokenChangeVersion"]?.lowercased() == "v2" ? .tokenChange : nil
-        case "qrregistration": scenario = .enrollment
-        case "devicetokenchangev2": scenario = .tokenChange
-        default: throw Failure.unexpectedNotification
-        }
-        return .validation(MSALNativeAuthSASValidationNotification(
-            guid: guid, endpoint: endpoint, scenario: scenario,
-            counter: fields["oathCounter"].flatMap { UInt64($0) }, tenantId: fields["tenantId"],
-            replicationScope: fields["replicationScope"], routingHint: fields["routingHint"], countryCode: fields["countryCode"]
-        ))
+    func notificationEndpoint(_ value: String) throws -> URL {
+        try MSALNativeAuthMFAEndpoint.notification(value)
     }
 
     func endpoint(for scope: String, in endpoints: MSALNativeAuthSASEndpoints) throws -> URL {

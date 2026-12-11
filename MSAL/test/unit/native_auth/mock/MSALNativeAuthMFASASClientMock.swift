@@ -28,7 +28,7 @@ import Foundation
 final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     enum Call: Equatable, Sendable {
         case activationInput
-        case notification
+        case notificationEndpoint
         case endpoint(String)
         case activate(MSALNativeAuthMFAActivation, String, String)
         case confirm(String, URL)
@@ -93,12 +93,36 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         return try mfaMockResult(result, operation: "activationInput")
     }
 
-    func notification(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASNotification? {
-        let result = state.withValue { value in
-            value.calls.append(.notification)
-            return value.notification
+    func notificationEndpoint(_ value: String) throws -> URL {
+        state.withValue { $0.calls.append(.notificationEndpoint) }
+        guard let url = URL(string: value) else { throw MSALNativeAuthMFAError.Reason.untrustedEndpoint }
+        return url
+    }
+
+    func notificationPayload() throws -> [String: String] {
+        let notification = try mfaMockResult(state.snapshot.notification, operation: "notification fixture")
+        switch notification {
+        case nil:
+            return [:]
+        case .authentication(let guid, let endpoint, var fields):
+            fields["type"] = "auth"
+            fields["guid"] = guid
+            fields["url"] = endpoint.absoluteString
+            return fields
+        case .validation(let validation):
+            var fields = ["type": "validate", "guid": validation.guid, "url": validation.endpoint.absoluteString]
+            switch validation.scenario {
+            case .enrollment: fields["validationScenario"] = "QrRegistration"
+            case .tokenChange: fields["validationScenario"] = "DeviceTokenChangeV2"
+            case nil: break
+            }
+            fields["oathCounter"] = validation.counter.map { String($0) }
+            fields["tenantId"] = validation.tenantId
+            fields["replicationScope"] = validation.replicationScope
+            fields["routingHint"] = validation.routingHint
+            fields["countryCode"] = validation.countryCode
+            return fields
         }
-        return try mfaMockResult(result, operation: "notification")
     }
 
     func endpoint(for scope: String, in endpoints: MSALNativeAuthSASEndpoints) throws -> URL {
@@ -222,6 +246,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         from fields: [String: String], guid: String, token: String,
         accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
     ) throws -> MSALNativeAuthSASAuthenticationResult? {
+        guard fields.keys.contains(where: { !["type", "guid", "url"].contains($0) }) else { return nil }
         let result = state.withValue { value in
             value.calls.append(.enhancedAuthentication(guid, token, endpoint))
             return value.enhancedChallenge

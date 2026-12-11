@@ -39,13 +39,11 @@ Validation can also finish before the start request returns. The manager retains
 
 ## Validation-push correlation
 
-Before Start, the manager captures the account's routing metadata and the selected request endpoint. A token-change push must identify V2, contain a counter, and match that account's tenant. An unmarked push can still be an enrollment callback, but is never inferred to be V2 merely because a token update is pending.
+Before Start, the manager captures the account's routing metadata and the selected request endpoint. A token-change push must identify V2, contain a counter, and match that account's tenant. UUID casing does not change tenant identity. An unmarked push can still be an enrollment callback, but is never inferred to be V2 merely because a token update is pending.
 
-SAS validation follows Authenticator's legacy V2 rules: replication scope, routing hint, and country code must each match the captured account. An omitted push field matches only an empty stored value. Parsers are responsible for recognizing protocol-supported V2 markers; unsupported V1 scenarios remain rejected.
+SAS validation follows Authenticator's legacy V2 rules: replication scope, routing hint, and country code must each match the captured account. An omitted push field matches only an empty stored value. Unsupported V1 scenarios remain rejected.
 
-The legacy adapter recognizes explicit `QrRegistration` and `DeviceTokenChangeV2` scenarios case-insensitively. Only when the scenario is missing or empty does it consult the deprecated `deviceTokenChangeVersion` marker: a case-insensitive `V2` identifies token change; otherwise the scenario remains unspecified for enrollment-only inference. The marker never overrides an explicit unsupported scenario, including V1 or sign-in scenarios.
-
-The EEID adapter requires the exact `DeviceTokenChangeV2` scenario, a decimal counter, and a matching tenant for V2 correlation. It uses the same routing comparison as legacy SAS. EEID never infers V2 from the deprecated `deviceTokenChangeVersion` marker. A missing scenario remains unspecified for enrollment-only inference; an empty or unsupported scenario is rejected.
+The shared notification parser recognizes explicit `QrRegistration` and `DeviceTokenChangeV2` scenarios case-insensitively. Only when the scenario is missing or empty does it consult the deprecated `deviceTokenChangeVersion` marker: a case-insensitive `V2` identifies token change; otherwise the scenario remains unspecified for enrollment-only inference. The marker never overrides an explicit unsupported scenario, including V1 or sign-in scenarios.
 
 Callback hosts must match the captured account or Start destination, case-insensitively. Endpoint trust validation remains the adapter's responsibility; legacy `/pad` and MAC service paths are not compared as raw URLs. Mismatched callbacks fail before taking ownership of the pending attempt, so a later matching callback can still complete it. Existing one-in-flight and duplicate guards remain in effect.
 

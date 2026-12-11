@@ -75,42 +75,15 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         )
     }
 
-    func notification(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASNotification? {
-        var fields = try MSALNativeAuthMFANotification.fields(payload)
-        guard let type = fields["type"] else { return nil }
-        guard let value = fields["guid"], let identifier = UUID(uuidString: value), let url = fields["url"] else {
-            throw Failure.unexpectedNotification
-        }
-        let guid = identifier.uuidString.lowercased()
-        let endpoint = try Route.phoneApp.url(url.contains("://") ? url : "https://" + url)
-        if type == "auth" {
-            fields["guid"] = guid
-            return .authentication(guid: guid, endpoint: endpoint, fields: fields)
-        }
-        let scenario: MSALNativeAuthSASValidationScenario?
-        switch fields["validationScenario"] {
-        case nil: scenario = nil
-        case "QrRegistration": scenario = .enrollment
-        case "DeviceTokenChangeV2": scenario = .tokenChange
-        default: throw Failure.unexpectedNotification
-        }
-        var counter: UInt64?
-        if let value = fields["oathCounter"] { counter = try unsigned(value) }
-        if let tenant = fields["tenantId"], UUID(uuidString: tenant) == nil { throw Failure.unexpectedNotification }
-        if scenario == .tokenChange, counter == nil || fields["tenantId"] == nil { throw Failure.unexpectedNotification }
-        return .validation(MSALNativeAuthSASValidationNotification(
-            guid: guid, endpoint: endpoint, scenario: scenario, counter: counter,
-            tenantId: fields["tenantId"]?.lowercased(),
-            replicationScope: fields["replicationScope"], routingHint: fields["routingHint"],
-            countryCode: fields["countryCode"]
-        ))
+    func notificationEndpoint(_ value: String) throws -> URL {
+        try Route.phoneApp.url(value.contains("://") ? value : "https://" + value)
     }
 
     func authenticationChallenge(
         from fields: [String: String], guid: String, token: String,
         accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
     ) throws -> MSALNativeAuthSASAuthenticationResult? {
-        guard let guid = UUID(uuidString: guid)?.uuidString.lowercased() else { throw Failure.invalidSession }
+        guard let canonicalGuid = UUID(uuidString: guid)?.uuidString.lowercased() else { throw Failure.invalidSession }
         _ = try Route.phoneApp.url(endpoint.absoluteString)
         guard let push = try MSALNativeAuthMFANotification.enhancedChallenge(
             from: fields, guid: guid, accounts: accounts, allowsDeviceBasedPush: true, allowsAppLock: appLockEnabled
@@ -129,12 +102,12 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         guard let hash = (Data(token.utf8) as NSData).msidSHA256(),
               let tokenDigest = (hash as NSData).msidHexString() else { throw Failure.invalidResponse }
         let context = ChallengeContext(
-            guid: guid, registrationId: account.phoneAppDetailId,
+            guid: canonicalGuid, registrationId: account.phoneAppDetailId,
             tenantId: account.tenantId.lowercased(), objectId: account.objectId.lowercased(),
             sasSessionId: sessionId, counter: push.counter, endpoint: endpoint, tokenDigest: tokenDigest
         )
         return MSALNativeAuthSASAuthenticationResult(
-            guid: guid, registrationId: account.phoneAppDetailId,
+            guid: canonicalGuid, registrationId: account.phoneAppDetailId,
             tenantId: account.tenantId.lowercased(), objectId: account.objectId.lowercased(),
             replicationScope: push.replicationScope, routingHint: push.routingHint, countryCode: push.countryCode,
             dosPreventer: push.dosPreventer, requiresNumberMatching: true, policySupported: true,
