@@ -9,6 +9,7 @@ on:
         type: choice
         options:
           - "no"
+          - "verify_only"
           - "yes"
         default: "no"
 
@@ -21,7 +22,7 @@ concurrency:
 
 jobs:
   encrypted-backup:
-    if: inputs.confirm_backup == 'yes'
+    if: inputs.confirm_backup != 'no'
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
@@ -29,6 +30,7 @@ jobs:
         shell: bash
         env:
           BACKUP_TRIGGER_TOKEN: ${{ secrets.BACKUP_TRIGGER_TOKEN }}
+          GITHUB_EVENT_INPUTS_CONFIRM_BACKUP: ${{ inputs.confirm_backup }}
         run: |
           set +x
           set -euo pipefail
@@ -80,6 +82,9 @@ jobs:
           ):
               raise SystemExit("Preflight failed: PostgreSQL and Dropbox must both pass read-only verification. No backup was triggered.")
           print("Read-only PostgreSQL and Dropbox verification passed.")
+          if os.environ.get("GITHUB_EVENT_INPUTS_CONFIRM_BACKUP") == "verify_only":
+              print("Verification-only mode selected; no backup was triggered.")
+              raise SystemExit(0)
 
           code, initial = request("/status")
           if code != 200 or initial.get("status") != "idle":
