@@ -27,7 +27,6 @@ import Foundation
 
 final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     enum Call: Equatable, Sendable {
-        case activationEndpoint
         case notificationEndpoint
         case endpoint(String)
         case activate(String, URL, String, String)
@@ -80,11 +79,6 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     }
 
     let state = MSALNativeAuthMFAMockState(State())
-
-    func activationEndpoint(_ url: URL) throws -> URL {
-        state.withValue { $0.calls.append(.activationEndpoint) }
-        return url
-    }
 
     func notificationEndpoint(_ value: String) throws -> URL {
         state.withValue { $0.calls.append(.notificationEndpoint) }

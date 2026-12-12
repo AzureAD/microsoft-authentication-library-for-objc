@@ -695,7 +695,6 @@ public actor MSALNativeAuthMFAManager {
         guard let activationCode = parameters.activationCode, let activationURL = parameters.activationURL else {
             throw Failure.invalidActivationInput
         }
-        let activationEndpoint = try sasClient.activationEndpoint(activationURL)
         let storedState = try loadState()
         guard let deviceToken = currentDeviceToken(in: storedState) else {
             throw Failure.missingPushRegistration
@@ -734,7 +733,7 @@ public actor MSALNativeAuthMFAManager {
             defer { deviceTokenValidationState?.acceptsEnrollmentNotifications = false }
             activation = try await sasClient.activate(
                 code: activationCode,
-                endpoint: activationEndpoint,
+                endpoint: activationURL,
                 token: deviceToken,
                 deviceName: deviceName
             )
@@ -758,7 +757,7 @@ public actor MSALNativeAuthMFAManager {
         try Task.checkCancellation()
         let registrationId = try await sasClient.confirmActivation(
             code: activation.confirmationCode,
-            endpoint: activationEndpoint
+            endpoint: activationURL
         )
 
         let account = MSALNativeAuthMFAAccountRecord(

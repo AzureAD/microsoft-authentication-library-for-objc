@@ -38,9 +38,6 @@ import Foundation
 /// rejection may use `enrollmentRejected`; cancellation or transport failure does not establish a safe-to-retry outcome.
 /// Unsupported operations must fail explicitly rather than fabricate success or silently use another SAS protocol.
 internal protocol MSALNativeAuthSASClient: Sendable {
-    /// Validates and resolves the service-specific destination shared by ActivateNew and ConfirmActivation.
-    func activationEndpoint(_ url: URL) throws -> URL
-
     /// Validates a push destination against this service route before any callback is processed.
     func notificationEndpoint(_ value: String) throws -> URL
 
@@ -66,7 +63,7 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// Returning successfully does not mean enrollment has been confirmed or persisted.
     /// - Parameters:
     ///   - code: Activation code from the registration parameters.
-    ///   - endpoint: Trusted activation destination.
+    ///   - endpoint: Original registration URL; the client validates and resolves the destination.
     ///   - token: Encoded APNs token.
     ///   - deviceName: Device metadata included in the activation request.
     /// - Returns: Activation identity, secret, and confirmation code; these must not be logged.
@@ -78,7 +75,7 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// Confirms activation after enrollment push validation has completed.
     /// - Parameters:
     ///   - code: Confirmation code returned by `activate`.
-    ///   - endpoint: The activation destination.
+    ///   - endpoint: The same registration URL supplied to `activate`.
     /// - Returns: The server-issued registration identifier.
     /// - Throws: Enrollment rejection, an invalid response, or an operation error.
     func confirmActivation(code: String, endpoint: URL) async throws -> String
