@@ -21,8 +21,7 @@ sequenceDiagram
         end
         SDK->>SDK: Select validated destination
         SDK->>SDK: Recheck captured generation and registration availability
-        SDK->>SDK: Project pending-query account locally through the selected adapter
-        SDK->>SDK: Compare resolved destination and client query equivalence
+        SDK->>SDK: Prepare pending query and compare destination and wire inputs
         alt Equivalent query already checked at this destination
             Note over SDK: Skip this query
         else New query
@@ -43,7 +42,7 @@ sequenceDiagram
                     end
                     alt Actionable session
                         SDK-->>App: [original session object]
-                    else Protocol-classified expired details or unsupported policy
+                    else Recognized expired details or unsupported policy
                         SDK-->>App: []
                     else Other failure
                         SDK-->>App: Throw error
@@ -70,5 +69,5 @@ The host owns presentation and later calls [respond](decision.md) with the exact
 ## Source references
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `pullPendingNotifications`, `fetchPendingSessions`, `fetchAuthSession`, `saveMetadataBestEffort`.
-- [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift): pending-query projection, equivalence and error classification.
+- [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift): discovery and challenge retrieval.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): `testPullPendingNotifications` and `testChallengeMetadata` cases.

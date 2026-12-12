@@ -968,9 +968,9 @@ public actor MSALNativeAuthMFAManager {
                 throw Failure.unknownAccount
             }
             try ensureRegistrationAvailable(account.phoneAppDetailId)
-            let queryAccount = sasClient.pendingAuthenticationAccount(account, activatedToken: storedState.activatedToken)
+            let queryAccount = account.pendingQueryAccount(activatedToken: storedState.activatedToken)
             if checkedQueries.contains(where: {
-                $0.endpoint == requestEndpoint && sasClient.canSharePendingAuthenticationQuery(queryAccount, with: $0.account)
+                $0.endpoint == requestEndpoint && queryAccount.hasSamePendingQueryInputs(as: $0.account)
             }) {
                 continue
             }
@@ -1009,7 +1009,7 @@ public actor MSALNativeAuthMFAManager {
                     counter: pendingAuthentication.counter
                 )
             } catch {
-                guard (error as? Failure) == .unsupportedPolicy || sasClient.shouldSuppressPendingAuthenticationError(error) else {
+                guard let failure = error as? Failure, failure == .unsupportedPolicy || failure == .expiredAuthenticationChallenge else {
                     throw error
                 }
                 MSALNativeAuthLogger.log(level: .info, context: nil, format: "MFA polling found no supported active session")
@@ -1423,17 +1423,10 @@ public actor MSALNativeAuthMFAManager {
         }
 
         let requestedGenerations = registrationGenerations
-        let challenge: MSALNativeAuthSASAuthenticationResult
-        if !fields.isEmpty,
-           let enhanced = try sasClient.authenticationChallenge(
-               from: fields, guid: guid, token: deviceToken, accounts: storedState.accounts, endpoint: endpoint
-           ) {
-            challenge = enhanced
-        } else {
-            challenge = try await sasClient.fetchAuthenticationChallenge(
-                guid: guid, token: deviceToken, account: account, counter: counter, endpoint: endpoint
-            )
-        }
+        let challenge = try await sasClient.resolveAuthenticationChallenge(
+            guid: guid, token: deviceToken, account: account, counter: counter, endpoint: endpoint,
+            pushFields: fields, accounts: storedState.accounts
+        )
         guard let sessionId = UUID(uuidString: challenge.guid), guid.isEmpty || requestedSessionId == sessionId else {
             throw Failure.invalidResponse
         }

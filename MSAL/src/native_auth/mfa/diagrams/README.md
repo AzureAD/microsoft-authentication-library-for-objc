@@ -66,7 +66,7 @@ These names come from the [legacy](../network/sas/client/MSALNativeAuthSASLegacy
 | `completeDeviceTokenChange` | `PhoneAppCompleteDeviceTokenChangeV2Request` |
 | `getEndpoints` | `PhoneAppGetEndpoints` (legacy only) |
 | `checkForAuthentication` | `PhoneAppCheckForAuthentication` |
-| `fetchAuthenticationChallenge` | `PhoneAppAuthentication` |
+| `resolveAuthenticationChallenge` | `PhoneAppAuthentication` (always for a new EEID session) |
 | `submitNumberMatchingResponse` | `PhoneAppPinValidation` |
 | `authenticationResult` | `PhoneAppAuthenticationResult` |
 
@@ -76,9 +76,9 @@ Within Mermaid labels, use words or commas instead of literal semicolons: Mermai
 
 ## Pending-notification polling
 
-An on-demand polling pass checks equivalent wire queries once and finishes after the first positive discovery. It returns at most one session; it does not continue checking other accounts after finding that result. The SAS client determines request equivalence, and the manager also requires exact destination equality.
+An on-demand polling pass shares queries only at the same resolved destination with equivalent routing headers, effective activated token and DOS preventer. The previous token is common to the pass. Polling stops at the first positive discovery.
 
-Before grouping or discovery, `pendingAuthenticationAccount(_:activatedToken:)` projects protocol-specific token inputs. Legacy substitutes the persisted global activated token (empty when absent) and receives the global predecessor. The default projection leaves the account unchanged for EEID's per-account wire contract. The stored account remains authoritative for identity, credentials, and details retrieval; polling never writes the projection back.
+Polling uses the persisted global activated token when nonempty and otherwise keeps the registration token. This affects only the query; challenge binding uses the original stored registration.
 
 Recognized no-work discovery results continue to the next query. A positive discovery whose details are protocol-classified as expired or use unsupported policy ends the pass with no session. This does not mean every account has no pending request. Other service errors, transport failures, cancellation, malformed responses, account/endpoint mismatches and storage failures remain errors. These polling-only rules do not suppress push or decision failures, add retries, or migrate usernames.
 
@@ -94,13 +94,11 @@ Legacy SAS retains an exact-URL-keyed memory map and discovers on a cache miss w
 
 ## Enhanced authentication pushes
 
-Complete Authenticator-shaped enhanced pushes can provide challenge details without an initial SAS `PhoneAppAuthentication` request. The SAS client validates the route, matches a local registration, checks supported policy and constructs any protocol-specific decision context. Incomplete data or an unmatched account falls back to the existing SAS lookup; unsupported policy does not silently become a weaker challenge. Polling still retrieves details from SAS.
+Only legacy SAS can use a complete enhanced push without an initial `PhoneAppAuthentication` request. It validates the route, matches a local registration and checks supported policy. Incomplete data or an unmatched account falls back to SAS; unsupported policy does not silently become a weaker challenge.
 
-EEID additionally requires a nonblank `sasSessionId` to bind decisions; if it is absent, the client fetches the challenge instead. Complete EEID pushes retain the existing number-matching requirement, registration/bundle/token binding and decision-response identity checks. They do not change `authenticate=no` or infer any additional authentication evidence.
+An EEID push identifies work; it does not supply authoritative challenge details. Even when the push contains a `sasSessionId`, the SDK must retrieve and validate challenge details from SAS before issuing a new session. Duplicate delivery can reuse a previously fetched, still-valid session.
 
-EEID projects the explicit `isAppLockRequired` requirement (`yes`/`no` in fetched XML, `true`/`false` in enhanced pushes). Approval uses the manager's session-bound host verifier evidence to serialize `isAppLockUsed=yes`; absent or mismatched evidence cannot satisfy a required check. Denial skips verification and sends `no`. The default-enabled internal App Lock gate fails closed when disabled. Other unsupported policy restrictions and `authenticate=no` remain unchanged.
-
-Nonempty enhanced-push fields always attempt projection. Clients without enhanced-push support return no projection and use the same SAS retrieval fallback as incomplete data or absent fields.
+EEID takes `isAppLockRequired` from fetched XML, not push fields. Approval uses the manager's session-bound host verifier evidence to serialize `isAppLockUsed=yes`; absent or mismatched evidence cannot satisfy a required check. Denial skips verification and sends `no`. The default-enabled internal App Lock gate fails closed when disabled. Other unsupported policy restrictions and `authenticate=no` remain unchanged.
 
 New challenge retrieval uses the current APNs observation, with a lazy global activated fallback when no observation exists. A restarted manager has no prior in-memory observation and falls back to persisted global history.
 
@@ -114,15 +112,15 @@ After notification processing, a polling pass, or any decision attempt, contexts
 
 Confirmed same-ID reenrollment invalidates the old generation and sessions before saving the replacement. If that save fails, this manager removes the superseded account from its accepted in-memory snapshot, so duplicate and new challenges cannot acquire it. The storage error still propagates; a fresh successful enrollment restores availability.
 
-No active session or expiry is stored on disk. After restart, a complete push can create a new session locally; other requests fetch details again. An object issued by another manager remains invalid.
+No active session or expiry is stored on disk. After restart, only a complete legacy push can create a session locally; EEID fetches details again. An object issued by another manager remains invalid.
 
 ## EEID pending discovery
 
 Endpoint resolution belongs to the SAS adapter. EEID validates and returns the account's gateway, preserving its permitted routing query. It performs no endpoint-discovery request, holds no endpoint cache and treats invalidation as a no-op; no disk cache, version refresh or fallback is introduced.
 
-EEID shares pending queries only when their effective headers, activated token and DOS preventer match, after registration binding validation; the manager also compares resolved endpoints. Discovery results `100` and `101` mean no pending session, with a nonsecret warning for an invalid DOS preventer. Other failures remain errors.
+EEID validates registration binding before query grouping. Like Authenticator, polling continues past discovery results `100` (invalid DOS preventer) and `101` (invalid device); neither is a successful authentication. EEID §4 has not finalized an empty-discovery wire mapping.
 
-A positive discovery may omit its GUID. Only the subsequent account-and-counter-bound lookup may send an empty GUID; every actionable response must supply a valid GUID and match the selected registration, tenant and object ID before constructing the existing decision context. The manager matches discovery registration/group/username to a local account, without username migration. An explicit empty group/username detail response is classified as expired and may contain an empty GUID; malformed supplied identifiers, missing required elements, mismatched binding/trust and unrelated service errors are not suppressed.
+A positive discovery may omit its GUID. Only the subsequent account-and-counter-bound lookup may send an empty GUID; every actionable response must supply a valid GUID and match the selected registration, tenant and object ID. The manager matches discovery registration/group/username to a local account, without username migration. For parity with Authenticator, the recognized empty-identity details shape is treated as expired during polling. Other malformed or mismatched identities remain errors. EEID §5 does not define a separate expiry mapping.
 
 ## Authentication decision lifetime
 

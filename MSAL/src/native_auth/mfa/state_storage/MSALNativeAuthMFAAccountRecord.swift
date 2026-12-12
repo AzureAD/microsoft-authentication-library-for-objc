@@ -117,3 +117,18 @@ internal extension MSALNativeAuthMFAAccountRecord {
         bundleId = try values.decodeIfPresent(String.self, forKey: .bundleId)
     }
 }
+
+internal extension MSALNativeAuthMFAAccountRecord {
+    func pendingQueryAccount(activatedToken: String?) -> Self {
+        guard let activatedToken, !activatedToken.isEmpty else { return self }
+        var account = self
+        account.activatedToken = activatedToken
+        return account
+    }
+
+    func hasSamePendingQueryInputs(as other: Self) -> Bool {
+        tenantId == other.tenantId && replicationScope == other.replicationScope
+            && routingHint == other.routingHint && countryCode == other.countryCode
+            && activatedToken == other.activatedToken && dosPreventer == other.dosPreventer
+    }
+}

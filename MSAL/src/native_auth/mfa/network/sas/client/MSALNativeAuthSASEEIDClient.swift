@@ -45,42 +45,6 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         self.appLockEnabled = appLockEnabled
     }
 
-    func authenticationChallenge(
-        from fields: [String: String], guid: String, token: String,
-        accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
-    ) throws -> MSALNativeAuthSASAuthenticationResult? {
-        guard let canonicalGuid = UUID(uuidString: guid)?.uuidString.lowercased() else { throw Failure.invalidSession }
-        _ = try Route.phoneApp.url(endpoint.absoluteString)
-        guard let push = try MSALNativeAuthMFANotification.enhancedChallenge(
-            from: fields, guid: guid, accounts: accounts, allowsDeviceBasedPush: true, allowsAppLock: appLockEnabled
-        ) else { return nil }
-        // EEID decisions require this binding even though the enhanced push contract makes it optional.
-        guard let sessionId = fields["sasSessionId"],
-              !sessionId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        guard sessionId.utf8.count <= 4096,
-              !sessionId.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
-            throw Failure.invalidResponse
-        }
-        let account = push.account
-        try validateBinding(account)
-        try MSALNativeAuthMFADeviceToken.validateEncoded(token)
-        guard push.requiresNumberMatching else { throw Failure.unsupportedPolicy }
-        guard let hash = (Data(token.utf8) as NSData).msidSHA256(),
-              let tokenDigest = (hash as NSData).msidHexString() else { throw Failure.invalidResponse }
-        let context = ChallengeContext(
-            guid: canonicalGuid, registrationId: account.phoneAppDetailId,
-            tenantId: account.tenantId.lowercased(), objectId: account.objectId.lowercased(),
-            sasSessionId: sessionId, counter: push.counter, endpoint: endpoint, tokenDigest: tokenDigest
-        )
-        return MSALNativeAuthSASAuthenticationResult(
-            guid: canonicalGuid, registrationId: account.phoneAppDetailId,
-            tenantId: account.tenantId.lowercased(), objectId: account.objectId.lowercased(),
-            replicationScope: push.replicationScope, routingHint: push.routingHint, countryCode: push.countryCode,
-            dosPreventer: push.dosPreventer, requiresNumberMatching: true, policySupported: true,
-            serverContext: try JSONEncoder().encode(context), expiresAt: push.expiresAt, requiresAppLock: push.requiresAppLock
-        )
-    }
-
     func activate(code: String, endpoint: URL, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
         let bundleId = try nativeBundleId()
         try MSALNativeAuthMFADeviceToken.validateEncoded(token)
@@ -187,25 +151,6 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         guard code == "Success" else { throw Failure.serviceFailure(operation: "CompleteDeviceTokenChangeV2Account", code: code) }
     }
 
-    func canSharePendingAuthenticationQuery(
-        _ account: MSALNativeAuthMFAAccountRecord, with other: MSALNativeAuthMFAAccountRecord
-    ) -> Bool {
-        do {
-            try validateBinding(account)
-            try validateBinding(other)
-            return try headers(account) == headers(other)
-                && account.activatedToken == other.activatedToken && account.dosPreventer == other.dosPreventer
-        } catch {
-            // Do not skip an invalid registration; its own query will surface the validation failure.
-            return false
-        }
-    }
-
-    func shouldSuppressPendingAuthenticationError(_ error: Error) -> Bool {
-        guard let failure = error as? Failure else { return false }
-        return failure == .serviceFailure(operation: "PhoneAppAuthentication", code: "Expired")
-    }
-
     func checkForAuthentication(
         account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL
     ) async throws -> MSALNativeAuthSASPendingAuthentication? {
@@ -229,7 +174,6 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         let username = try requiredText(result, "username")
         let registrationId = try requiredText(result, "phoneAppDetailId")
         let groupKey = try result.optionalValue("groupKey") ?? ""
-        // A shared query can discover another registration; the manager matches this full identity before fetching.
         let discoveredEndpoint = try Route.phoneApp.url(padUrl)
         let counter = try unsigned(result.value("oathCounter"))
         var guid = ""
@@ -244,8 +188,9 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
     }
 
     // swiftlint:disable:next function_body_length
-    func fetchAuthenticationChallenge(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL
+    func resolveAuthenticationChallenge(
+        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
+        pushFields _: [String: String] = [:], accounts _: [MSALNativeAuthMFAAccountRecord] = []
     ) async throws -> MSALNativeAuthSASAuthenticationResult {
         let requestedGuid: String
         if guid.isEmpty {
@@ -292,7 +237,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
             }
             _ = try unsigned(result.value("oathCounter"))
             _ = try result.value("dosPreventer")
-            throw Failure.serviceFailure(operation: "PhoneAppAuthentication", code: "Expired")
+            throw Failure.expiredAuthenticationChallenge
         }
         let id = try identifier(result, "guid")
         let tenantId = try identifier(info, "tenantId")
@@ -376,7 +321,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
 
     func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
         try Task.checkCancellation()
-        return try Route.phoneApp.url(account.endpoint.absoluteString)
+        return try validateBinding(account)
     }
 
     func invalidateEndpoints(for _: MSALNativeAuthMFAAccountRecord) {}
@@ -457,14 +402,16 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         return value
     }
 
-    private func validateBinding(_ account: MSALNativeAuthMFAAccountRecord) throws {
-        _ = try Route.phoneApp.url(account.endpoint.absoluteString)
+    @discardableResult
+    private func validateBinding(_ account: MSALNativeAuthMFAAccountRecord) throws -> URL {
+        let endpoint = try Route.phoneApp.url(account.endpoint.absoluteString)
         guard let bundleId = account.bundleId, try bundleId == nativeBundleId(),
               UUID(uuidString: account.tenantId) != nil, UUID(uuidString: account.objectId) != nil,
               !account.phoneAppDetailId.isEmpty, !account.username.isEmpty else {
             throw Failure.serviceFailure(operation: "EEIDRegistrationBinding", code: "InvalidBinding")
         }
         try MSALNativeAuthMFADeviceToken.validateEncoded(account.activatedToken)
+        return endpoint
     }
 
     private func context(guid: String, token: String, proof: String, needsDos: Bool) -> XML {

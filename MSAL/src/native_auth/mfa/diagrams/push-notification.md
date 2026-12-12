@@ -59,10 +59,9 @@ sequenceDiagram
         SDK-->>App: Same session object, without refreshing its snapshot
     else No cached session
         SDK->>SDK: Require current observed or persisted activated token
-        SDK->>SDK: Project enhanced fields locally when present
-        alt Complete supported projection
+        alt Complete supported legacy enhanced push
             SDK->>SDK: Use bound challenge without a SAS request
-        else Incomplete, unmatched or absent fields
+        else EEID or no usable legacy projection
             SDK->>SAS: PhoneAppAuthentication
             SAS-->>SDK: Validated challenge details
         end
@@ -73,7 +72,7 @@ sequenceDiagram
     end
 ```
 
-Unsupported policy and binding failures throw; they do not trigger a weaker fallback. EEID requires a nonblank `sasSessionId` for enhanced projection and otherwise retrieves details. A concurrent response cannot replace an issued context with conflicting identity or policy.
+Unsupported policy and binding failures throw; they do not trigger a weaker fallback. EEID always obtains new challenge context from SAS, including the session identifier and required policy. A concurrent response cannot replace an issued context with conflicting identity or policy.
 
 The handler never presents UI or submits approval/denial. Delivery or tapping a notification is not consent. The host interprets explicit actions and invokes [respond](decision.md) separately. Forwarding/awaiting this call does not extend iOS background execution or system callback deadlines. Active sessions are not persisted.
 
