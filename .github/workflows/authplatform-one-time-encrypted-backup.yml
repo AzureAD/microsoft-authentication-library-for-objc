@@ -1,16 +1,15 @@
-name: AuthPlatform One-Time Encrypted Backup
+name: AuthPlatform PostgreSQL and Dropbox Preflight
 
 on:
   workflow_dispatch:
     inputs:
       confirm_backup:
-        description: "Confirm that you want to run the one-time production database export"
+        description: "Run read-only PostgreSQL and Dropbox verification only"
         required: true
         type: choice
         options:
           - "no"
           - "verify_only"
-          - "yes"
         default: "no"
 
 permissions:
@@ -21,16 +20,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  encrypted-backup:
-    if: inputs.confirm_backup != 'no'
+  preflight:
+    if: inputs.confirm_backup == 'verify_only'
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 10
+
     steps:
-      - name: Verify integrations, trigger once, and verify encrypted Dropbox upload
+      - name: Verify PostgreSQL and Dropbox without starting a backup
         shell: bash
         env:
           BACKUP_TRIGGER_TOKEN: ${{ secrets.BACKUP_TRIGGER_TOKEN }}
-          GITHUB_EVENT_INPUTS_CONFIRM_BACKUP: ${{ inputs.confirm_backup }}
         run: |
           set +x
           set -euo pipefail
@@ -38,108 +37,58 @@ jobs:
           python3 - <<'PY'
           import json
           import os
-          import re
-          import sys
-          import time
           import urllib.error
           import urllib.request
 
-          BASE = "https://authplatform-backup-runner.onrender.com"
-          TOKEN = os.environ.get("BACKUP_TRIGGER_TOKEN", "")
-          if len(TOKEN) < 32:
-              raise SystemExit("Required GitHub Actions secret BACKUP_TRIGGER_TOKEN is missing or too short.")
+          base = "https://authplatform-backup-runner.onrender.com"
+          token = os.environ.get("BACKUP_TRIGGER_TOKEN", "")
 
-          def request(path, method="GET"):
-              headers = {
-                  "Authorization": "Bearer " + TOKEN,
-                  "Cache-Control": "no-store",
-              }
-              req = urllib.request.Request(
-                  BASE + path,
-                  data=b"" if method == "POST" else None,
-                  headers=headers,
-                  method=method,
+          if len(token) < 32:
+              raise SystemExit(
+                  "BACKUP_TRIGGER_TOKEN is missing or invalid. No backup was triggered."
               )
-              try:
-                  with urllib.request.urlopen(req, timeout=30) as response:
-                      raw = response.read()
-                      return response.status, json.loads(raw.decode("utf-8"))
-              except urllib.error.HTTPError as exc:
-                  raise RuntimeError(f"Runner returned HTTP {exc.code} for {method} {path}.") from None
-              except Exception as exc:
-                  raise RuntimeError(f"Runner request failed ({type(exc).__name__}).") from None
 
-          # Mandatory read-only preflight. No backup request is sent unless both
-          # PostgreSQL and Dropbox are independently verified by the runner.
-          code, verification = request("/verify")
-          if (
-              code != 200
-              or verification.get("status") != "ok"
-              or verification.get("postgresql") != "connected"
-              or verification.get("dropbox") != "authenticated_folder_read"
-              or verification.get("read_only") is not True
-              or verification.get("backup_started") is not False
-          ):
-              raise SystemExit("Preflight failed: PostgreSQL and Dropbox must both pass read-only verification. No backup was triggered.")
-          print("Read-only PostgreSQL and Dropbox verification passed.")
-          if os.environ.get("GITHUB_EVENT_INPUTS_CONFIRM_BACKUP") == "verify_only":
-              print("Verification-only mode selected; no backup was triggered.")
-              raise SystemExit(0)
+          request = urllib.request.Request(
+              base + "/verify",
+              headers={
+                  "Authorization": "Bearer " + token,
+                  "Cache-Control": "no-store",
+                  "Accept": "application/json",
+              },
+              method="GET",
+          )
 
-          code, initial = request("/status")
-          if code != 200 or initial.get("status") != "idle":
-              raise SystemExit("Refusing to trigger: runner status is not idle. No POST was sent.")
+          try:
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  result = json.loads(response.read().decode("utf-8"))
+                  status = response.status
+          except urllib.error.HTTPError as exc:
+              raise SystemExit(
+                  f"Authenticated preflight failed: HTTP {exc.code}."
+              ) from None
+          except Exception as exc:
+              raise SystemExit(
+                  f"Preflight request failed: {type(exc).__name__}."
+              ) from None
 
-          code, accepted = request("/run", method="POST")
-          if code != 202 or accepted.get("status") != "accepted":
-              raise SystemExit(f"Runner did not accept the one-time trigger (HTTP {code}).")
-
-          print("Runner accepted the single backup request. Polling status...")
-          deadline = time.monotonic() + 3600
-          final = None
-          while time.monotonic() < deadline:
-              time.sleep(20)
-              code, current = request("/status")
-              if code != 200:
-                  raise SystemExit("Could not verify runner status.")
-              state = current.get("status")
-              if state == "succeeded":
-                  final = current.get("result") or {}
-                  break
-              if state == "failed":
-                  raise SystemExit("Backup runner reports failure; inspect Render logs without exposing secrets.")
-              if state != "running":
-                  raise SystemExit(f"Unexpected runner state: {state!r}.")
-          else:
-              raise SystemExit("Timed out waiting for backup completion; do not trigger another run.")
-
-          destination = final.get("destination")
-          required_checks = {
-              "status": final.get("status") == "uploaded_encrypted_archive",
-              "destination": isinstance(destination, str)
-                  and destination.startswith("/AuthPlatform Backups/")
-                  and destination.endswith(".dump.gpg"),
-              "plaintext_removed": final.get("plaintext_removed") is True,
-              "archive_structure_checked": final.get("archive_structure_checked") is True,
-              "restore_test": final.get("restore_test") == "not_performed",
-              "encrypted_bytes": isinstance(final.get("encrypted_bytes"), int) and final["encrypted_bytes"] > 0,
-              "sha256": isinstance(final.get("sha256"), str)
-                  and re.fullmatch(r"[0-9a-f]{64}", final["sha256"]) is not None,
-              "dropbox_content_hash": isinstance(final.get("dropbox_content_hash"), str)
-                  and bool(final.get("dropbox_content_hash")),
+          checks = {
+              "HTTP success": status == 200,
+              "runner status": result.get("status") == "ok",
+              "PostgreSQL": result.get("postgresql") == "connected",
+              "Dropbox": result.get("dropbox") == "authenticated_folder_read",
+              "read only": result.get("read_only") is True,
+              "backup not started": result.get("backup_started") is False,
           }
-          failed = [name for name, passed in required_checks.items() if not passed]
-          if failed:
-              raise SystemExit("Upload completed but verification checks failed: " + ", ".join(failed))
 
-          print(json.dumps({
-              "backup": "verified_encrypted_upload",
-              "destination": destination,
-              "encrypted_bytes": final["encrypted_bytes"],
-              "sha256": final["sha256"],
-              "dropbox_content_hash": final["dropbox_content_hash"],
-              "plaintext_removed": final["plaintext_removed"],
-              "archive_structure_checked": final["archive_structure_checked"],
-              "restore_test": final["restore_test"],
-          }, sort_keys=True))
+          failed = [name for name, passed in checks.items() if not passed]
+
+          for name, passed in checks.items():
+              print(f"{name}: {'PASS' if passed else 'FAIL'}")
+
+          if failed:
+              raise SystemExit(
+                  "Preflight failed. No backup request was sent."
+              )
+
+          print("PREFLIGHT PASSED. No backup was started.")
           PY
