@@ -3,13 +3,11 @@ import base64
 import importlib.util
 import pathlib
 import unittest
-from unittest.mock import patch
 
 SERVER_PATH = pathlib.Path(__file__).with_name("server.py")
 spec = importlib.util.spec_from_file_location("backup_runner_server", SERVER_PATH)
 server = importlib.util.module_from_spec(spec)
-with patch("http.server.ThreadingHTTPServer.serve_forever", return_value=None):
-    spec.loader.exec_module(server)
+spec.loader.exec_module(server)
 
 
 class TOTPTests(unittest.TestCase):
