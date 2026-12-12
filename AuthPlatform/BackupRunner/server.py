@@ -362,5 +362,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
 
-port = int(os.environ.get("PORT", "10000"))
-ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+def main():
+    port = int(os.environ.get("PORT", "10000"))
+    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
