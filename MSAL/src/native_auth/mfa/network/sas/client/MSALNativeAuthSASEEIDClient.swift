@@ -44,35 +44,8 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         self.appLockEnabled = appLockEnabled
     }
 
-    func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation {
-        if let qrCode = parameters.qrCode {
-            guard qrCode.utf8.count <= 8192, let parts = URLComponents(string: qrCode),
-                  parts.user == nil, parts.password == nil, parts.fragment == nil,
-                  let items = parts.queryItems else { throw Failure.invalidActivationInput }
-            let accountTypes = items.filter { $0.name == "accountType" }
-            let isPhoneFactor = parts.scheme?.lowercased() == "phonefactor" && parts.host?.lowercased() == "activate_account"
-            let isHTTPS = parts.scheme?.lowercased() == "https" && parts.host?.lowercased() == "login.microsoftonline.com"
-                && (parts.port == nil || parts.port == 443) && parts.percentEncodedPath == "/authenticatorApp/activateAccount"
-                && accountTypes.count == 1 && accountTypes.first?.value == "mfa"
-            let codes = items.filter { $0.name == "code" }
-            let urls = items.filter { $0.name == "url" }
-            guard isPhoneFactor || isHTTPS, codes.count == 1, urls.count == 1,
-                  let code = codes.first?.value, let url = urls.first?.value else { throw Failure.invalidActivationInput }
-            return try activationInput(code: code, url: url)
-        }
-        guard let code = parameters.activationCode, let url = parameters.activationURL else { throw Failure.invalidActivationInput }
-        return try activationInput(code: code, url: url)
-    }
-
-    private func activationInput(code: String, url: String) throws -> MSALNativeAuthMFAActivation {
-        let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !code.isEmpty, code.utf8.count <= 1024,
-              !code.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
-            throw Failure.invalidActivationInput
-        }
-        return try MSALNativeAuthMFAActivation(
-            code: code, endpoint: Route.activation.url(url.trimmingCharacters(in: .whitespacesAndNewlines))
-        )
+    func activationEndpoint(_ url: URL) throws -> URL {
+        try Route.activation.url(url.absoluteString)
     }
 
     func notificationEndpoint(_ value: String) throws -> URL {
@@ -120,14 +93,13 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         return try Route.phoneApp.url(endpoints.defaultURL)
     }
 
-    func activate(input: MSALNativeAuthMFAActivation, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
+    func activate(code: String, endpoint: URL, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
         let bundleId = try nativeBundleId()
         try MSALNativeAuthMFADeviceToken.validateEncoded(token)
-        let input = try activationInput(code: input.code, url: input.endpoint.absoluteString)
         guard !deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.invalidActivationInput }
-        let result = try await activation(operation: "ActivateNew", endpoint: input.endpoint, fields: [
+        let result = try await activation(operation: "ActivateNew", endpoint: endpoint, fields: [
             XML(name: "activationParams", children: [
-                XML(name: "ActivationCode", text: input.code), XML(name: "BundleId", text: bundleId),
+                XML(name: "ActivationCode", text: code), XML(name: "BundleId", text: bundleId),
                 XML(name: "DeviceToken", text: token), XML(name: "DeviceName", text: deviceName),
                 XML(name: "OathCounter", text: String(UInt64(Date().timeIntervalSince1970 / 30))),
                 XML(name: "Version", text: version)

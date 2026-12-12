@@ -695,14 +695,17 @@ public actor MSALNativeAuthMFAManager {
     /// An in-flight validation callback may outlive its waiter, but cannot confirm or persist an abandoned enrollment.
     /// Server-confirmed enrollment is persisted even if cancellation occurs while confirmation is in flight.
     /// A confirmed replacement invalidates its old sessions and history before saving; failed persistence makes the old account unavailable.
-    /// - Parameter parameters: Activation input interpreted by the configured SAS client.
+    /// - Parameter parameters: Parsed registration parameters supplied by the app.
     /// - Returns: The confirmed registration projected for the caller.
     /// - Throws: Invalid input, missing push registration, conflicting work, validation, network, storage, or cancellation errors.
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func enrollAccount(
         _ parameters: MSALNativeAuthMFARegistrationParameters
     ) async throws -> MSALNativeAuthMFARegistrationResult {
-        let activationInput = try sasClient.activationInput(parameters)
+        guard let activationCode = parameters.activationCode, let activationURL = parameters.activationURL else {
+            throw Failure.invalidActivationInput
+        }
+        let activationEndpoint = try sasClient.activationEndpoint(activationURL)
         let storedState = try loadState()
         guard let deviceToken = currentDeviceToken(in: storedState) else {
             throw Failure.missingPushRegistration
@@ -740,7 +743,8 @@ public actor MSALNativeAuthMFAManager {
         do {
             defer { deviceTokenValidationState?.acceptsEnrollmentNotifications = false }
             activation = try await sasClient.activate(
-                input: activationInput,
+                code: activationCode,
+                endpoint: activationEndpoint,
                 token: deviceToken,
                 deviceName: deviceName
             )
@@ -764,7 +768,7 @@ public actor MSALNativeAuthMFAManager {
         try Task.checkCancellation()
         let registrationId = try await sasClient.confirmActivation(
             code: activation.confirmationCode,
-            endpoint: activationInput.endpoint
+            endpoint: activationEndpoint
         )
 
         let account = MSALNativeAuthMFAAccountRecord(

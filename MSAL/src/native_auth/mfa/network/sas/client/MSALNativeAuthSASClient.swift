@@ -38,11 +38,8 @@ import Foundation
 /// rejection may use `enrollmentRejected`; cancellation or transport failure does not establish a safe-to-retry outcome.
 /// Unsupported operations must fail explicitly rather than fabricate success or silently use another SAS protocol.
 internal protocol MSALNativeAuthSASClient: Sendable {
-    /// Converts public enrollment parameters into activation input for this SAS protocol.
-    /// - Parameter parameters: Registration input supplied by the app.
-    /// - Returns: The activation code and destination to pass to `activate`.
-    /// - Throws: Invalid or unsupported input, an untrusted destination, or an unavailable implementation.
-    func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation
+    /// Validates and resolves the service-specific destination shared by ActivateNew and ConfirmActivation.
+    func activationEndpoint(_ url: URL) throws -> URL
 
     /// Validates a push destination against this service route before any callback is processed.
     func notificationEndpoint(_ value: String) throws -> URL
@@ -68,13 +65,14 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// Starts enrollment and retrieves the account identity and credentials needed for confirmation.
     /// Returning successfully does not mean enrollment has been confirmed or persisted.
     /// - Parameters:
-    ///   - input: Activation code and endpoint produced by `activationInput`.
-    ///   - token: APNs token encoded by `deviceToken`.
+    ///   - code: Activation code from the registration parameters.
+    ///   - endpoint: Trusted activation destination.
+    ///   - token: Encoded APNs token.
     ///   - deviceName: Device metadata included in the activation request.
     /// - Returns: Activation identity, secret, and confirmation code; these must not be logged.
     /// - Throws: Invalid input/response, enrollment rejection, or an operation error.
     func activate(
-        input: MSALNativeAuthMFAActivation, token: String, deviceName: String
+        code: String, endpoint: URL, token: String, deviceName: String
     ) async throws -> MSALNativeAuthSASActivationResult
 
     /// Confirms activation after enrollment push validation has completed.

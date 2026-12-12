@@ -27,10 +27,10 @@ import Foundation
 
 final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     enum Call: Equatable, Sendable {
-        case activationInput
+        case activationEndpoint
         case notificationEndpoint
         case endpoint(String)
-        case activate(MSALNativeAuthMFAActivation, String, String)
+        case activate(String, URL, String, String)
         case confirm(String, URL)
         case validate(String, String, URL)
         case startTokenChange(String, String, MSALNativeAuthMFAAPNsEnvironment, URL)
@@ -45,8 +45,6 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
 
     struct State: Sendable {
         var calls: [Call] = []
-        var registrationInputs: [MSALNativeAuthMFARegistrationParameters] = []
-        var input: Result<MSALNativeAuthMFAActivation, Error>?
         var notification: Result<MSALNativeAuthSASNotification?, Error>?
         var endpoint: Result<URL, Error>?
         var resolvedEndpoint: Result<URL, Error>?
@@ -84,13 +82,9 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
 
     let state = MSALNativeAuthMFAMockState(State())
 
-    func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation {
-        let result = state.withValue { value in
-            value.calls.append(.activationInput)
-            value.registrationInputs.append(parameters)
-            return value.input
-        }
-        return try mfaMockResult(result, operation: "activationInput")
+    func activationEndpoint(_ url: URL) throws -> URL {
+        state.withValue { $0.calls.append(.activationEndpoint) }
+        return url
     }
 
     func notificationEndpoint(_ value: String) throws -> URL {
@@ -147,9 +141,9 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         state.withValue { $0.invalidatedEndpoints.append(account.endpoint) }
     }
 
-    func activate(input: MSALNativeAuthMFAActivation, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
+    func activate(code: String, endpoint: URL, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
         let snapshot = state.withValue { value in
-            value.calls.append(.activate(input, token, deviceName))
+            value.calls.append(.activate(code, endpoint, token, deviceName))
             return value
         }
         try await snapshot.onActivate?()
