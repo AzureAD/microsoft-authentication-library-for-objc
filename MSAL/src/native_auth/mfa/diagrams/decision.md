@@ -2,7 +2,7 @@
 
 Call `respond(authSession:action:)` with the exact object returned by [polling](pending-notifications.md) or [push handling](push-notification.md). IDs cannot reconstruct a valid session. The host owns UI and submits the user's explicit action; the manager does not present a prompt.
 
-The SDK participant includes the injected SAS adapter contract. Arrows to SAS show exact wire-operation names for intended adapter operations, not working concrete networking in this layer. Concrete SAS remains a fail-closed placeholder, while Keychain storage is implemented. These sequences describe manager orchestration, not live-service guarantees. There is no public App Lock parameter or verifier in this layer.
+The SDK participant includes the concrete legacy SAS client; arrows to SAS show exact wire-operation names. Keychain storage is implemented, while concrete EEID support is outside this layer. These sequences describe manager orchestration, not live-service guarantees. There is no public App Lock parameter or verifier in this layer.
 
 ```mermaid
 sequenceDiagram
@@ -70,7 +70,7 @@ sequenceDiagram
     Note over App,SAS: Remote outcome may be unknown
 ```
 
-If the injected client returns a confirmed decision, the manager returns it even if cancellation occurred while awaiting that response; it does not perform a post-response cancellation check. Local completion updates require the original session object still to own its context. This does not establish a concrete transport arbitration guarantee. A thrown `completedSession` retires only that original context and remains an `isInvalidChallenge` error. Other errors and thrown cancellation release the reservation without completing the session. SDK failures use the public MFA error boundary; Swift `CancellationError` propagates separately.
+If the client returns a confirmed decision, the manager returns it even if cancellation occurred while awaiting that response; it does not perform a post-response cancellation check. Local completion updates require the original session object still to own its context. The shared transport preserves a winning response through later cancellation, and the legacy client still validates its envelope and result before returning a decision. A new send checks cancellation before dispatch. A thrown `completedSession` retires only that original context and remains an `isInvalidChallenge` error. Other errors and thrown cancellation release the reservation without completing the session. SDK failures use the public MFA error boundary; Swift `CancellationError` propagates separately.
 
 An uncertain error permits another explicit local submission if the session remains valid, but does not guarantee SAS accepts it or that the earlier decision was unapplied. A known closed or expired session cannot be retried.
 

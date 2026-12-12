@@ -1,10 +1,13 @@
 #TBD
+* Implement the concrete legacy SAS client for experimental MFA enrollment, V2 push-token validation, pending-request discovery, enhanced-push challenges, and approval/denial. Validate service endpoints and XML responses, cache endpoint discovery in memory, and use global activated/previous tokens for legacy polling.
+* Share SAS activation/validation XML parsing across clients. Require activation identity and a nonempty validation account name, preserve optional activation routing metadata, and accept absent or empty deprecated group keys in legacy enrollment and discovery.
 * Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.
-* Submit experimental MFA Graph deletions through MSIDHttpRequest. Check cancellation before sending; once submitted, await the response so confirmed deletions are reconciled even if the caller cancels.
+* Check cancellation before sending experimental MFA Graph and SAS requests. Once submitted, await the response even if the caller cancels, so confirmed Graph deletions and validated SAS results are reconciled.
+* Implement shared experimental MFA networking through MSIDHttpRequest: Graph deletion, endpoint validation, and SAS wire helpers; concrete SAS clients remain separate. Responses are limited to 1 MiB after download, not while buffering.
 * Implement experimental MFA Keychain state storage using the isolated `com.microsoft.msal.mfa.v1` service, independent of network clients.
 * Use the registered lowercase `pop` JOSE `typ` for signed proof-of-possession access-token wrappers; the `Pop` authorization-scheme name remains unchanged.
 - Preserve sanitized experimental MFA validation failure causes and link callback diagnostics to initiating operation correlation IDs without changing public error classifiers.
-- Use `MSALNativeAuthMFAManager.shared` instead of public construction; preserve validated SAS response effects when response delivery wins cancellation.
+- Use `MSALNativeAuthMFAManager.shared` instead of public construction.
 - Move experimental MFA endpoint resolution and routing-cache ownership from the manager to protocol-specific SAS clients, preserving captured operation destinations.
 * Add experimental MFA remote-first deletion orchestration with unchanged token-provider errors, session invalidation, and local-cleanup-only retries after confirmed remote deletion. Clear global activated/previous tokens only after the last registration is removed, retaining the current in-memory observation. Concrete Graph, networking and storage dependencies remain fail-closed placeholders.
 * Block experimental MFA deletion while a target decision reservation remains in flight, even when re-enrollment invalidates or reissues its session. Deletion-token cleanup and sample deletion cannot dismiss unacknowledged incorrect-number feedback.

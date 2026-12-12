@@ -33,12 +33,7 @@ internal enum MSALNativeAuthMFARequestConfigurator {
     private static let appVersionHeader = "AppVersion"
     private static let shortVersionKey = "CFBundleShortVersionString"
 
-    static func configure(
-        _ request: MSIDHttpRequest,
-        urlRequest originalRequest: URLRequest,
-        correlationId: UUID,
-        responseSerializer: MSIDResponseSerialization
-    ) throws {
+    static func makeSessionManager() throws -> MSIDURLSessionManager {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
@@ -52,7 +47,16 @@ internal enum MSALNativeAuthMFARequestConfigurator {
         guard let manager = MSIDURLSessionManager(configuration: configuration, delegate: delegate, delegateQueue: nil) else {
             throw MSALNativeAuthMFAError.Reason.transportFailure
         }
+        return manager
+    }
 
+    static func configure(
+        _ request: MSIDHttpRequest,
+        urlRequest originalRequest: URLRequest,
+        correlationId: UUID,
+        responseSerializer: MSIDResponseSerialization,
+        makeSessionManager: () throws -> MSIDURLSessionManager = MSALNativeAuthMFARequestConfigurator.makeSessionManager
+    ) throws {
         let context = MSIDBasicContext()
         context.correlationId = correlationId
 
@@ -64,7 +68,7 @@ internal enum MSALNativeAuthMFARequestConfigurator {
             forHTTPHeaderField: appVersionHeader
         )
 
-        request.sessionManager = manager
+        request.sessionManager = try makeSessionManager()
         request.context = context
         request.urlRequest = urlRequest
         // Core's default serializer replaces allHTTPHeaderFields from this dictionary at send time.

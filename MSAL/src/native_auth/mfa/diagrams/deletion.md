@@ -53,7 +53,7 @@ sequenceDiagram
 
 The operation requests the delegated `UserAuthenticationMethod.ReadWrite` scope and essential `ngcmfa` claims. It checks that the returned tenant/object IDs match the requested account and validates the HTTPS authority host, token text, expiry, Bearer scheme and delegated scope. A login hint is not identity proof. The request encodes the supplied object and method IDs as separate path segments on the fixed Graph origin; Graph determines whether they identify a resource. Only HTTP 204 or 404 confirms deletion; other responses fail without removing local credentials. The request uses shared HTTP execution without automatic retries or redirects.
 
-Deletion sends no SAS request: network deletion belongs to the Graph request only. `invalidateEndpoints(for:)` is a local adapter cache operation, shown as an SDK self-call; this layer's legacy placeholder has no routing state and performs no work.
+Deletion sends no SAS request: network deletion belongs to the Graph request only. `invalidateEndpoints(for:)` is a local adapter cache operation, shown as an SDK self-call; the concrete legacy client removes its exact-URL-keyed endpoint map and prevents older in-flight discovery from refilling it.
 
 Provider errors propagate unchanged through the manager's operation boundary, without wrapping at the public API or logging, and no request is sent. The provider owns any UI/main-actor requirements. Other SDK failures are mapped to `MSALNativeAuthMFAError`; cancellation propagates separately. A factory failure prevents token acquisition, and a thrown send leaves local credentials intact.
 
@@ -82,7 +82,7 @@ sequenceDiagram
 
 Cancellation is checked before sending DELETE. Once sent, the manager awaits confirmation even if the caller cancels, and local cleanup deliberately bypasses cancellation checks. A transport failure can leave the remote outcome unknown; there is no automatic retry or rollback. A host-initiated retry may reconcile HTTP 404. The local-cleanup-only retry requires the same manager and a still-stored account; remote-deletion markers are not durable.
 
-Other registrations, recent-session decision history, and the host OAuth cache remain untouched. Removing the last account clears global activated/previous tokens but retains the current in-memory observation; removing one of several accounts preserves the global pair. The legacy SAS placeholder's invalidation method is a no-op because it owns no routing state.
+Other registrations, recent-session decision history, and the host OAuth cache remain untouched. Removing the last account clears global activated/previous tokens but retains the current in-memory observation; removing one of several accounts preserves the global pair. The concrete legacy client invalidates its endpoint-map entry keyed by the removed account's exact endpoint URL and prevents older in-flight discovery from repopulating that entry.
 
 ## Source references
 

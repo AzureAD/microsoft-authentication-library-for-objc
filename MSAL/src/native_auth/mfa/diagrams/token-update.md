@@ -14,7 +14,12 @@ sequenceDiagram
     participant APNs
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
-    SDK->>SDK: Remember observation and capture live attempt
+    SDK->>SDK: Remember observation
+    opt Legacy endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination and capture live attempt
     SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request
     SAS-->>SDK: Success
     Note over App,SDK: Caller stays pending with no local validation deadline
@@ -34,9 +39,11 @@ Validation can also finish before the start request returns. The manager retains
 
 ## Validation-push correlation
 
-Before Start, the manager captures the account's routing metadata and the selected request endpoint. A token-change push must identify V2, contain a counter, and match that account's tenant. An unmarked push can still be an enrollment callback, but is never inferred to be V2 merely because a token update is pending.
+Before Start, the manager captures the account's routing metadata and the selected request endpoint. A token-change push must identify V2, contain a counter, and match that account's tenant. UUID casing does not change tenant identity. An unmarked push can still be an enrollment callback, but is never inferred to be V2 merely because a token update is pending.
 
-The default SAS validation follows Authenticator's legacy V2 rules: replication scope, routing hint, and country code must also match, treating absent values as empty strings. The EEID adapter can allow omitted routing echoes because their requiredness is not established, but must reject any supplied mismatch. Parsers are responsible for recognizing protocol-supported V2 markers; unsupported V1 scenarios remain rejected.
+SAS validation follows Authenticator's legacy V2 rules: replication scope, routing hint, and country code must each match the captured account. An omitted push field matches only an empty stored value. Unsupported V1 scenarios remain rejected.
+
+The shared notification parser recognizes explicit `QrRegistration` and `DeviceTokenChangeV2` scenarios case-insensitively. Only when the scenario is missing or empty does it consult the deprecated `deviceTokenChangeVersion` marker: a case-insensitive `V2` identifies token change; otherwise the scenario remains unspecified for enrollment-only inference. The marker never overrides an explicit unsupported scenario, including V1 or sign-in scenarios.
 
 Callback hosts must match the captured account or Start destination, case-insensitively. Endpoint trust validation remains the adapter's responsibility; legacy `/pad` and MAC service paths are not compared as raw URLs. Mismatched callbacks fail before taking ownership of the pending attempt, so a later matching callback can still complete it. Existing one-in-flight and duplicate guards remain in effect.
 
@@ -56,6 +63,11 @@ sequenceDiagram
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
     SDK->>SDK: Remember latest token A in memory
+    opt Account 1 endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination for account 1
     SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request (account 1)
     alt Start reports failure
         SAS-->>SDK: Error
@@ -67,6 +79,11 @@ sequenceDiagram
         SDK-->>App: handlePushNotification throws
     end
     SDK->>SDK: Record error and release account 1 callback state
+    opt Account 2 endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination for account 2
     SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request (account 2)
     SAS-->>SDK: Start success
     App->>SDK: Forward validation push
@@ -96,6 +113,11 @@ sequenceDiagram
     participant APNs
 
     App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
+    opt Legacy endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination
     SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request
     SAS-->>SDK: Success
     App->>SDK: Cancel the calling Swift task
@@ -129,14 +151,15 @@ B is not automatically queued. A later explicit call can attempt B after A settl
 
 When a supplied token already equals the global activated token, missing historical account values migrate locally and nonempty stale values use V2. Missing/null account tokens decode as an empty internal sentinel without changing the clients' string-based wire contract.
 
-The latest observation is memory-only. The shared `currentDeviceToken` helper lazily caches the persisted global activated token when no observation exists; later API layers use this helper. No-account callbacks rotate the global pair only when the token changes. Completing each account changes only its account token; global history advances once after the V2 loop, before reporting aggregate failures, unless an initially empty account token failed V2. Cancellation before that boundary does not publish an unfinished batch, though delayed confirmed callbacks still update their account.
+The latest observation is memory-only. The shared `currentDeviceToken` helper lazily caches the persisted global activated token when no observation exists; enrollment and session retrieval use this helper. No-account callbacks rotate the global pair only when the token changes. Completing each account changes only its account token; global history advances once after the V2 loop, before reporting aggregate failures, unless an initially empty account token failed V2. Cancellation before that boundary does not publish an unfinished batch, though delayed confirmed callbacks still update their account.
 
 The persisted predecessor is meaningful only alongside a nonempty global activated token.
 
-The manager keeps encoded tokens distinct, including environment-qualified values (`sb-apns2-` versus `apns2-`), and uses singleton process ownership, sequential single-account V2 and no automatic retries. Keychain snapshot storage is implemented in this layer; concrete SAS remains a fail-closed placeholder.
+The manager keeps encoded tokens distinct, including environment-qualified values (`sb-apns2-` versus `apns2-`), and uses singleton process ownership, sequential single-account V2 and no automatic retries. Keychain snapshot storage and the concrete legacy SAS client are implemented in this layer. Legacy pending discovery uses the global activated/previous pair through its query-account projection; concrete EEID support remains outside this layer.
 
 ## Source references
 
+- [Device token encoder](../notification/MSALNativeAuthMFADeviceToken.swift) and [validation notification](../notification/MSALNativeAuthSASValidationNotification.swift): local processing, with no SAS request.
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `updateDeviceToken`, `processNotification`, `waitForValidation`, `persistConfirmedTokenChange`.
 - [SAS operations](../network/sas/client/MSALNativeAuthSASClient.swift): `startDeviceTokenChange`, `completeDeviceTokenChange`.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): failure recovery and retry, partial persistence, token-update waiting, cancellation, early/duplicate callbacks, and newer-token overlap.

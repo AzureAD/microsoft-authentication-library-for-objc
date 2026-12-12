@@ -27,19 +27,17 @@
 
 import Foundation
 
-/// Account identity and credentials returned by activation, before enrollment is confirmed.
-///
-/// Retained in memory for the current enrollment flow; not saved as a resumable checkpoint.
-/// Contains sensitive identity and credential material; do not log the result.
-internal struct MSALNativeAuthSASActivationResult: Codable, Sendable {
-    /// Account username used as the enrollment identity source.
-    let username: String
-    /// Registration secret retained for subsequent SAS request proofs.
-    let secret: String
-    /// Server-issued code submitted to confirm activation.
-    let confirmationCode: String
-    /// Tenant identifier associated with the activated account.
-    let tenantId: String
-    /// User object identifier within the tenant.
-    let objectId: String
+internal final class MSALNativeAuthSASLegacyCheckForAuthenticationRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
+    init(
+        account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL,
+        makeSessionManager: SessionFactory
+    ) throws {
+        try super.init(operation: "PhoneAppCheckForAuthentication", endpoint: endpoint, fields: [
+            XML(name: "dosPreventer", text: account.dosPreventer),
+            XML(name: "deviceToken", text: account.activatedToken, attributes: ["notificationType": "apns"]),
+            XML(name: "previousDeviceToken", text: previousToken ?? ""),
+            XML(name: "version", text: MSALNativeAuthSASLegacyDeviceMetadata.version),
+            XML(name: "osVersion", text: MSALNativeAuthSASLegacyDeviceMetadata.osVersion)
+        ], headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
+    }
 }

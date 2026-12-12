@@ -1,4 +1,4 @@
-//------------------------------------------------------------------------------
+// ------------------------------------------------------------------------------
 //
 // Copyright (c) Microsoft Corporation.
 // All rights reserved.
@@ -23,16 +23,20 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 //
-//------------------------------------------------------------------------------
+// ------------------------------------------------------------------------------
 
 import Foundation
 
-/// Server-provided SAS destinations indexed by replication scope.
-///
-/// Values remain strings until the SAS client selects and validates a destination through `endpoint(for:in:)`.
-internal struct MSALNativeAuthSASEndpoints: Sendable {
-    /// Default destination supplied by discovery; its use depends on the client's routing rules.
-    let defaultURL: String
-    /// Mapping from replication-scope identifiers to destination strings.
-    let endpoints: [String: String]
+internal enum MSALNativeAuthMFADeviceToken {
+    private static let maximumByteCount = 4096
+    private static let sandboxPrefix = "sb-apns2-"
+    private static let productionPrefix = "apns2-"
+
+    static func encode(_ data: Data, environment: MSALNativeAuthMFAAPNsEnvironment) throws -> String {
+        guard !data.isEmpty, data.count <= maximumByteCount else {
+            throw MSALNativeAuthMFAError.Reason.invalidDeviceToken
+        }
+        let prefix = environment == .sandbox ? sandboxPrefix : productionPrefix
+        return prefix + data.map { String(format: "%02x", $0) }.joined()
+    }
 }

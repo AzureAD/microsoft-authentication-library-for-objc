@@ -66,6 +66,7 @@ internal extension MSALNativeAuthMFAError {
 
         /// A service rejection with a bounded numeric code or SDK-defined category, never a raw service description.
         case serviceFailure(operation: String, code: String)
+        case expiredAuthenticationChallenge
 
         /// A definitive enrollment rejection, not an uncertain transport or service-fault outcome.
         /// Maps to a general error; fresh enrollment remains an explicit host action.
@@ -202,7 +203,7 @@ internal extension MSALNativeAuthMFAError {
         case .httpFailure(let status):
             type = .generalError
             message = "The MFA service returned HTTP \(status). A submitted operation may already have completed."
-        case .serviceFailure:
+        case .serviceFailure, .expiredAuthenticationChallenge:
             type = .generalError
             message = "The MFA service reported a failure. A submitted operation may already have completed."
         case .enrollmentRejected:

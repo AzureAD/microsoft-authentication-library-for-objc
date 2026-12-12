@@ -1,8 +1,8 @@
 # Handle a forwarded push notification
 
-The host passes Apple's unmodified `userInfo` to `handlePushNotification(payload:isolation:)`, normally omitting the defaulted `isolation` argument. Parsing occurs on the caller's actor before the manager processes the normalized result. Never log the payload.
+The host passes Apple's unmodified `userInfo` to `handlePushNotification(payload:isolation:)`, normally omitting the defaulted `isolation` argument. The parser validates the callback URL against the selected service's endpoint rules on the caller's actor, before the manager processes the notification. Never log the payload.
 
-The SDK participant includes the injected SAS adapter contract. Parsing and enhanced projection are local SDK operations. Arrows to SAS show exact wire-operation names for intended adapter operations. Concrete SAS remains a fail-closed placeholder in this layer, while Keychain storage is implemented. These sequences describe manager orchestration, not live-service or APNs delivery guarantees.
+The SDK participant includes the concrete legacy SAS client. Parsing and enhanced projection are local SDK operations; arrows to SAS show exact wire-operation names. Keychain storage is implemented, while concrete EEID support is outside this layer. These sequences describe manager orchestration, not live-service or APNs delivery guarantees.
 
 ```mermaid
 sequenceDiagram
@@ -28,11 +28,11 @@ sequenceDiagram
         else Callback accepted
             SDK->>SDK: Reserve validation callback
             alt Token-change validation
-                SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request (intended adapter operation)
+                SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request
                 SAS-->>SDK: Confirmed completion
                 SDK->>SDK: Retain confirmed account token, save best-effort under live attempt guard
             else Enrollment validation accepted while activation is in flight
-                SDK->>SAS: PhoneAppValidateDeviceToken (intended adapter operation)
+                SDK->>SAS: PhoneAppValidateDeviceToken
                 SAS-->>SDK: Validation metadata
                 SDK->>SDK: Retain result only for the live enrollment flow
             end
@@ -68,7 +68,7 @@ sequenceDiagram
         alt Complete supported projection
             Note over SDK,SAS: No initial details request
         else Incomplete, unmatched or absent fields
-            SDK->>SAS: PhoneAppAuthentication (intended adapter operation)
+            SDK->>SAS: PhoneAppAuthentication
             SAS-->>SDK: Validated challenge details
         end
         SDK->>SDK: Recheck GUID, registration generation, identity, policy and expiry
@@ -78,12 +78,13 @@ sequenceDiagram
     end
 ```
 
-Unsupported policy and binding failures throw; they do not trigger a weaker fallback. Enhanced projection is an opt-in SAS contract whose default returns no projection. No concrete protocol-specific wire behavior is supplied here. A concurrent response cannot replace an issued context with conflicting identity or policy. Known expiration is checked at issuance and reuse without inventing a deadline or extending it on duplicate delivery.
+Unsupported policy and binding failures throw; they do not trigger a weaker fallback. Enhanced projection is an opt-in SAS contract whose default returns no projection. The concrete legacy client supports complete Authenticator-shaped enhanced pushes, validates their endpoint and account binding, and leaves device-based pushes disabled. Incomplete or unmatched fields fall back to `PhoneAppAuthentication`. A concurrent response cannot replace an issued context with conflicting identity or policy. Known expiration is checked at issuance and reuse without inventing a deadline or extending it on duplicate delivery.
 
 The handler never presents UI or submits approval/denial. Delivery or tapping a notification is not consent. The host interprets explicit actions and invokes [`respond(authSession:action:)`](decision.md) separately with the original session object. Forwarding/awaiting this call does not extend iOS background execution or system callback deadlines. Active sessions are not persisted.
 
 ## Source references
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `handlePushNotification`, `processNotification`, `fetchAuthSession`, `completeValidation`.
-- [SAS notification and client contract](../network/sas/client/MSALNativeAuthSASClient.swift).
+- [Shared APNs payload parser](../notification/MSALNativeAuthMFANotification.swift).
+- [SAS endpoint and challenge operations](../network/sas/client/MSALNativeAuthSASClient.swift).
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): `testHandlePushNotification`, `testEnhancedPush`, and validation-correlation cases.

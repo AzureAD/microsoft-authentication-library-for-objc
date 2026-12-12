@@ -34,7 +34,7 @@ import Foundation
 internal struct MSALNativeAuthSASValidationNotification: Sendable {
     /// Notification identifier used to retrieve enrollment validation.
     let guid: String
-    /// Callback destination subject to client trust checks and manager routing checks.
+    /// Trusted callback destination, matched against the account or captured Start host for token changes.
     let endpoint: URL
     /// Protocol-identified scenario. An absent scenario can identify enrollment, but never a V2 token change.
     let scenario: MSALNativeAuthSASValidationScenario?
@@ -42,19 +42,20 @@ internal struct MSALNativeAuthSASValidationNotification: Sendable {
     let counter: UInt64?
     /// Tenant identifier required to match the pending account for token-change validation.
     let tenantId: String?
-    /// Optional routing evidence retained by the parser; requiredness is specific to the SAS protocol.
+    /// Routing fields omitted by the push compare as empty strings during token-change validation.
     var replicationScope: String?
     var routingHint: String?
     var countryCode: String?
 
+    static func matchesTenant(_ received: String, _ expected: String) -> Bool {
+        if received == expected { return true }
+        guard let id = UUID(uuidString: received) else { return false }
+        return id == UUID(uuidString: expected)
+    }
+
     /// Checks the captured account context without treating local attempt IDs as server correlation.
-    /// Legacy V2 compares the full routing tuple with absent values treated as empty.
-    /// EEID may omit routing fields, but any supplied value must match the pending account.
-    func validateTokenChange(
-        for account: MSALNativeAuthMFAAccountRecord,
-        requireRoutingMetadata: Bool = true
-    ) throws {
-        guard scenario == .tokenChange, counter != nil, tenantId == account.tenantId else {
+    func validateTokenChange(for account: MSALNativeAuthMFAAccountRecord, startEndpoint: URL? = nil) throws {
+        guard scenario == .tokenChange, counter != nil, let tenantId, Self.matchesTenant(tenantId, account.tenantId) else {
             throw MSALNativeAuthMFAError.Reason.unexpectedNotification
         }
         let routing = [
@@ -63,9 +64,13 @@ internal struct MSALNativeAuthSASValidationNotification: Sendable {
             (countryCode, account.countryCode)
         ]
         guard routing.allSatisfy({ received, expected in
-            (!requireRoutingMetadata && received == nil) || (received ?? "") == expected
+            (received ?? "") == expected
         }) else {
             throw MSALNativeAuthMFAError.Reason.unexpectedNotification
+        }
+        guard let callbackHost = endpoint.host?.lowercased(),
+              callbackHost == account.endpoint.host?.lowercased() || callbackHost == startEndpoint?.host?.lowercased() else {
+            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
     }
 }

@@ -27,17 +27,17 @@
 
 import Foundation
 
-/// Registration metadata returned after validating delivery of an enrollment push.
-///
-/// The manager reconciles this response with the activation identity before confirming enrollment.
-/// Retained only for the current flow; a later enrollment must validate again.
-internal struct MSALNativeAuthSASValidationResult: Codable, Sendable {
-    /// Username to compare with activation; an empty value leaves activation as the identity source.
-    let username: String
-    /// Account display name used in the registration result.
-    let accountName: String
-    /// Server-provided grouping value retained with the registration for discovery identity matching.
-    let groupKey: String
-    /// Opaque SAS anti-abuse value retained for subsequent requests.
-    let dosPreventer: String
+internal final class MSALNativeAuthSASLegacyStartDeviceTokenChangeRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
+    init(
+        account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL,
+        makeSessionManager: SessionFactory
+    ) throws {
+        try super.init(operation: "PhoneAppStartDeviceTokenChangeV2Request", endpoint: endpoint, fields: [
+            XML(name: "newDeviceToken", text: token),
+            XML(name: "version", text: MSALNativeAuthSASLegacyDeviceMetadata.version),
+            XML(name: "osVersion", text: MSALNativeAuthSASLegacyDeviceMetadata.osVersion),
+            XML(name: "appPackageName", text: Bundle.main.bundleIdentifier ?? ""),
+            XML(name: "notificationType", text: environment == .sandbox ? "APNS_SANDBOX" : "APNS2")
+        ], headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
+    }
 }

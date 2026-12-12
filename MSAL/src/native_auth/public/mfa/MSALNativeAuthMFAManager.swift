@@ -85,6 +85,10 @@ public actor MSALNativeAuthMFAManager {
         @TaskLocal static var correlationId: UUID?
     }
 
+    internal nonisolated static var currentOperationCorrelationId: UUID? {
+        OperationContext.correlationId
+    }
+
     /// Coordinates one enrollment or token-change attempt with its asynchronous validation push.
     /// Lives only in memory; a restart does not resume validation callbacks.
     private struct DeviceTokenValidationState {
@@ -159,7 +163,7 @@ public actor MSALNativeAuthMFAManager {
 
     /// Owns SAS protocol operations. Nonisolated access allows push parsing on the caller's actor
     /// before the non-Sendable payload is replaced with a normalized notification.
-    private nonisolated let sasClient: any MSALNativeAuthSASClient
+    private let sasClient: any MSALNativeAuthSASClient
 
     /// Persists registrations and global activated/previous tokens, never live attempts or decision history.
     private let storage: any MSALNativeAuthMFAStoring
@@ -438,7 +442,7 @@ public actor MSALNativeAuthMFAManager {
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> [MSALNativeAuthMFAAuthSession] {
         let parsedNotification = Result {
-            try sasClient.notification(payload)
+            try MSALNativeAuthMFANotification.parse(payload, validateEndpoint: MSALNativeAuthMFASASEndpoint.notification)
         }
 
         return try await withErrorMapping { manager in
@@ -544,7 +548,7 @@ public actor MSALNativeAuthMFAManager {
     /// - Throws: Invalid token, conflicting work, the first account failure, storage, or cancellation errors.
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func updateDeviceToken(_ data: Data, environment: MSALNativeAuthMFAAPNsEnvironment) async throws {
-        let deviceToken = try sasClient.deviceToken(data, environment: environment)
+        let deviceToken = try MSALNativeAuthMFADeviceToken.encode(data, environment: environment)
         currentToken = deviceToken
 
         guard deviceTokenValidationState == nil, !isUpdatingDeviceToken, !isSubmittingDeletion else {
@@ -681,14 +685,16 @@ public actor MSALNativeAuthMFAManager {
     /// An in-flight validation callback may outlive its waiter, but cannot confirm or persist an abandoned enrollment.
     /// Server-confirmed enrollment is persisted even if cancellation occurs while confirmation is in flight.
     /// A confirmed replacement invalidates its old sessions and history before saving; failed persistence makes the old account unavailable.
-    /// - Parameter parameters: Activation input interpreted by the configured SAS client.
+    /// - Parameter parameters: Parsed registration parameters supplied by the app.
     /// - Returns: The confirmed registration projected for the caller.
     /// - Throws: Invalid input, missing push registration, conflicting work, validation, network, storage, or cancellation errors.
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func enrollAccount(
         _ parameters: MSALNativeAuthMFARegistrationParameters
     ) async throws -> MSALNativeAuthMFARegistrationResult {
-        let activationInput = try sasClient.activationInput(parameters)
+        guard let activationCode = parameters.activationCode, let activationURL = parameters.activationURL else {
+            throw Failure.invalidActivationInput
+        }
         let storedState = try loadState()
         guard let deviceToken = currentDeviceToken(in: storedState) else {
             throw Failure.missingPushRegistration
@@ -726,7 +732,8 @@ public actor MSALNativeAuthMFAManager {
         do {
             defer { deviceTokenValidationState?.acceptsEnrollmentNotifications = false }
             activation = try await sasClient.activate(
-                input: activationInput,
+                code: activationCode,
+                endpoint: activationURL,
                 token: deviceToken,
                 deviceName: deviceName
             )
@@ -737,7 +744,7 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.unexpectedNotification
         }
 
-        if let validationTenantId, validationTenantId != activation.tenantId {
+        if let validationTenantId, !MSALNativeAuthSASValidationNotification.matchesTenant(validationTenantId, activation.tenantId) {
             throw Failure.invalidResponse
         }
 
@@ -750,7 +757,7 @@ public actor MSALNativeAuthMFAManager {
         try Task.checkCancellation()
         let registrationId = try await sasClient.confirmActivation(
             code: activation.confirmationCode,
-            endpoint: activationInput.endpoint
+            endpoint: activationURL
         )
 
         let account = MSALNativeAuthMFAAccountRecord(
@@ -853,12 +860,7 @@ public actor MSALNativeAuthMFAManager {
             guard let account = pendingValidation.account else {
                 throw Failure.unexpectedNotification
             }
-            try sasClient.validateTokenChangeNotification(validationNotification, for: account)
-            guard let callbackHost = validationEndpoint.host?.lowercased(),
-                  callbackHost == account.endpoint.host?.lowercased()
-                    || callbackHost == pendingValidation.requestEndpoint?.host?.lowercased() else {
-                throw Failure.untrustedEndpoint
-            }
+            try validationNotification.validateTokenChange(for: account, startEndpoint: pendingValidation.requestEndpoint)
         }
 
         guard !pendingValidation.isProcessingNotification else {
@@ -952,9 +954,9 @@ public actor MSALNativeAuthMFAManager {
                 throw Failure.unknownAccount
             }
             try ensureRegistrationAvailable(account.phoneAppDetailId)
-            let queryAccount = sasClient.pendingAuthenticationAccount(account, activatedToken: storedState.activatedToken)
+            let queryAccount = account.pendingQueryAccount(activatedToken: storedState.activatedToken)
             if checkedQueries.contains(where: {
-                $0.endpoint == requestEndpoint && sasClient.canSharePendingAuthenticationQuery(queryAccount, with: $0.account)
+                $0.endpoint == requestEndpoint && queryAccount.hasSamePendingQueryInputs(as: $0.account)
             }) {
                 continue
             }
@@ -993,7 +995,7 @@ public actor MSALNativeAuthMFAManager {
                     counter: pendingAuthentication.counter
                 )
             } catch {
-                guard (error as? Failure) == .unsupportedPolicy || sasClient.shouldSuppressPendingAuthenticationError(error) else {
+                guard let failure = error as? Failure, failure == .unsupportedPolicy || failure == .expiredAuthenticationChallenge else {
                     throw error
                 }
                 MSALNativeAuthLogger.log(level: .info, context: nil, format: "MFA polling found no supported active session")
@@ -1359,9 +1361,9 @@ public actor MSALNativeAuthMFAManager {
         }
 
         let requestedGenerations = registrationGenerations
-        let challenge = try await retrieveAuthenticationChallenge(
-            guid: guid, endpoint: endpoint, account: account, counter: counter,
-            fields: fields, deviceToken: deviceToken, accounts: storedState.accounts
+        let challenge = try await sasClient.resolveAuthenticationChallenge(
+            guid: guid, token: deviceToken, account: account, counter: counter, endpoint: endpoint,
+            pushFields: fields, accounts: storedState.accounts
         )
         guard let sessionId = UUID(uuidString: challenge.guid), guid.isEmpty || requestedSessionId == sessionId else {
             throw Failure.invalidResponse
@@ -1376,26 +1378,6 @@ public actor MSALNativeAuthMFAManager {
 
         return try reconcileAuthSession(
             challenge: challenge, sessionId: sessionId, endpoint: endpoint, account: account, deviceToken: deviceToken
-        )
-    }
-
-    private func retrieveAuthenticationChallenge(
-        guid: String,
-        endpoint: URL,
-        account: MSALNativeAuthMFAAccountRecord?,
-        counter: UInt64?,
-        fields: [String: String],
-        deviceToken: String,
-        accounts: [MSALNativeAuthMFAAccountRecord]
-    ) async throws -> MSALNativeAuthSASAuthenticationResult {
-        if !fields.isEmpty,
-           let enhanced = try sasClient.authenticationChallenge(
-               from: fields, guid: guid, token: deviceToken, accounts: accounts, endpoint: endpoint
-           ) {
-            return enhanced
-        }
-        return try await sasClient.fetchAuthenticationChallenge(
-            guid: guid, token: deviceToken, account: account, counter: counter, endpoint: endpoint
         )
     }
 
