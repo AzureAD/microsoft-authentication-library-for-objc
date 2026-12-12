@@ -1,0 +1,94 @@
+name: AuthPlatform PostgreSQL and Dropbox Preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_backup:
+        description: "Run read-only PostgreSQL and Dropbox verification only"
+        required: true
+        type: choice
+        options:
+          - "no"
+          - "verify_only"
+        default: "no"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: authplatform-one-time-encrypted-backup
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: inputs.confirm_backup == 'verify_only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Verify PostgreSQL and Dropbox without starting a backup
+        shell: bash
+        env:
+          BACKUP_TRIGGER_TOKEN: ${{ secrets.BACKUP_TRIGGER_TOKEN }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          base = "https://authplatform-backup-runner.onrender.com"
+          token = os.environ.get("BACKUP_TRIGGER_TOKEN", "")
+
+          if len(token) < 32:
+              raise SystemExit(
+                  "BACKUP_TRIGGER_TOKEN is missing or invalid. No backup was triggered."
+              )
+
+          request = urllib.request.Request(
+              base + "/verify",
+              headers={
+                  "Authorization": "Bearer " + token,
+                  "Cache-Control": "no-store",
+                  "Accept": "application/json",
+              },
+              method="GET",
+          )
+
+          try:
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  result = json.loads(response.read().decode("utf-8"))
+                  status = response.status
+          except urllib.error.HTTPError as exc:
+              raise SystemExit(
+                  f"Authenticated preflight failed: HTTP {exc.code}."
+              ) from None
+          except Exception as exc:
+              raise SystemExit(
+                  f"Preflight request failed: {type(exc).__name__}."
+              ) from None
+
+          checks = {
+              "HTTP success": status == 200,
+              "runner status": result.get("status") == "ok",
+              "PostgreSQL": result.get("postgresql") == "connected",
+              "Dropbox": result.get("dropbox") == "authenticated_folder_read",
+              "read only": result.get("read_only") is True,
+              "backup not started": result.get("backup_started") is False,
+          }
+
+          failed = [name for name, passed in checks.items() if not passed]
+
+          for name, passed in checks.items():
+              print(f"{name}: {'PASS' if passed else 'FAIL'}")
+
+          if failed:
+              raise SystemExit(
+                  "Preflight failed. No backup request was sent."
+              )
+
+          print("PREFLIGHT PASSED. No backup was started.")
+          PY
