@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name         = "MSAL"
-  s.version      = "2.18.1"
+  s.version      = "2.19.2"
   s.summary      = "Microsoft Authentication Library (MSAL) for iOS"
   s.description  = <<-DESC
                    The MSAL library for iOS gives your app the ability to begin using the Microsoft Cloud by supporting Microsoft Azure Active Directory and Microsoft Accounts in a converged experience using industry standard OAuth2 and OpenID Connect. The library also supports Microsoft Azure B2C for those using our hosted identity management service.
@@ -33,12 +33,15 @@ Pod::Spec.new do |s|
   
   common_xcconfig = { 
     'CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF' => 'NO',
+    'HEADER_SEARCH_PATHS' => '$(inherited) "$(PODS_TARGET_SRCROOT)/MSAL"',
     'GCC_PREPROCESSOR_DEFINITIONS' => '$(inherited) MSAL_COCOAPOD=1' 
   }
   
   common_source_files = [
     "MSAL/src/**/*.{h,m}", 
     "MSAL/src/public/token_provider/**/*.swift",
+    "MSAL/src/util/MSIDHttpRequestProtocol+Async.swift",
+    "MSAL/module.modulemap",
     "MSAL/IdentityCore/IdentityCore/src/**/*.{h,m,swift}"
   ]
   
@@ -74,12 +77,9 @@ Pod::Spec.new do |s|
   end
 
   s.subspec 'native-auth' do |nat|
-    nat.pod_target_xcconfig = common_xcconfig.merge({ 
-      'HEADER_SEARCH_PATHS' => "$SRCROOT/MSAL" 
-    })
+    nat.pod_target_xcconfig = common_xcconfig
     nat.source_files = common_source_files + [
-      "MSAL/src/native_auth/**/*.{h,m,swift}", 
-      "MSAL/module.modulemap"
+      "MSAL/src/native_auth/**/*.{h,m,swift}"
     ]
     apply_common_config.call(nat)
   end
