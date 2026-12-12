@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Authenticated, single-execution HTTP trigger for the backup container."""
+import base64
+import hashlib
 import hmac
 import json
 import os
+import re
+import struct
 import subprocess
 import threading
+import time
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -13,6 +18,50 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 TOKEN = os.environ.get("BACKUP_TRIGGER_TOKEN", "")
 state = {"status": "idle", "result": None}
 lock = threading.Lock()
+
+# Authy and other authenticator apps support the standard RFC 6238 TOTP format.
+# Keep the replay counter in memory; this one-time runner accepts only one backup
+# execution per container lifetime.
+_totp_lock = threading.Lock()
+_last_accepted_totp_counter = -1
+TOTP_PERIOD_SECONDS = 30
+TOTP_DIGITS = 6
+TOTP_WINDOW = 1
+
+
+def totp_code(secret, counter):
+    """Generate a six-digit RFC 6238 code using HMAC-SHA1."""
+    normalized = secret.strip().replace(" ", "").upper()
+    if not normalized or not re.fullmatch(r"[A-Z2-7]+=*", normalized):
+        raise ValueError("invalid_totp_secret")
+    key = base64.b32decode(normalized + "=" * ((8 - len(normalized) % 8) % 8), casefold=True)
+    if len(key) < 20:
+        raise ValueError("totp_secret_too_short")
+    message = struct.pack(">Q", counter)
+    digest = hmac.new(key, message, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    binary = struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF
+    return f"{binary % (10 ** TOTP_DIGITS):0{TOTP_DIGITS}d}"
+
+
+def verify_totp_code(secret, supplied_code, now=None):
+    """Constant-time TOTP verification with one-step clock tolerance and replay protection."""
+    global _last_accepted_totp_counter
+    if not re.fullmatch(r"[0-9]{6}", supplied_code or ""):
+        return False
+    try:
+        current_counter = int((time.time() if now is None else now) // TOTP_PERIOD_SECONDS)
+        candidates = range(max(0, current_counter - TOTP_WINDOW), current_counter + TOTP_WINDOW + 1)
+        with _totp_lock:
+            for counter in candidates:
+                if counter <= _last_accepted_totp_counter:
+                    continue
+                if hmac.compare_digest(totp_code(secret, counter), supplied_code):
+                    _last_accepted_totp_counter = counter
+                    return True
+    except (ValueError, TypeError):
+        return False
+    return False
 
 EXPECTED_TABLES = (
     "users",
@@ -292,6 +341,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(404, {"error": "not_found"})
             return
         if not self.authorized():
+            return
+        totp_secret = os.environ.get("BACKUP_TOTP_SECRET", "")
+        if not totp_secret:
+            self.send_json(503, {"error": "authenticator_not_configured"})
+            return
+        if not verify_totp_code(totp_secret, self.headers.get("X-Authy-TOTP", "")):
+            self.send_json(401, {"error": "invalid_or_reused_authenticator_code"})
             return
         with lock:
             if state["status"] != "idle":
