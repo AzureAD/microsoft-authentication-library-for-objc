@@ -10,6 +10,7 @@ Set these directly in the Render Web Service environment settings. Never commit 
 - `DROPBOX_ACCESS_TOKEN`: short-lived Dropbox OAuth token with only `files.content.write` and `files.metadata.read` scopes. Do not grant sharing scopes.
 - `BACKUP_ENCRYPTION_PASSPHRASE`: unique random passphrase of at least 24 characters; store separately from the backup.
 - `BACKUP_TRIGGER_TOKEN`: separate random bearer token of at least 32 characters; store in a password manager.
+- `BACKUP_TOTP_SECRET`: 20 random bytes encoded as unpadded Base32; keep this secret only in Render and the authenticator enrollment QR.
 - Optional `DROPBOX_DEST`: defaults to `/AuthPlatform Backups`.
 - Optional `BACKUP_FILENAME`: defaults to `authplatform-production-one-time.dump.gpg`.
 
@@ -23,9 +24,11 @@ The staging folder was created at the Dropbox account root (`/AuthPlatform Backu
 
 The repository workflow is `.github/workflows/authplatform-one-time-encrypted-backup.yml`.
 It is deliberately manual-only (`workflow_dispatch`) and requires the operator to select
-`confirm_backup=yes`. It checks that `GET /status` is idle, sends exactly one
-authenticated `POST /run`, polls for completion, and validates the returned upload
-metadata without printing credentials.
+`confirm_backup=yes`. The runner requires both the bearer token and a current six-digit
+RFC 6238 TOTP code in the `X-Authy-TOTP` header for `POST /run`. Authy can enroll this
+standard TOTP account by scanning an `otpauth://` QR code. The workflow accepts the
+short-lived code as a manual dispatch input; GitHub workflow run access should therefore
+be restricted to trusted repository operators. The code is never printed by the workflow.
 
 Before the workflow can run:
 
@@ -84,7 +87,8 @@ Example response shape (counts shown here are illustrative only):
 
 1. Configure all secrets above in the Render service Environment page.
 2. Deploy and wait for `/health` to return ready.
-3. Send one HTTPS POST to `/run` with header `Authorization: Bearer <BACKUP_TRIGGER_TOKEN>`. Never put the token in a URL or chat.
+3. Send one HTTPS POST to `/run` with both `Authorization: Bearer <BACKUP_TRIGGER_TOKEN>`
+   and `X-Authy-TOTP: <current-six-digit-code>`. Never put either value in a URL or chat.
 4. Poll `/status` until it reports `succeeded` or `failed`.
 5. Download the encrypted `.gpg` file from Dropbox to the iPhone and move it into `iCloud Drive/AuthPlatform Backups/`.
 6. Revoke the Dropbox token, remove the trigger token and passphrase from Render, then suspend or delete the runner service.
@@ -99,7 +103,8 @@ The fixed Dropbox filename uses add-only upload with strict conflict handling to
 - GPG symmetric AES-256 encryption occurs before any network upload.
 - Dropbox upload uses the content API only; no shared link is created.
 - Plaintext is held in an ephemeral container directory and removed when the process exits.
-- The service does not log request headers, tokens, passphrases, database URLs, or subprocess stderr.
+- The service does not log request headers, TOTP codes, tokens, passphrases, database URLs, or subprocess stderr.
+- TOTP uses HMAC-SHA1, six digits, and a 30-second period as specified by RFC 6238; a one-step clock-skew window is allowed and accepted counters cannot be reused during the container lifetime.
 - A successful upload and archive listing are not a restore test. Restore validation must occur against an isolated, disposable PostgreSQL instance, never production.
 
 ## Decryption
