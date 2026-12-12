@@ -28,15 +28,11 @@
 import Foundation
 
 internal class MSALNativeAuthSASLegacyActivationRequest: MSALNativeAuthMFASASRequest {
-    private typealias Failure = MSALNativeAuthMFAError.Reason
-
     private static let namespace = "http://www.phonefactor.com/PfPaWs"
     private static let soapActionHeader = "SOAPAction"
     private static let activationService = "PfPaWs.asmx"
-    private let operation: String
 
     init(operation: String, endpoint registrationURL: URL, fields: [XML], makeSessionManager: SessionFactory) throws {
-        self.operation = operation
         let base = try MSALNativeAuthMFASASEndpoint.validate(registrationURL.absoluteString)
         let endpoint = base.lastPathComponent.caseInsensitiveCompare(Self.activationService) == .orderedSame
             ? base : base.appendingPathComponent(Self.activationService)
@@ -48,31 +44,7 @@ internal class MSALNativeAuthSASLegacyActivationRequest: MSALNativeAuthMFASASReq
         try super.init(
             endpoint: endpoint, envelope: envelope, headers: [Self.soapActionHeader: Self.namespace + "/" + operation],
             route: MSALNativeAuthMFASASEndpoint.Route.activation, correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
-            makeSessionManager: makeSessionManager
+            responseEnvelope: .activation(operation: operation), makeSessionManager: makeSessionManager
         )
-    }
-
-    override func execute(isolation: isolated (any Actor)? = #isolation) async throws -> XML {
-        let response = try await super.execute(isolation: isolation)
-        let body = try response.child("Body")
-        if body.children.contains(where: { $0.name == "Fault" }) {
-            throw Failure.serviceFailure(operation: operation, code: "SOAPFault")
-        }
-        let result = try body.child(operation + "Response")
-        let outcome = try result.value(operation + "Result").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard ["true", "1", "false", "0"].contains(outcome) else { throw Failure.invalidResponse }
-        if outcome == "false" || outcome == "0" {
-            var code = "Rejected"
-            if result.children.contains(where: { $0.name == "error" }),
-               let value = try result.child("error").optionalValue("Code") {
-                let numericCode = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !numericCode.isEmpty, numericCode.utf8.count <= 10,
-                   numericCode.utf8.allSatisfy({ (48...57).contains($0) }) {
-                    code = numericCode
-                }
-            }
-            throw Failure.enrollmentRejected(code: code)
-        }
-        return result
     }
 }

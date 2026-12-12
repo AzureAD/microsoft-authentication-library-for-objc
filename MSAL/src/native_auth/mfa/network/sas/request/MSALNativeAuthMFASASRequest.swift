@@ -33,7 +33,7 @@ internal protocol MSALNativeAuthMFASASRoute: Sendable {
     func validateSASResponse(_ response: HTTPURLResponse) throws
 }
 
-internal class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
+internal class MSALNativeAuthMFASASRequest: MSALNativeAuthMFAHttpRequest {
     typealias XML = MSALNativeAuthMFAXml
     typealias SessionFactory = () throws -> MSIDURLSessionManager
 
@@ -43,6 +43,7 @@ internal class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
         headers: [String: String],
         route: any MSALNativeAuthMFASASRoute,
         correlationId: UUID,
+        responseEnvelope: MSALNativeAuthMFASASResponseSerializer.Envelope = .raw,
         makeSessionManager: SessionFactory = MSALNativeAuthMFARequestConfigurator.makeSessionManager
     ) throws {
         var urlRequest = URLRequest(url: endpoint)
@@ -60,21 +61,8 @@ internal class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
             self,
             urlRequest: urlRequest,
             correlationId: correlationId,
-            responseSerializer: MSALNativeAuthMFASASResponseSerializer(route),
+            responseSerializer: MSALNativeAuthMFASASResponseSerializer(route, envelope: responseEnvelope),
             makeSessionManager: makeSessionManager
         )
-    }
-
-    func execute(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFAXml {
-        defer { sessionManager.session.finishTasksAndInvalidate() }
-
-        try Task.checkCancellation()
-        let result = await sendAsync(isolation: isolation)
-        let serialized = try result.mapError(MSALNativeAuthMFAHttpErrorHandler.callbackError).get()
-
-        guard let response = serialized as? MSALNativeAuthMFASASResponse else {
-            throw MSALNativeAuthMFAError.Reason.invalidResponse
-        }
-        return response.xml
     }
 }

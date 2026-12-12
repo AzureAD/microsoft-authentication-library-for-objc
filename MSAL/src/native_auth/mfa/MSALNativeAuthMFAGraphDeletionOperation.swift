@@ -58,7 +58,7 @@ internal final class MSALNativeAuthMFAGraphDeletionOperation {
                 correlationId: correlationId,
                 accessToken: accessToken
             )
-            try await request.submit(isolation: isolation)
+            _ = try await request.sendMFARequest(expecting: Int.self, isolation: isolation)
         }
     }
 

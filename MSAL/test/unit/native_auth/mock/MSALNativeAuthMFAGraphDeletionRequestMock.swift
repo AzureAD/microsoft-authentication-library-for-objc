@@ -96,7 +96,7 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
         let request = try MSALNativeAuthMFASerializedSASRequestMock(endpoint: url, completion: self)
-        return try await request.execute(isolation: isolation)
+        return try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self, isolation: isolation).xml
     }
 }
 

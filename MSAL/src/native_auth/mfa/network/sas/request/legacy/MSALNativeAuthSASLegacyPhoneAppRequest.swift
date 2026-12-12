@@ -34,18 +34,12 @@ internal enum MSALNativeAuthSASLegacyDeviceMetadata {
 }
 
 internal class MSALNativeAuthSASLegacyPhoneAppRequest: MSALNativeAuthMFASASRequest {
-    private typealias Failure = MSALNativeAuthMFAError.Reason
-
     private static let phoneAppActionHeader = "x-ms-mac-action"
     private static let requestSuffix = "Request"
-    private let operation: String
-    private let responseTag: String
 
     init(operation: String, endpoint: URL, fields: [XML], headers: [String: String] = [:], makeSessionManager: SessionFactory) throws {
-        self.operation = operation
         let tag = operation.prefix(1).lowercased() + operation.dropFirst()
         let operationTag = tag.hasSuffix(Self.requestSuffix) ? String(tag.dropLast(Self.requestSuffix.count)) : tag
-        responseTag = operationTag + "Response"
         let body = XML(
             name: "pfpMessage", attributes: ["version": "1.6"],
             children: [
@@ -68,17 +62,8 @@ internal class MSALNativeAuthSASLegacyPhoneAppRequest: MSALNativeAuthMFASASReque
         try super.init(
             endpoint: endpoint, envelope: body, headers: requestHeaders,
             route: MSALNativeAuthMFASASEndpoint.Route.phoneApp, correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
-            makeSessionManager: makeSessionManager
+            responseEnvelope: .phoneApp(operation: operation, responseTag: operationTag + "Response"), makeSessionManager: makeSessionManager
         )
-    }
-
-    override func execute(isolation: isolated (any Actor)? = #isolation) async throws -> XML {
-        let result = try await super.execute(isolation: isolation)
-        let response = try result.child("response")
-        guard try response.child("status").attributes["disposition"] == "success" else {
-            throw Failure.serviceFailure(operation: operation, code: "Rejected")
-        }
-        return try response.child(responseTag)
     }
 
     static func phoneAppContext(guid: String, token: String, proof: String, needsDos: Bool) -> XML {

@@ -29,10 +29,19 @@ import Foundation
 @_implementationOnly import MSAL_Private
 
 internal final class MSALNativeAuthMFASASResponseSerializer: NSObject, MSIDResponseSerialization {
-    private let route: any MSALNativeAuthMFASASRoute
+    private typealias Failure = MSALNativeAuthMFAError.Reason
+    enum Envelope {
+        case raw
+        case activation(operation: String)
+        case phoneApp(operation: String, responseTag: String)
+    }
 
-    init(_ route: any MSALNativeAuthMFASASRoute) {
+    private let route: any MSALNativeAuthMFASASRoute
+    private let envelope: Envelope
+
+    init(_ route: any MSALNativeAuthMFASASRoute, envelope: Envelope = .raw) {
         self.route = route
+        self.envelope = envelope
     }
 
     func responseObject(for response: HTTPURLResponse?, data: Data?, context: MSIDRequestContext?) throws -> Any {
@@ -43,6 +52,41 @@ internal final class MSALNativeAuthMFASASResponseSerializer: NSObject, MSIDRespo
         guard response.expectedContentLength <= MSALNativeAuthMFAXml.maximumResponseBytes, let data else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
-        return try MSALNativeAuthMFASASResponse(MSALNativeAuthMFAXml.parse(data))
+        let xml = try MSALNativeAuthMFAXml.parse(data)
+        switch envelope {
+        case .raw:
+            return MSALNativeAuthMFASASResponse(xml)
+        case .phoneApp(let operation, let responseTag):
+            let response = try xml.child("response")
+            guard try response.child("status").attributes["disposition"] == "success" else {
+                throw Failure.serviceFailure(operation: operation, code: "Rejected")
+            }
+            return try MSALNativeAuthMFASASResponse(response.child(responseTag))
+        case .activation(let operation):
+            return try MSALNativeAuthMFASASResponse(activationResult(in: xml, operation: operation))
+        }
+    }
+
+    private func activationResult(in xml: MSALNativeAuthMFAXml, operation: String) throws -> MSALNativeAuthMFAXml {
+        let body = try xml.child("Body")
+        if body.children.contains(where: { $0.name == "Fault" }) {
+            throw Failure.serviceFailure(operation: operation, code: "SOAPFault")
+        }
+        let result = try body.child(operation + "Response")
+        let outcome = try result.value(operation + "Result").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard ["true", "1", "false", "0"].contains(outcome) else { throw Failure.invalidResponse }
+        if outcome == "false" || outcome == "0" {
+            var code = "Rejected"
+            if result.children.contains(where: { $0.name == "error" }),
+               let value = try result.child("error").optionalValue("Code") {
+                let numericCode = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !numericCode.isEmpty, numericCode.utf8.count <= 10,
+                   numericCode.utf8.allSatisfy({ (48...57).contains($0) }) {
+                    code = numericCode
+                }
+            }
+            throw Failure.enrollmentRejected(code: code)
+        }
+        return result
     }
 }

@@ -148,7 +148,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         request.sessionManager.session.invalidateAndCancel()
         request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
 
-        let response = try await request.execute()
+        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self).xml
 
         let sent = try XCTUnwrap(transport.state.snapshot.requests.first)
         XCTAssertEqual(sent.url, endpoint)
@@ -188,7 +188,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         request.sessionManager.session.invalidateAndCancel()
         request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
 
-        let response = try await request.execute()
+        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self).xml
         let sent = try XCTUnwrap(transport.state.snapshot.requests.first)
         XCTAssertEqual(sent.url, endpoint)
         XCTAssertEqual(sent.httpMethod, "POST")
@@ -465,7 +465,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
             request.sessionManager.session.invalidateAndCancel()
             request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
-            try await request.submit(isolation: isolation)
+            _ = try await request.sendMFARequest(expecting: Int.self, isolation: isolation)
         }
     }
 
