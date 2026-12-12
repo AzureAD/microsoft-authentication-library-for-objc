@@ -58,7 +58,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        let endpoint = try XCTUnwrap(URL(string: "https://sas.example.test/validation"))
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
         let account = MSALNativeAuthMFAAccountRecord(
             phoneAppDetailId: "registration-one", name: "Test account", username: "user@example.test",
             secret: "unit-test-secret", groupKey: "unit-test-group",
@@ -105,10 +105,19 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         try super.tearDownWithError()
     }
 
+    func testPush_whenCallbackURLIsUntrusted_shouldRejectBeforeLoadingAccountsOrCallingSAS() async throws {
+        let manager = try makeManager()
+        let payload = ["type": "auth", "guid": guid, "url": "https://example.invalid/pad"]
+        let error = await captureMFAOperationError { try await manager.handlePushNotification(payload: payload) }
+        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .untrustedEndpoint)
+        XCTAssertEqual(try XCTUnwrap(storage).state.snapshot.loadCount, 0)
+        XCTAssertTrue(try XCTUnwrap(sas).state.snapshot.calls.isEmpty)
+    }
+
     func testNotificationFields_whenOptionalMetadataPresent_shouldPreserveValuesWithoutInterpretingScenario() throws {
         let payload: [String: String] = [
             "type": "validate", "guid": guid,
-            "url": "https://sas.example.test/validation", "oathCounter": "7",
+            "url": "https://sas.microsoft.com/pad", "oathCounter": "7",
             "tenantId": "test-tenant", "deviceToken": token,
             "validationScenario": "dEvIcEtOkEnChAnGe", "deviceTokenChangeVersion": "V2",
             "replicationScope": "scope", "routingHint": "hint", "countryCode": "US"
@@ -746,7 +755,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             "secret": "unit-test-secret", "groupKey": "unit-test-group",
             "tenantId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
             "objectId": "11111111-aaaa-bbbb-cccc-222222222222",
-            "endpoint": "https://sas.example.test/validation",
+            "endpoint": "https://sas.microsoft.com/pad",
             "replicationScope": "", "routingHint": "", "countryCode": "",
             "activatedToken": "unit-test-apns-token", "dosPreventer": "unit-test-dos"
         ]
@@ -868,7 +877,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(sas.state.snapshot.calls, [
             .startTokenChange(account.phoneAppDetailId, expectedToken, .production, endpoint),
             .startTokenChange(account.phoneAppDetailId, expectedToken, .production, endpoint),
-            .notificationEndpoint,
             .completeTokenChange(account.phoneAppDetailId, expectedToken, 7, endpoint)
         ])
     }
@@ -1156,10 +1164,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
         XCTAssertEqual(sas.state.snapshot.calls, [
             .startTokenChange(account.phoneAppDetailId, replacementToken, .production, endpoint),
-            .notificationEndpoint,
             .completeTokenChange(account.phoneAppDetailId, replacementToken, 7, endpoint),
             .startTokenChange(newRegistrationId, replacementToken, .production, endpoint),
-            .notificationEndpoint,
             .completeTokenChange(newRegistrationId, replacementToken, 7, endpoint)
         ])
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.activatedToken), [replacementToken, replacementToken])
@@ -1345,10 +1351,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(checkpoints.last?.accounts.last?.activatedToken, token)
         XCTAssertEqual(sas.state.snapshot.calls, [
             .startTokenChange(account.phoneAppDetailId, expectedToken, .production, endpoint),
-            .notificationEndpoint,
             .completeTokenChange(account.phoneAppDetailId, expectedToken, 7, endpoint),
             .startTokenChange(second.phoneAppDetailId, expectedToken, .production, endpoint),
-            .notificationEndpoint,
             .completeTokenChange(second.phoneAppDetailId, expectedToken, 7, endpoint)
         ])
     }
@@ -1659,7 +1663,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(saved.previousToken, token)
         XCTAssertEqual(sas.state.snapshot.calls, [
             .startTokenChange(account.phoneAppDetailId, expectedToken, .production, endpoint),
-            .notificationEndpoint,
             .completeTokenChange(account.phoneAppDetailId, expectedToken, 7, endpoint)
         ])
     }
@@ -1962,10 +1965,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(storage.state.snapshot.stored.previousToken, token)
         XCTAssertEqual(sas.state.snapshot.calls, [
             .startTokenChange(account.phoneAppDetailId, expectedToken, .production, endpoint),
-            .notificationEndpoint,
             .completeTokenChange(account.phoneAppDetailId, expectedToken, 7, endpoint),
             .startTokenChange(second.phoneAppDetailId, expectedToken, .production, endpoint),
-            .notificationEndpoint,
             .completeTokenChange(second.phoneAppDetailId, expectedToken, 7, endpoint)
         ])
 
@@ -2093,7 +2094,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(saved.stored.accounts.first?.activatedToken, token)
         XCTAssertEqual(saved.saveAttempts.count, 1)
         XCTAssertEqual(sas.state.snapshot.calls, [
-            .activate("unit-test-activation", endpoint, token, "Unit Test Device"), .notificationEndpoint,
+            .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
             .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint)
         ])
     }
@@ -2173,8 +2174,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(result.registrationId, account.phoneAppDetailId)
         XCTAssertEqual(storage.state.snapshot.stored.accounts.first?.activatedToken, token)
         XCTAssertEqual(sas.state.snapshot.calls, [
-            .activate("unit-test-activation", endpoint, token, "Unit Test Device"), .notificationEndpoint,
-            .validate(guid, token, endpoint), .notificationEndpoint, .confirm("unit-test-confirmation", endpoint)
+            .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
+            .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint)
         ])
     }
 
@@ -2248,9 +2249,9 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(stateBeforePush.accounts.isEmpty)
         XCTAssertEqual(storage.state.snapshot.stored.accounts.count, 1)
         XCTAssertEqual(sas.state.snapshot.calls, [
-            .activate("unit-test-activation", endpoint, token, "Unit Test Device"), .notificationEndpoint,
-            .notificationEndpoint, .notificationEndpoint, .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
-            .notificationEndpoint, .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint)
+            .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
+            .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
+            .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint)
         ])
     }
 
@@ -2340,13 +2341,13 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(afterValidation.accounts.isEmpty)
         XCTAssertEqual(writesBeforeRetry, 0)
         XCTAssertEqual(callsBeforeRetry, [
-            .activate("unit-test-activation", endpoint, token, "Unit Test Device"), .notificationEndpoint,
-            .validate(guid, token, endpoint), .notificationEndpoint
+            .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
+            .validate(guid, token, endpoint)
         ])
         XCTAssertEqual(result.registrationId, account.phoneAppDetailId)
         XCTAssertEqual(sas.state.snapshot.calls, callsBeforeRetry + [
             .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
-            .notificationEndpoint, .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint)
+            .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint)
         ])
     }
 
@@ -2389,7 +2390,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
         XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
         XCTAssertEqual(sas.state.snapshot.calls, [
-            .activate("unit-test-activation", endpoint, token, "Unit Test Device"), .notificationEndpoint, .notificationEndpoint,
+            .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
             .activate("fresh-activation", endpoint, token, "Unit Test Device")
         ])
     }
@@ -2574,9 +2575,9 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(storage.state.snapshot.stored.accounts.count, 1)
         XCTAssertEqual(sas.state.snapshot.calls, [
             .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
-            .notificationEndpoint, .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint),
+            .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint),
             .activate("fresh-activation", endpoint, token, "Unit Test Device"),
-            .notificationEndpoint, .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint)
+            .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint)
         ])
     }
 
@@ -2624,7 +2625,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(storage.state.snapshot.saveAttempts.count, 1)
         XCTAssertEqual(sas.state.snapshot.calls, [
             .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
-            .notificationEndpoint, .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint)
+            .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint)
         ])
     }
 
@@ -2666,8 +2667,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(saved.previousToken, "previous-token")
         XCTAssertEqual(storage.state.snapshot.saveAttempts.count, 1)
         XCTAssertEqual(sas.state.snapshot.calls, [
-            .notificationEndpoint, .activate("fresh-activation", endpoint, token, "Unit Test Device"),
-            .notificationEndpoint, .validate(guid, token, endpoint), .confirm("fresh-confirmation", endpoint)
+            .activate("fresh-activation", endpoint, token, "Unit Test Device"),
+            .validate(guid, token, endpoint), .confirm("fresh-confirmation", endpoint)
         ])
     }
 
@@ -2720,9 +2721,9 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual((latePush as? MSALNativeAuthMFAError)?.reason, .unexpectedNotification)
         XCTAssertEqual(result.registrationId, account.phoneAppDetailId)
         XCTAssertEqual(sas.state.snapshot.calls, [
-            .activate("unit-test-activation", endpoint, token, "Unit Test Device"), .notificationEndpoint,
             .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
-            .notificationEndpoint, .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint)
+            .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
+            .validate(guid, token, endpoint), .confirm("unit-test-confirmation", endpoint)
         ])
     }
 
@@ -2774,7 +2775,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(saved.countryCode, "US")
         XCTAssertEqual(saved.dosPreventer, "updated-test-dos")
         XCTAssertEqual(sas.state.snapshot.calls, [
-            .notificationEndpoint, .authentication(guid, token, nil, nil, endpoint), .notificationEndpoint
+            .authentication(guid, token, nil, nil, endpoint)
         ])
     }
 
@@ -2812,8 +2813,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             XCTAssertTrue(session === polled.first)
             XCTAssertTrue(sas.state.snapshot.authentications.isEmpty)
             XCTAssertEqual(sas.state.snapshot.calls, [
-                .notificationEndpoint, .authentication(requestGuid, token, nil, nil, endpoint),
-                .notificationEndpoint, .notificationEndpoint, .discover(account.phoneAppDetailId, nil, endpoint),
+                .authentication(requestGuid, token, nil, nil, endpoint),
+                .discover(account.phoneAppDetailId, nil, endpoint),
                 .authentication("", token, account.phoneAppDetailId, 7, endpoint)
             ])
         }
@@ -2851,8 +2852,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(session === fetchedSessions.first)
         XCTAssertTrue(session === duplicate.first)
         XCTAssertEqual(sas.state.snapshot.calls, [
-            .notificationEndpoint, .authentication(upper, token, nil, nil, endpoint),
-            .notificationEndpoint, .enhancedAuthentication(lower, token, endpoint), .notificationEndpoint
+            .authentication(upper, token, nil, nil, endpoint),
+            .enhancedAuthentication(lower, token, endpoint)
         ])
     }
 
@@ -2963,7 +2964,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         second.phoneAppDetailId = "registration-two"
         var third = account
         third.phoneAppDetailId = "registration-three"
-        third.endpoint = try XCTUnwrap(URL(string: "https://other.example.test/validation"))
+        third.endpoint = try XCTUnwrap(URL(string: "https://other.microsoft.com/pad"))
         storage.state.withValue { $0.stored.accounts = [account, second, third] }
         for shared in [true, false] {
             sas.state.withValue {
@@ -3252,7 +3253,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(errors.allSatisfy { ($0 as? MSALNativeAuthMFAError)?.isInvalidCode == true })
         XCTAssertEqual(decision, .approved)
         XCTAssertEqual(sas.state.snapshot.calls, [
-            .notificationEndpoint, .authentication(guid, token, nil, nil, endpoint),
+            .authentication(guid, token, nil, nil, endpoint),
             .pin(guid, "42", serverContext)
         ])
     }
@@ -3795,7 +3796,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             let callsBeforeDuplicate = sas.state.snapshot.calls.count
             let duplicate = await captureMFAOperationError { try await sut.handlePushNotification(payload: sas.notificationPayload()) }
             XCTAssertTrue((duplicate as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
-            XCTAssertEqual(sas.state.snapshot.calls.count, callsBeforeDuplicate + 1)
+            XCTAssertEqual(sas.state.snapshot.calls.count, callsBeforeDuplicate)
         }
     }
 
@@ -3828,7 +3829,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
         // Assert
         XCTAssertEqual((submission as? MSALNativeAuthMFAError)?.reason, .transportFailure)
-        XCTAssertEqual(callsAfterFailure, 3)
+        XCTAssertEqual(callsAfterFailure, 2)
         XCTAssertEqual(retry, .denied)
         XCTAssertEqual(savesAfterRetry, savesBeforeDecision)
         XCTAssertEqual(refetched.first?.guid, guid)
@@ -4760,7 +4761,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual((nestedError.snapshot as? MSALNativeAuthMFAError)?.reason, .operationInProgress)
         XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
         XCTAssertEqual(sas.state.snapshot.calls, [
-            .notificationEndpoint, .authentication(guid, token, nil, nil, endpoint)
+            .authentication(guid, token, nil, nil, endpoint)
         ])
     }
 
@@ -4844,7 +4845,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                     try await sut.registerAuthMethod(registrationParameters: activation)
                 }
                 let validationCalls: [MSALNativeAuthMFASASClientMock.Call] = [
-                    .activate("unit-test-activation", endpoint, token, "Unit Test Device"), .notificationEndpoint,
+                    .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
                     .validate(guid, token, endpoint)
                 ]
                 if tenantId == differentTenant {
@@ -4910,8 +4911,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
         var account = try XCTUnwrap(self.account)
-        let routed = try XCTUnwrap(URL(string: "https://routed.example.test/validation"))
-        let unrelated = try XCTUnwrap(URL(string: "https://unrelated.example.test/validation"))
+        let routed = try XCTUnwrap(URL(string: "https://routed.microsoft.com/pad"))
+        let unrelated = try XCTUnwrap(URL(string: "https://unrelated.microsoft.com/pad"))
         account.replicationScope = "scope"
         account.routingHint = "route"
         account.countryCode = "US"
@@ -4972,8 +4973,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
         let account = try XCTUnwrap(self.account)
-        let routed = try XCTUnwrap(URL(string: "https://routed.example.test/validation"))
-        let unrelated = try XCTUnwrap(URL(string: "https://unrelated.example.test/validation"))
+        let routed = try XCTUnwrap(URL(string: "https://routed.microsoft.com/pad"))
+        let unrelated = try XCTUnwrap(URL(string: "https://unrelated.microsoft.com/pad"))
         XCTAssertNotEqual(unrelated.host, account.endpoint.host)
         XCTAssertNotEqual(unrelated.host, routed.host)
         let matching = MSALNativeAuthSASValidationNotification(
@@ -5021,8 +5022,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(sas.state.snapshot.resolvedAccounts.count, 1)
         XCTAssertEqual(sas.state.snapshot.calls, [
             .startTokenChange(account.phoneAppDetailId, expectedToken, .sandbox, routed),
-            .notificationEndpoint,
-            .notificationEndpoint,
+
             .completeTokenChange(account.phoneAppDetailId, expectedToken, 7, routed)
         ])
     }
@@ -5118,8 +5118,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
         var account = try XCTUnwrap(self.account)
-        let routed = try XCTUnwrap(URL(string: "https://routed.example.test/validation"))
-        let updated = try XCTUnwrap(URL(string: "https://updated.example.test/validation"))
+        let routed = try XCTUnwrap(URL(string: "https://routed.microsoft.com/pad"))
+        let updated = try XCTUnwrap(URL(string: "https://updated.microsoft.com/pad"))
         for scope in ["", "test-scope"] {
             account.replicationScope = scope
             storage.state.withValue { $0.stored.accounts = [account] }
@@ -5157,7 +5157,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let sas = try XCTUnwrap(self.sas)
         let endpoint = try XCTUnwrap(self.endpoint)
         let challenge = try makeChallenge()
-        let updated = try XCTUnwrap(URL(string: "https://updated.example.test/validation"))
+        let updated = try XCTUnwrap(URL(string: "https://updated.microsoft.com/pad"))
         sas.state.withValue {
             $0.notification = .success(.authentication(guid: challenge.guid, endpoint: endpoint))
             $0.authentications = [.success(challenge)]
@@ -5976,7 +5976,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     private func legacyEnhancedChallenge(
         client: MSALNativeAuthSASLegacyClient, payload: [AnyHashable: Any], accounts: [MSALNativeAuthMFAAccountRecord]
     ) throws -> MSALNativeAuthSASAuthenticationResult? {
-        let parsed = try XCTUnwrap(MSALNativeAuthMFANotification.parse(payload, validateEndpoint: client.notificationEndpoint))
+        let parsed = try XCTUnwrap(MSALNativeAuthMFANotification.parse(payload, validateEndpoint: MSALNativeAuthMFASASEndpoint.notification))
         guard case .authentication(let guid, let endpoint, let fields) = parsed else {
             throw Failure.unexpectedNotification
         }
@@ -6236,8 +6236,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     private func legacyValidation(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASValidationNotification {
-        let client = MSALNativeAuthSASLegacyClient()
-        let parsed = try XCTUnwrap(MSALNativeAuthMFANotification.parse(payload, validateEndpoint: client.notificationEndpoint))
+        let parsed = try XCTUnwrap(MSALNativeAuthMFANotification.parse(payload, validateEndpoint: MSALNativeAuthMFASASEndpoint.notification))
         guard case .validation(let notification) = parsed else {
             throw Failure.unexpectedNotification
         }
@@ -6563,7 +6562,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(duplicate.first === session)
         XCTAssertEqual(decision, .approved)
         XCTAssertEqual(sas.state.snapshot.calls, [
-            .notificationEndpoint, .enhancedAuthentication(guid, token, endpoint), .notificationEndpoint, .pin(guid, "42", serverContext)
+            .enhancedAuthentication(guid, token, endpoint), .pin(guid, "42", serverContext)
         ])
     }
 
@@ -6582,7 +6581,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
         XCTAssertEqual(sessions.count, 1)
         XCTAssertEqual(sas.state.snapshot.calls, [
-            .notificationEndpoint, .enhancedAuthentication(guid, token, endpoint), .authentication(guid, token, nil, nil, endpoint)
+            .enhancedAuthentication(guid, token, endpoint), .authentication(guid, token, nil, nil, endpoint)
         ])
     }
 
@@ -6603,7 +6602,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             let error = await captureMFAOperationError { try await sut.handlePushNotification(payload: sas.notificationPayload()) }
 
             XCTAssertTrue((error as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
-            XCTAssertEqual(sas.state.snapshot.calls, [.notificationEndpoint, .enhancedAuthentication(guid, token, endpoint)])
+            XCTAssertEqual(sas.state.snapshot.calls, [.enhancedAuthentication(guid, token, endpoint)])
             XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
         }
     }
@@ -6628,7 +6627,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
         XCTAssertTrue((duplicate as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
         XCTAssertTrue((decision as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
-        XCTAssertEqual(sas.state.snapshot.calls, [.notificationEndpoint, .enhancedAuthentication(guid, token, endpoint), .notificationEndpoint])
+        XCTAssertEqual(sas.state.snapshot.calls, [.enhancedAuthentication(guid, token, endpoint)])
     }
 
     func testEnhancedPush_whenPolicyOrIdentityRejected_shouldNotDowngradeToFetch() async throws {
@@ -6651,7 +6650,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             let error = await captureMFAOperationError { try await sut.handlePushNotification(payload: sas.notificationPayload()) }
 
             XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, expected)
-            XCTAssertEqual(sas.state.snapshot.calls, [.notificationEndpoint, .enhancedAuthentication(guid, token, endpoint)])
+            XCTAssertEqual(sas.state.snapshot.calls, [.enhancedAuthentication(guid, token, endpoint)])
             XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
         }
     }

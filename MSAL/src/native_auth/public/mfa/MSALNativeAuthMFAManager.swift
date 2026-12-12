@@ -163,7 +163,7 @@ public actor MSALNativeAuthMFAManager {
 
     /// Owns SAS protocol operations. Nonisolated access allows push parsing on the caller's actor
     /// before the non-Sendable payload is replaced with a normalized notification.
-    private nonisolated let sasClient: any MSALNativeAuthSASClient
+    private let sasClient: any MSALNativeAuthSASClient
 
     /// Persists registrations and global activated/previous tokens, never live attempts or decision history.
     private let storage: any MSALNativeAuthMFAStoring
@@ -442,7 +442,7 @@ public actor MSALNativeAuthMFAManager {
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> [MSALNativeAuthMFAAuthSession] {
         let parsedNotification = Result {
-            try MSALNativeAuthMFANotification.parse(payload, validateEndpoint: sasClient.notificationEndpoint)
+            try MSALNativeAuthMFANotification.parse(payload, validateEndpoint: MSALNativeAuthMFASASEndpoint.notification)
         }
 
         return try await withErrorMapping { manager in
