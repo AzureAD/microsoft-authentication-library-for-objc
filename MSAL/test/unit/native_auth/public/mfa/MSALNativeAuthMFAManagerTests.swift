@@ -198,6 +198,26 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(try response.child("Body").name, "Body")
     }
 
+    func testLegacyTokenChangeStart_shouldUseV2ActionAndCorrespondingEnvelope() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let replacementToken = "apns2-replacement"
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+            XCTAssertEqual(request.url, endpoint)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppStartDeviceTokenChangeV2Request")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-client-tenant-id"), account.tenantId)
+            let envelope = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let fields = try envelope.child("request").child("phoneAppStartDeviceTokenChangeV2Request")
+            XCTAssertEqual(try fields.value("newDeviceToken"), replacementToken)
+            XCTAssertEqual(try fields.value("notificationType"), "APNS_SANDBOX")
+            return Data("""
+                <pfpMessage><response><status disposition="success"/><phoneAppStartDeviceTokenChangeV2Response>
+                <deviceTokenChangeResult>1</deviceTokenChangeResult></phoneAppStartDeviceTokenChangeV2Response></response></pfpMessage>
+                """.utf8)
+        })
+        try await client.startDeviceTokenChange(account: account, token: replacementToken, environment: .sandbox, endpoint: endpoint)
+    }
+
     func testLegacyConfirmation_whenSentThroughCore_shouldBindSOAPActionToEnvelope() async throws {
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
         let namespace = "http://www.phonefactor.com/PfPaWs"

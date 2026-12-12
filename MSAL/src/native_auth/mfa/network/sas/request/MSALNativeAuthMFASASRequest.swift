@@ -34,13 +34,16 @@ internal protocol MSALNativeAuthMFASASRoute: Sendable {
 }
 
 internal class MSALNativeAuthMFASASRequest: MSIDHttpRequest {
+    typealias XML = MSALNativeAuthMFAXml
+    typealias SessionFactory = () throws -> MSIDURLSessionManager
+
     init(
         endpoint: URL,
-        envelope: MSALNativeAuthMFAXml,
+        envelope: XML,
         headers: [String: String],
         route: any MSALNativeAuthMFASASRoute,
         correlationId: UUID,
-        makeSessionManager: () throws -> MSIDURLSessionManager = MSALNativeAuthMFARequestConfigurator.makeSessionManager
+        makeSessionManager: SessionFactory = MSALNativeAuthMFARequestConfigurator.makeSessionManager
     ) throws {
         var urlRequest = URLRequest(url: endpoint)
         urlRequest.httpMethod = "POST"
