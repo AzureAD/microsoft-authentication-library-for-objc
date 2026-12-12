@@ -25,7 +25,10 @@ jobs:
           persist-credentials: false
 
       - name: Python syntax check
-        run: python3 -m py_compile AuthPlatform/BackupRunner/backup_once.py AuthPlatform/BackupRunner/server.py
+        run: python3 -m py_compile AuthPlatform/BackupRunner/backup_once.py AuthPlatform/BackupRunner/server.py AuthPlatform/BackupRunner/test_totp.py
+
+      - name: TOTP authentication tests
+        run: python3 -m unittest discover -s AuthPlatform/BackupRunner -p 'test_*.py' -v
 
       - name: Build backup runner image
         run: docker build --file AuthPlatform/BackupRunner/Dockerfile --tag authplatform-backup-runner:test .
