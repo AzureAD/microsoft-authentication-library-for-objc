@@ -2,7 +2,7 @@
 
 `pullPendingNotifications()` performs one on-demand pass. It returns at most one actionable session and stops after the first positive discovery, even if that discovery's details are suppressed.
 
-The SDK participant includes the concrete legacy SAS client, which owns endpoint resolution and pending-query equivalence. Arrows to SAS show exact wire-operation names; pending-query account projection is local. Keychain storage is implemented, while concrete EEID support is outside this layer. The sequence describes source behavior, not evidence of live-service success.
+The SDK participant includes the concrete legacy SAS client, which owns endpoint resolution. Arrows to SAS show exact wire-operation names; pending-query account projection is local. Keychain storage is implemented, while concrete EEID support is outside this layer. The sequence describes source behavior, not evidence of live-service success.
 
 ```mermaid
 sequenceDiagram
@@ -22,7 +22,7 @@ sequenceDiagram
         SDK->>SDK: Select validated destination
         SDK->>SDK: Recheck captured generation and registration availability
         SDK->>SDK: Project polling account with global activated token through adapter hook
-        SDK->>SDK: Compare resolved destination and client query equivalence
+        SDK->>SDK: Compare destination and effective query inputs
         alt Equivalent query already checked at this destination
             Note over SDK: Skip this query
         else New query
@@ -70,5 +70,5 @@ The host owns presentation and invokes [`respond(authSession:action:)`](decision
 ## Source references
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `pullPendingNotifications`, `fetchPendingSessions`, `fetchAuthSession`, `saveMetadataBestEffort`.
-- [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift): endpoint resolution, query equivalence and error classification.
+- [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift): endpoint resolution, discovery and challenge retrieval.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): `testPullPendingNotifications` and `testChallengeMetadata` cases.

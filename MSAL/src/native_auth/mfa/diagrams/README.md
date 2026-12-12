@@ -67,7 +67,7 @@ These names come from the [legacy requests](../network/sas/request/legacy/). Act
 | `completeDeviceTokenChange` | `PhoneAppCompleteDeviceTokenChangeV2Request` |
 | `getEndpoints` | `PhoneAppGetEndpoints` |
 | `checkForAuthentication` | `PhoneAppCheckForAuthentication` |
-| `fetchAuthenticationChallenge` | `PhoneAppAuthentication` |
+| `resolveAuthenticationChallenge` | `PhoneAppAuthentication` when a lookup is needed |
 | `submitNumberMatchingResponse` | `PhoneAppPinValidation` |
 | `authenticationResult` | `PhoneAppAuthenticationResult` |
 
@@ -75,9 +75,9 @@ Legacy endpoint discovery sends `PhoneAppGetEndpoints` only on a cache miss with
 
 ## Pending-notification polling
 
-An on-demand polling pass checks equivalent wire queries once and finishes after the first positive discovery. It returns at most one session; it does not continue checking other accounts after finding that result. The SAS client determines request equivalence, and the manager also requires exact destination equality.
+An on-demand polling pass shares queries only at the same resolved destination with equivalent routing headers, effective activated token and DOS preventer. The previous token is common to the pass. Polling stops at the first positive discovery.
 
-Before grouping or discovery, `pendingAuthenticationAccount(_:activatedToken:)` projects protocol-specific token inputs. Legacy substitutes a nonempty persisted global activated token, retains the account token when that value is missing or empty, and receives the global predecessor. The default projection leaves the account unchanged; concrete EEID behavior is outside this layer. The stored account remains authoritative for identity, credentials, and details retrieval; polling never writes the projection back.
+Polling uses the persisted global activated token when nonempty and otherwise keeps the registration token. This affects only the query; challenge binding uses the original stored registration.
 
 Recognized no-work discovery results continue to the next query. A positive discovery whose details are protocol-classified as expired or use unsupported policy ends the pass with no session. This does not mean every account has no pending request. Other service errors, transport failures, cancellation, malformed responses, account/endpoint mismatches and storage failures remain errors. These polling-only rules do not suppress push or decision failures, add retries, or migrate usernames.
 
@@ -95,7 +95,7 @@ The concrete legacy client caches endpoint maps by the account endpoint's exact 
 
 Complete Authenticator-shaped enhanced pushes can provide challenge details without an initial SAS `PhoneAppAuthentication` request. The SAS client validates the route, matches a local registration, checks supported policy and constructs any protocol-specific decision context. Incomplete data or an unmatched account falls back to the existing SAS lookup; unsupported policy does not silently become a weaker challenge. Polling still retrieves details from SAS.
 
-Nonempty enhanced-push fields always attempt projection. Clients without enhanced-push support return no projection and use the same SAS retrieval fallback as incomplete data or absent fields.
+The legacy SAS client resolves a new challenge from a complete, supported enhanced push or retrieves details from SAS.
 
 New challenge retrieval uses the current APNs observation, with a lazy global activated fallback when no observation exists. A restarted manager has no prior in-memory observation and falls back to persisted global history.
 

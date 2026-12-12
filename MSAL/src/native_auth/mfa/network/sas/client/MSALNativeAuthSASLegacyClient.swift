@@ -146,9 +146,16 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         )
     }
 
-    func fetchAuthenticationChallenge(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL
+    func resolveAuthenticationChallenge(
+        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
+        pushFields: [String: String] = [:], accounts: [MSALNativeAuthMFAAccountRecord] = []
     ) async throws -> MSALNativeAuthSASAuthenticationResult {
+        if !pushFields.isEmpty, let challenge = try authenticationChallenge(
+            from: pushFields, guid: guid, token: token, accounts: accounts, endpoint: endpoint
+        ) {
+            return challenge
+        }
+
         let result = try await MSALNativeAuthSASLegacyAuthenticationChallengeRequest(
             guid: guid, token: token, account: account, counter: counter, endpoint: endpoint,
             makeSessionManager: makeSessionManager
@@ -179,7 +186,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         )
         if try info.optionalValue("username") == "",
            try challenge.registrationId.isEmpty || info.optionalValue("groupKey") == "" {
-            throw Failure.serviceFailure(operation: "PhoneAppAuthentication", code: "Expired")
+            throw Failure.expiredAuthenticationChallenge
         }
         return challenge
     }
@@ -251,28 +258,6 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
 
     func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord) {
         endpointCache.invalidate(account.endpoint.absoluteString)
-    }
-
-    func pendingAuthenticationAccount(
-        _ account: MSALNativeAuthMFAAccountRecord, activatedToken: String?
-    ) -> MSALNativeAuthMFAAccountRecord {
-        guard let activatedToken, !activatedToken.isEmpty else { return account }
-        var queryAccount = account
-        queryAccount.activatedToken = activatedToken
-        return queryAccount
-    }
-
-    func canSharePendingAuthenticationQuery(
-        _ account: MSALNativeAuthMFAAccountRecord, with other: MSALNativeAuthMFAAccountRecord
-    ) -> Bool {
-        MSALNativeAuthSASLegacyPhoneAppRequest.routingHeaders(account) == MSALNativeAuthSASLegacyPhoneAppRequest.routingHeaders(other)
-            && account.activatedToken == other.activatedToken
-            && account.dosPreventer == other.dosPreventer
-    }
-
-    func shouldSuppressPendingAuthenticationError(_ error: Error) -> Bool {
-        guard let failure = error as? Failure else { return false }
-        return failure == .serviceFailure(operation: "PhoneAppAuthentication", code: "Expired")
     }
 
     func authenticationChallenge(
