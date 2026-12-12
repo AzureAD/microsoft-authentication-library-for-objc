@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="Moredesa AuthPlatform secure identity">
+  <meta name="referrer" content="no-referrer">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./app.css">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="AuthPlatform">
+  <title>AuthPlatform · Moredesa</title>
+</head>
+<body>
+  <main class="shell">
+    <header class="brand">
+      <div class="mark" aria-hidden="true">A</div>
+      <div><p class="eyebrow">MOREDESA</p><h1>AuthPlatform</h1><p class="tagline">One identity. Secure access.</p></div>
+    </header>
+
+    <section class="panel" id="auth-panel" aria-labelledby="welcome-title">
+      <p class="eyebrow">UNIVERSAL IDENTITY</p>
+      <h2 id="welcome-title">Sign in securely</h2>
+      <p class="muted">Access your account with your password or a passkey.</p>
+      <div id="status" class="status" role="status" aria-live="polite">Checking service…</div>
+
+      <div id="auth-views">
+        <form id="login-form">
+          <label for="email">Email address</label>
+          <input id="email" name="email" type="email" autocomplete="username" inputmode="email" required maxlength="254">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128">
+          <button id="sign-in" type="submit">Sign in</button>
+          <button id="passkey-sign-in" class="secondary" type="button">Sign in with a passkey</button>
+          <div id="oidc-actions" class="provider-actions" hidden>
+            <p class="hint">Or continue with your identity provider</p>
+            <button id="microsoft-sign-in" class="secondary" type="button">Continue with Microsoft</button>
+            <button id="workos-sign-in" class="secondary" type="button" hidden>Continue with WorkOS</button>
+            <button id="openai-sign-in" class="secondary" type="button">Continue with OpenAI</button>
+          </div>
+          <button id="forgot-open" class="text-button" type="button">Forgot password?</button>
+          <button id="resend-verification" class="text-button" type="button">Resend verification email</button>
+        </form>
+
+        <form id="register-form" hidden>
+          <h3>Create your account</h3>
+          <label for="new-email">Email address</label>
+          <input id="new-email" name="email" type="email" autocomplete="email" required maxlength="254">
+          <label for="new-password">Create password</label>
+          <input id="new-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+          <p class="hint">12–128 characters, including uppercase, lowercase, and a number. Verify your email before signing in.</p>
+          <button type="submit">Create account</button>
+          <button class="text-button" type="button" data-view="login">Back to sign in</button>
+        </form>
+
+        <form id="forgot-form" hidden>
+          <h3>Reset your password</h3>
+          <p class="muted">If the account exists, we will send reset instructions.</p>
+          <label for="forgot-email">Email address</label>
+          <input id="forgot-email" type="email" autocomplete="email" required maxlength="254">
+          <button type="submit">Send reset instructions</button>
+          <button class="text-button" type="button" data-view="login">Back to sign in</button>
+        </form>
+
+        <form id="reset-form" hidden>
+          <h3>Choose a new password</h3>
+          <label for="reset-password">New password</label>
+          <input id="reset-password" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+          <button type="submit">Update password</button>
+        </form>
+
+        <form id="verify-form" hidden>
+          <h3>Verify your email</h3>
+          <p class="muted">Complete email verification using the secure link you received.</p>
+          <label for="verify-token">Verification token</label>
+          <input id="verify-token" type="text" autocomplete="off" required>
+          <button type="submit">Verify email</button>
+        </form>
+
+        <div class="switch-row" id="register-switch"><span>New to AuthPlatform?</span><button class="text-button" type="button" data-view="register">Create account</button></div>
+      </div>
+    </section>
+
+    <section id="session-panel" class="panel session" hidden>
+      <p class="eyebrow">SECURE SESSION</p><h2>You're signed in</h2>
+      <p id="session-info" class="muted"></p>
+      <div id="session-status" class="status" role="status" aria-live="polite">Session ready.</div>
+      <section class="device-security" aria-labelledby="device-heading">
+        <h3 id="device-heading">Trusted devices</h3>
+        <p class="hint">Before binding, verify a registered passkey with Face ID, Touch ID, or your device authenticator. No passkey yet? Add one above and then return here. Authenticated API requests require fresh signatures from this browser-held device key. Some Safari privacy modes block persistent key storage; in that case the binding lasts only for this page session.</p>
+        <button id="device-bind" type="button">Bind this device</button>
+        <button id="device-refresh" class="secondary" type="button">Refresh device list</button>
+        <div id="device-list" class="device-list" aria-live="polite"></div>
+      </section>
+      <section id="vault-panel" class="vault-security" aria-labelledby="vault-heading">
+        <h3 id="vault-heading">Encrypted password vault</h3>
+        <p class="hint">Credentials are encrypted in this browser with AES-256-GCM before upload. The API stores ciphertext only. The recovery code and package use the same format as the native iOS vault, so you can restore the same vault on another device.</p>
+        <div id="vault-key-setup">
+          <button id="vault-create-key" type="button">Create encrypted vault</button>
+          <form id="vault-restore-form">
+            <h4>Restore an existing vault</h4>
+            <label for="vault-recovery-code">Recovery code</label>
+            <input id="vault-recovery-code" type="password" autocomplete="off" spellcheck="false" required>
+            <label for="vault-recovery-package">Recovery package (JSON)</label>
+            <textarea id="vault-recovery-package" rows="5" autocapitalize="off" spellcheck="false" required></textarea>
+            <button class="secondary" type="submit">Restore vault on this device</button>
+          </form>
+        </div>
+        <div id="vault-recovery-display" hidden>
+          <h4>Save your vault recovery details</h4>
+          <p class="hint">The recovery code is shown once. Save both the code and package somewhere safe and separate. Anyone with both can restore and decrypt your vault. If you close this page before saving them, the vault key remains on this browser but cannot be restored to another device.</p>
+          <label for="vault-recovery-code-output">Recovery code</label>
+          <textarea id="vault-recovery-code-output" rows="2" readonly></textarea>
+          <button id="vault-copy-recovery-code" class="secondary" type="button">Copy recovery code</button>
+          <label for="vault-recovery-package-output">Recovery package</label>
+          <textarea id="vault-recovery-package-output" rows="6" readonly></textarea>
+          <button id="vault-copy-recovery-package" class="secondary" type="button">Copy recovery package</button>
+          <label class="confirm-row"><input id="vault-recovery-confirm" type="checkbox"> I saved both recovery details securely.</label>
+          <button id="vault-recovery-continue" type="button" disabled>Continue to my vault</button>
+        </div>
+        <div id="vault-content" hidden>
+          <form id="vault-form">
+            <h4 id="vault-form-heading">Add a password</h4>
+            <label for="vault-service">Website or service</label>
+            <input id="vault-service" type="text" autocomplete="url" maxlength="255" placeholder="example.com" required>
+            <label for="vault-username">Username or email</label>
+            <input id="vault-username" type="text" autocomplete="username" maxlength="254" required>
+            <label for="vault-password">Password</label>
+            <input id="vault-password" type="password" autocomplete="new-password" maxlength="4096" required>
+            <button id="vault-save" type="submit">Save encrypted password</button>
+            <button id="vault-cancel-edit" class="text-button" type="button" hidden>Cancel edit</button>
+          </form>
+          <div class="vault-toolbar">
+            <span class="hint">Your passwords remain encrypted on the server.</span>
+            <button id="vault-sync" class="secondary" type="button">Refresh vault</button>
+          </div>
+          <div id="vault-list" class="vault-list" aria-live="polite"></div>
+        </div>
+      </section>
+      <div class="actions">
+        <button id="profile-refresh" class="secondary" type="button">Refresh profile</button>
+        <button id="passkey-register" type="button">Add a passkey</button>
+        <button id="sign-out" class="danger" type="button">Sign out securely</button>
+      </div>
+      <p class="hint">Your tokens remain in page memory only. Closing or refreshing this page ends the local session.</p>
+    </section>
+
+    <details class="settings">
+      <summary>Connection settings</summary>
+      <label for="api-base">AuthPlatform API base URL</label>
+      <input id="api-base" type="url" inputmode="url" autocomplete="url" spellcheck="false">
+      <p class="hint">Use your deployed HTTPS API origin. The API must allow this exact website origin through CORS.</p>
+      <button id="save-api" class="secondary" type="button">Use this API URL</button>
+    </details>
+    <footer><span>AuthPlatform development build</span><span>HTTPS · WebAuthn</span></footer>
+  </main>
+  <script src="./workos.bundle.js" defer></script>
+  <script src="./vault-crypto.js" defer></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>

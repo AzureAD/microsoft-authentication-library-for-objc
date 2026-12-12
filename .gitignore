@@ -8,3 +8,7 @@ DerivedData/
 
 # Swift Package Manager
 .build/
+
+# AuthPlatform web build dependencies
+AuthPlatform/web/node_modules/
+AuthPlatform/web/workos.bundle.js
