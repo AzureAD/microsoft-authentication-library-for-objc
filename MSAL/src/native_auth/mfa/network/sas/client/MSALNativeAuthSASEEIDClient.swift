@@ -81,11 +81,6 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         )
     }
 
-    func endpoint(for _: String, in endpoints: MSALNativeAuthSASEndpoints) throws -> URL {
-        guard endpoints.endpoints.isEmpty else { throw Failure.invalidResponse }
-        return try Route.phoneApp.url(endpoints.defaultURL)
-    }
-
     func activate(code: String, endpoint: URL, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
         let bundleId = try nativeBundleId()
         try MSALNativeAuthMFADeviceToken.validateEncoded(token)

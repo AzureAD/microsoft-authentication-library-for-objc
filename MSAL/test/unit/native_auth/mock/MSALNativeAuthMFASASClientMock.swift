@@ -27,7 +27,6 @@ import Foundation
 
 final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     enum Call: Equatable, Sendable {
-        case endpoint(String)
         case activate(String, URL, String, String)
         case confirm(String, URL)
         case validate(String, String, URL)
@@ -44,7 +43,6 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
     struct State: Sendable {
         var calls: [Call] = []
         var notification: Result<MSALNativeAuthSASNotification?, Error>?
-        var endpoint: Result<URL, Error>?
         var resolvedEndpoint: Result<URL, Error>?
         var resolvedAccounts: [MSALNativeAuthMFAAccountRecord] = []
         var invalidatedEndpoints: [URL] = []
@@ -104,14 +102,6 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
             fields["countryCode"] = validation.countryCode
             return fields
         }
-    }
-
-    func endpoint(for scope: String, in endpoints: MSALNativeAuthSASEndpoints) throws -> URL {
-        let result = state.withValue { value in
-            value.calls.append(.endpoint(scope))
-            return value.endpoint
-        }
-        return try mfaMockResult(result, operation: "endpoint")
     }
 
     func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {

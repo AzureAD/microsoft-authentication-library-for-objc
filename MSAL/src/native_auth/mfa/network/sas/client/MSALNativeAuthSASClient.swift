@@ -48,14 +48,6 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// Must synchronize with concurrent resolution and prevent invalidated in-flight results from refilling the cache.
     func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord)
 
-    /// Selects and validates a destination from a discovered SAS endpoint map.
-    /// - Parameters:
-    ///   - scope: The account's replication scope.
-    ///   - endpoints: The server-provided routing map.
-    /// - Returns: The destination selected according to this client's routing rules.
-    /// - Throws: Missing, invalid, untrusted, or unsupported routing information.
-    func endpoint(for scope: String, in endpoints: MSALNativeAuthSASEndpoints) throws -> URL
-
     /// Starts enrollment and retrieves the account identity and credentials needed for confirmation.
     /// Returning successfully does not mean enrollment has been confirmed or persisted.
     /// - Parameters:
@@ -195,7 +187,7 @@ internal protocol MSALNativeAuthSASClient: Sendable {
 
     /// Retrieves a replication-scope routing map when supported by this SAS protocol.
     /// - Parameter endpoint: The account's existing destination used for discovery.
-    /// - Returns: Routing values to pass to `endpoint(for:in:)` before use.
+    /// - Returns: A server-provided routing map.
     /// - Throws: Unsupported discovery, invalid routing data, or an operation error.
     func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASEndpoints
 }
