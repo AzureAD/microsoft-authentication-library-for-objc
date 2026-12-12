@@ -38,15 +38,8 @@ import Foundation
 /// rejection may use `enrollmentRejected`; cancellation or transport failure does not establish a safe-to-retry outcome.
 /// Unsupported operations must fail explicitly rather than fabricate success or silently use another SAS protocol.
 internal protocol MSALNativeAuthSASClient: Sendable {
-    /// Resolves the validated destination for a new operation, using this protocol's discovery/cache policy.
-    /// The caller retains the returned route for the operation; later resolution must not redirect active work.
-    /// - Throws: Invalid or untrusted routing information, cancellation, or discovery failures.
-    func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL
 
-    /// Invalidates derived routing state associated with a removed registration's endpoint.
-    /// This does not remove credentials or change issued-session routes. Stateless clients do nothing.
-    /// Must synchronize with concurrent resolution and prevent invalidated in-flight results from refilling the cache.
-    func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord)
+    // MARK: - SAS network operations
 
     /// Starts enrollment and retrieves the account identity and credentials needed for confirmation.
     /// Returning successfully does not mean enrollment has been confirmed or persisted.
@@ -100,12 +93,6 @@ internal protocol MSALNativeAuthSASClient: Sendable {
         account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL
     ) async throws
 
-    /// Projects protocol-specific polling token inputs without changing the stored account or challenge identity.
-    /// Legacy clients substitute the global activated token; other protocols retain their account token.
-    func pendingAuthenticationAccount(
-        _ account: MSALNativeAuthMFAAccountRecord, activatedToken: String?
-    ) -> MSALNativeAuthMFAAccountRecord
-
     /// Discovers pending authentication without treating discovery itself as an actionable challenge.
     /// - Parameters:
     ///   - account: Registration used to query SAS.
@@ -116,18 +103,6 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     func checkForAuthentication(
         account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL
     ) async throws -> MSALNativeAuthSASPendingAuthentication?
-
-    /// Whether two registrations produce equivalent discovery requests at the same destination.
-    /// The manager separately compares exact URLs and supplies the same previous token for the whole pass.
-    /// Implementations must compare all remaining wire inputs, including credentials and routing metadata.
-    func canSharePendingAuthenticationQuery(
-        _ account: MSALNativeAuthMFAAccountRecord, with other: MSALNativeAuthMFAAccountRecord
-    ) -> Bool
-
-    /// Classifies only protocol-specific auth-details failures that end a polling pass without a session.
-    /// Must not suppress transport, cancellation, malformed responses, or account/endpoint binding failures.
-    /// This classification is not used for push processing or authentication decisions.
-    func shouldSuppressPendingAuthenticationError(_ error: Error) -> Bool
 
     /// Fetches authoritative challenge details for account binding and decision submission.
     /// - Parameters:
@@ -141,16 +116,6 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     func fetchAuthenticationChallenge(
         guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL
     ) async throws -> MSALNativeAuthSASAuthenticationResult
-
-    /// Projects a complete enhanced push into a challenge bound to a local registration, without a network request.
-    /// Returns nil when required data or a matching account is unavailable, so the caller fetches details from SAS.
-    /// Implementations validate the endpoint, identity, supported policy and protocol-specific decision context.
-    /// Expiration comes only from the push's Unix timestamp, never notification arrival or a guessed lifetime.
-    /// - Throws: Invalid binding or unsupported policy; a rejected policy must not become a weaker challenge.
-    func authenticationChallenge(
-        from fields: [String: String], guid: String, token: String,
-        accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
-    ) throws -> MSALNativeAuthSASAuthenticationResult?
 
     /// Submits the number-matching response using this protocol's authentication semantics.
     /// - Parameters:
@@ -186,6 +151,47 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// - Returns: A server-provided routing map.
     /// - Throws: Unsupported discovery, invalid routing data, or an operation error.
     func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASEndpoints
+
+    /// Resolves the validated destination for a new operation, using this protocol's discovery/cache policy.
+    /// Legacy may contact SAS on a cache miss; resolution does not always send a request.
+    /// The caller retains the returned route for the operation; later resolution must not redirect active work.
+    /// - Throws: Invalid or untrusted routing information, cancellation, or discovery failures.
+    func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL
+
+    // MARK: - Local operations
+
+    /// Invalidates derived routing state associated with a removed registration's endpoint.
+    /// This does not remove credentials or change issued-session routes. Stateless clients do nothing.
+    /// Must synchronize with concurrent resolution and prevent invalidated in-flight results from refilling the cache.
+    func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord)
+
+    /// Projects protocol-specific polling token inputs without changing the stored account or challenge identity.
+    /// Legacy clients substitute the global activated token; other protocols retain their account token.
+    func pendingAuthenticationAccount(
+        _ account: MSALNativeAuthMFAAccountRecord, activatedToken: String?
+    ) -> MSALNativeAuthMFAAccountRecord
+
+    /// Whether two registrations produce equivalent discovery requests at the same destination.
+    /// The manager separately compares exact URLs and supplies the same previous token for the whole pass.
+    /// Implementations must compare all remaining wire inputs, including credentials and routing metadata.
+    func canSharePendingAuthenticationQuery(
+        _ account: MSALNativeAuthMFAAccountRecord, with other: MSALNativeAuthMFAAccountRecord
+    ) -> Bool
+
+    /// Classifies only protocol-specific auth-details failures that end a polling pass without a session.
+    /// Must not suppress transport, cancellation, malformed responses, or account/endpoint binding failures.
+    /// This classification is not used for push processing or authentication decisions.
+    func shouldSuppressPendingAuthenticationError(_ error: Error) -> Bool
+
+    /// Projects a complete enhanced push into a challenge bound to a local registration, without a network request.
+    /// Returns nil when required data or a matching account is unavailable, so the caller fetches details from SAS.
+    /// Implementations validate the endpoint, identity, supported policy and protocol-specific decision context.
+    /// Expiration comes only from the push's Unix timestamp, never notification arrival or a guessed lifetime.
+    /// - Throws: Invalid binding or unsupported policy; a rejected policy must not become a weaker challenge.
+    func authenticationChallenge(
+        from fields: [String: String], guid: String, token: String,
+        accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
+    ) throws -> MSALNativeAuthSASAuthenticationResult?
 }
 
 internal extension MSALNativeAuthSASClient {
