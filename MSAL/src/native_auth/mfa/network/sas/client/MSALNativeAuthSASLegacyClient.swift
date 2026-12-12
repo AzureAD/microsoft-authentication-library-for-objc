@@ -81,12 +81,6 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
 
     private static let activationService = "PfPaWs.asmx"
 
-    func activationEndpoint(_ url: URL) throws -> URL {
-        let base = try MSALNativeAuthMFAEndpoint.validate(url.absoluteString)
-        return base.lastPathComponent.caseInsensitiveCompare(Self.activationService) == .orderedSame
-            ? base : base.appendingPathComponent(Self.activationService)
-    }
-
     func notificationEndpoint(_ value: String) throws -> URL {
         try MSALNativeAuthMFAEndpoint.notification(value)
     }
@@ -380,7 +374,10 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         guard code == "1" else { throw Failure.serviceFailure(operation: operation, code: code) }
     }
 
-    private func activation(operation: String, endpoint: URL, fields: [XML]) async throws -> XML {
+    private func activation(operation: String, endpoint registrationURL: URL, fields: [XML]) async throws -> XML {
+        let base = try MSALNativeAuthMFAEndpoint.validate(registrationURL.absoluteString)
+        let endpoint = base.lastPathComponent.caseInsensitiveCompare(Self.activationService) == .orderedSame
+            ? base : base.appendingPathComponent(Self.activationService)
         let method = XML(name: operation, attributes: ["xmlns": namespace], children: fields)
         let envelope = XML(
             name: "soap:Envelope", attributes: ["xmlns:soap": "http://schemas.xmlsoap.org/soap/envelope/"],

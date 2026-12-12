@@ -44,10 +44,6 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         self.appLockEnabled = appLockEnabled
     }
 
-    func activationEndpoint(_ url: URL) throws -> URL {
-        try Route.activation.url(url.absoluteString)
-    }
-
     func notificationEndpoint(_ value: String) throws -> URL {
         try Route.phoneApp.url(value.contains("://") ? value : "https://" + value)
     }
