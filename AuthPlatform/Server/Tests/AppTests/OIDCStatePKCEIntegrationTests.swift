@@ -23,7 +23,7 @@ final class OIDCStatePKCEIntegrationTests: XCTestCase {
 
     func testStateIsBoundToProviderAndBrowserSession() async throws {
         let app = try await makeTestApplication()
-        defer { app.shutdown() }
+        addTeardownBlock { try await app.asyncShutdown() }
 
         let state = secureToken()
         let browserSession = secureToken()
@@ -65,7 +65,7 @@ final class OIDCStatePKCEIntegrationTests: XCTestCase {
 
     func testMalformedStoredPKCEVerifierCannotReachCodeExchange() async throws {
         let app = try await makeTestApplication()
-        defer { app.shutdown() }
+        addTeardownBlock { try await app.asyncShutdown() }
 
         let state = secureToken()
         let browserSession = secureToken()
@@ -91,7 +91,7 @@ final class OIDCStatePKCEIntegrationTests: XCTestCase {
 
     func testExpiredStateCannotBeConsumed() async throws {
         let app = try await makeTestApplication()
-        defer { app.shutdown() }
+        addTeardownBlock { try await app.asyncShutdown() }
 
         let state = secureToken()
         let browserSession = secureToken()
@@ -116,7 +116,7 @@ final class OIDCStatePKCEIntegrationTests: XCTestCase {
 
     func testConcurrentStateReplayAllowsExactlyOneConsumption() async throws {
         let app = try await makeTestApplication()
-        defer { app.shutdown() }
+        addTeardownBlock { try await app.asyncShutdown() }
 
         let state = secureToken()
         let browserSession = secureToken()
@@ -142,13 +142,13 @@ final class OIDCStatePKCEIntegrationTests: XCTestCase {
         guard let databaseURL = Environment.get("DATABASE_URL"), !databaseURL.isEmpty else {
             throw XCTSkip("Set DATABASE_URL to a disposable PostgreSQL test database.")
         }
-        let app = Application(.testing)
+        let app = try await Application.make(.testing)
         do {
             try await configure(app)
             try await app.autoMigrate()
             return app
         } catch {
-            app.shutdown()
+            try? await app.asyncShutdown()
             throw error
         }
     }
