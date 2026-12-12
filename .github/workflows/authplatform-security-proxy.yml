@@ -1,0 +1,37 @@
+name: AuthPlatform Security Proxy Tests
+
+on:
+  push:
+    branches:
+      - feature/onedrive-graph-delegated-20261129
+    paths:
+      - "AuthPlatform/SecurityTesting/**"
+      - ".github/workflows/authplatform-security-proxy.yml"
+  pull_request:
+    paths:
+      - "AuthPlatform/SecurityTesting/**"
+      - ".github/workflows/authplatform-security-proxy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proxy-policy-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: AuthPlatform/SecurityTesting
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: AuthPlatform/SecurityTesting/mitmproxy/requirements.txt
+      - name: Install test dependencies
+        run: python -m pip install -r mitmproxy/requirements.txt
+      - name: Run loopback proxy policy tests
+        run: python -m pytest -q mitmproxy/test_local_only_proxy.py
