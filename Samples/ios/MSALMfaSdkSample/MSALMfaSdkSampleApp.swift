@@ -1,3 +1,4 @@
+//------------------------------------------------------------------------------
 //
 // Copyright (c) Microsoft Corporation.
 // All rights reserved.
@@ -20,11 +21,35 @@
 // AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-// THE SOFTWARE.  
+// THE SOFTWARE.
+//
+//------------------------------------------------------------------------------
 
-import Foundation
+import SwiftUI
+import MSAL
 
-enum MSALNativeAuthLogMessage {
-    static let privatePreviewLog =
-    "Warning ⚠️: this API is experimental. It may be changed in the future without notice. Do not use in production applications."
+@main
+@MainActor
+struct MSALMfaSdkSampleApp: App
+{
+    @UIApplicationDelegateAdaptor(MSALMfaSampleAppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene
+    {
+        WindowGroup
+        {
+            MSALMfaSampleAccountsView(model: appDelegate.model, pushRegistration: appDelegate.pushRegistration)
+                .onOpenURL { url in
+                    _ = MSALPublicClientApplication.handleMSALResponse(url, sourceApplication: nil)
+                }
+                .task(id: scenePhase)
+                {
+                    appDelegate.model.setApplicationActive(scenePhase == .active)
+                    guard scenePhase == .active else { return }
+                    await appDelegate.model.restoreRegistrations()
+                    await appDelegate.pushRegistration.refreshIfAuthorized()
+                }
+        }
+    }
 }

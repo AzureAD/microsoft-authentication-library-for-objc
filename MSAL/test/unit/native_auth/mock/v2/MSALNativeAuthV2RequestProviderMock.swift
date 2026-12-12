@@ -32,6 +32,10 @@ class MSALNativeAuthV2RequestProviderMock: MSALNativeAuthV2RequestProviding {
     var throwError = false
     var responseError: Error?
     var authorizeChallengeStartResponseJSON: [String: Any]?
+    var authorizeChallengeContinueResponseJSON: [String: Any]?
+    var tokenResponseJSON: [String: Any]?
+    var submitPasswordResponseJSON: [String: Any]?
+    var onAuthorizeChallengeStart: (() throws -> Void)?
     var signUpStartResponseJSON: [String: Any]?
     var challengeResponseJSON: [String: Any]?
     var verifyResponseJSON: [String: Any]?
@@ -53,6 +57,7 @@ class MSALNativeAuthV2RequestProviderMock: MSALNativeAuthV2RequestProviding {
     private(set) var authorizeChallengeStartClaimsRequestJson: String?
     private(set) var authorizeChallengeContinueCalled = false
     private(set) var authorizeChallengeContinueToken: String?
+    private(set) var authorizeChallengeContinueHref: String?
     private(set) var tokenCalled = false
     private(set) var tokenCode: String?
     private(set) var tokenScopes: [String]?
@@ -157,17 +162,20 @@ class MSALNativeAuthV2RequestProviderMock: MSALNativeAuthV2RequestProviding {
         authorizeChallengeStartCalled = true
         authorizeChallengeStartScopes = scopes
         authorizeChallengeStartClaimsRequestJson = claimsRequestJson
+        try onAuthorizeChallengeStart?()
         return try resolveRequest(context: context, responseJSON: authorizeChallengeStartResponseJSON ?? [:])
     }
 
     func authorizeChallengeContinue(
         continuationToken: String,
+        href: String,
         apiId: MSALNativeAuthTelemetryApiId,
         context: MSALNativeAuthRequestContext
     ) throws -> MSIDHttpRequestProtocol {
         authorizeChallengeContinueCalled = true
         authorizeChallengeContinueToken = continuationToken
-        return try resolveRequest(context: context)
+        authorizeChallengeContinueHref = href
+        return try resolveRequest(context: context, responseJSON: authorizeChallengeContinueResponseJSON ?? [:])
     }
 
     func token(
@@ -183,7 +191,7 @@ class MSALNativeAuthV2RequestProviderMock: MSALNativeAuthV2RequestProviding {
         tokenClaimsRequestJson = claimsRequestJson
         return try resolveRequest(
             context: context,
-            responseJSON: Self.successfulTokenResponseJson,
+            responseJSON: tokenResponseJSON ?? Self.successfulTokenResponseJson,
             expectsRawJSONResponse: true
         )
     }
@@ -191,7 +199,8 @@ class MSALNativeAuthV2RequestProviderMock: MSALNativeAuthV2RequestProviding {
     static let successfulTokenResponseJson: [String: Any] = [
         "token_type": "Bearer",
         "access_token": "access-token",
-        "id_token": "idToken",
+        "id_token": MSALNativeAuthTokenResponseFixtures.idToken,
+        "client_info": MSALNativeAuthTokenResponseFixtures.clientInfo,
         "refresh_token": "refresh-token",
         "expires_in": 3600,
         "scope": "scope"
@@ -289,7 +298,7 @@ class MSALNativeAuthV2RequestProviderMock: MSALNativeAuthV2RequestProviding {
         submitPasswordReceived = password
         submitPasswordTokenReceived = continuationToken
         submitPasswordApiIdReceived = apiId
-        return try resolveRequest(context: context)
+        return try resolveRequest(context: context, responseJSON: submitPasswordResponseJSON ?? [:])
     }
 
     func updatePassword(

@@ -191,8 +191,8 @@ public final class MSALNativeAuthPublicClientApplication: MSALPublicClientApplic
         parameters: MSALNativeAuthSignInParameters,
         delegate: SignInStartDelegate
     ) {
+        let claimsRequestJson = parameters.claimsRequest?.jsonString()
         Task {
-            let claimsRequestJson = parameters.claimsRequest?.jsonString()
             let controllerResponse = await signInInternal(
                 username: parameters.username,
                 password: parameters.password,
@@ -263,7 +263,6 @@ public final class MSALNativeAuthPublicClientApplication: MSALPublicClientApplic
 
     /// Sign up a user using the server-driven (V2) flow.
     ///
-    /// - Warning: This API is experimental. It may be changed in the future without notice. Do not use in production applications.
     /// - Parameters:
     ///   - parameters: Parameters used for the Sign Up flow.
     ///   - delegate: Unified delegate that receives callbacks for the flow.
@@ -271,8 +270,9 @@ public final class MSALNativeAuthPublicClientApplication: MSALPublicClientApplic
         parameters: MSALNativeAuthSignUpParametersV2,
         delegate: MSALNativeAuthFlowDelegate
     ) {
+        let claimsRequestJson = parameters.claimsRequest?.jsonString()
         Task {
-            let response = await signUpV2Internal(parameters: parameters)
+            let response = await signUpV2Internal(parameters: parameters, claimsRequestJson: claimsRequestJson)
             let dispatcher = MSALNativeAuthFlowResponseDispatcher()
             await dispatcher.dispatch(response, delegate: delegate)
         }
@@ -290,7 +290,6 @@ public final class MSALNativeAuthPublicClientApplication: MSALPublicClientApplic
     /// ``MSALNativeAuthPasswordRequiredDelegate`` and supply the password through
     /// ``MSALNativeAuthPasswordRequiredState/submitPassword(_:delegate:)`` when requested.
     ///
-    /// - Warning: This API is experimental. It may be changed in the future without notice. Do not use in production applications.
     /// - Parameters:
     ///   - parameters: Parameters used for the Sign In flow.
     ///   - delegate: Unified delegate that receives callbacks for the flow.
@@ -298,8 +297,9 @@ public final class MSALNativeAuthPublicClientApplication: MSALPublicClientApplic
         parameters: MSALNativeAuthSignInParametersV2,
         delegate: MSALNativeAuthFlowDelegate
     ) {
+        let claimsRequestJson = parameters.claimsRequest?.jsonString()
         Task {
-            let response = await signInV2Internal(parameters: parameters)
+            let response = await signInV2Internal(parameters: parameters, claimsRequestJson: claimsRequestJson)
             let dispatcher = MSALNativeAuthFlowResponseDispatcher()
             await dispatcher.dispatch(response, delegate: delegate)
         }
@@ -307,7 +307,6 @@ public final class MSALNativeAuthPublicClientApplication: MSALPublicClientApplic
 
     /// Reset the password using the server-driven (V2) flow.
     ///
-    /// - Warning: This API is experimental. It may be changed in the future without notice. Do not use in production applications.
     /// - Parameters:
     ///   - parameters: Parameters used for the Reset Password flow.
     ///   - delegate: Unified delegate that receives callbacks for the flow.
@@ -315,8 +314,9 @@ public final class MSALNativeAuthPublicClientApplication: MSALPublicClientApplic
         parameters: MSALNativeAuthResetPasswordParametersV2,
         delegate: MSALNativeAuthFlowDelegate
     ) {
+        let claimsRequestJson = parameters.claimsRequest?.jsonString()
         Task {
-            let response = await resetPasswordV2Internal(parameters: parameters)
+            let response = await resetPasswordV2Internal(parameters: parameters, claimsRequestJson: claimsRequestJson)
             let dispatcher = MSALNativeAuthFlowResponseDispatcher()
             await dispatcher.dispatch(response, delegate: delegate)
         }
