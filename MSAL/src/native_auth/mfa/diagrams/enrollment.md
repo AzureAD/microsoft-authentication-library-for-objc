@@ -1,6 +1,6 @@
 # QR and manual-code enrollment
 
-The host calls `registerAuthMethod(registrationParameters:)` with decoded QR content or a manual activation code and URL. The manager uses the current in-memory APNs observation, falling back to the global activated token when no observation exists. If neither exists, enrollment fails with `isPushTokenMissing`.
+The host calls `registerAuthMethod(registrationParameters:)` with decoded QR content or a manual activation code and URL. Both forms expose the same read-only code and URL. Malformed input fails at registration; the selected SAS service validates its destination before enrollment starts. The manager uses the current in-memory APNs observation, falling back to the global activated token when no observation exists. If neither exists, enrollment fails with `isPushTokenMissing`.
 
 New enrollment validation pushes are accepted only while `ActivateNew` is in flight. After activation succeeds, validation that was already accepted gets up to one second to finish. This is a grace period for an HTTP response, not an extra window for receiving pushes.
 

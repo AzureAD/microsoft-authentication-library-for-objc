@@ -77,8 +77,12 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         self.makeSessionManager = makeSessionManager
     }
 
-    func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation {
-        try parameters.validatedActivation()
+    private static let activationService = "PfPaWs.asmx"
+
+    func activationEndpoint(_ url: URL) throws -> URL {
+        let base = try MSALNativeAuthMFASASEndpoint.validate(url.absoluteString)
+        return base.lastPathComponent.caseInsensitiveCompare(Self.activationService) == .orderedSame
+            ? base : base.appendingPathComponent(Self.activationService)
     }
 
     func notificationEndpoint(_ value: String) throws -> URL {
@@ -123,10 +127,10 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         )
     }
 
-    func activate(input: MSALNativeAuthMFAActivation, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
-        let result = try await activation(operation: "ActivateNew", endpoint: input.endpoint, fields: [
+    func activate(code: String, endpoint: URL, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
+        let result = try await activation(operation: "ActivateNew", endpoint: endpoint, fields: [
             XML(name: "activationParams", children: [
-                XML(name: "ActivationCode", text: input.code),
+                XML(name: "ActivationCode", text: code),
                 XML(name: "DeviceToken", text: token),
                 XML(name: "DeviceName", text: deviceName),
                 XML(name: "OathCounter", text: counter),
