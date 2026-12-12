@@ -159,7 +159,8 @@ public actor MSALNativeAuthMFAManager {
 
     /// Owns SAS protocol operations. Nonisolated access allows push parsing on the caller's actor
     /// before the non-Sendable payload is replaced with a normalized notification.
-    private nonisolated let sasClient: any MSALNativeAuthSASClient
+    private let sasClient: any MSALNativeAuthSASClient
+    private nonisolated let validatePushEndpoint: @Sendable (String) throws -> URL
 
     /// Persists registrations and global activated/previous tokens, never live attempts or decision history.
     private let storage: any MSALNativeAuthMFAStoring
@@ -228,6 +229,7 @@ public actor MSALNativeAuthMFAManager {
     /// Enrollment derives device metadata internally; no device name is supplied by the host.
     private init() {
         sasClient = MSALNativeAuthSASLegacyClient()
+        validatePushEndpoint = MSALNativeAuthMFAEndpoint.notification
         storage = MSALNativeAuthMFAKeychain(storageType: .legacy)
         deviceNameProvider = { MSIDDeviceId.deviceHardwareType() }
         appLockEnabled = true
@@ -239,6 +241,7 @@ public actor MSALNativeAuthMFAManager {
 
     internal init(
         sasClient: any MSALNativeAuthSASClient,
+        validatePushEndpoint: @escaping @Sendable (String) throws -> URL,
         storage: any MSALNativeAuthMFAStoring,
         deviceNameProvider: (@Sendable () -> String?)? = nil,
         waitForEnrollmentValidationGracePeriod: @escaping @Sendable () async throws -> Void = {
@@ -252,6 +255,7 @@ public actor MSALNativeAuthMFAManager {
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.sasClient = sasClient
+        self.validatePushEndpoint = validatePushEndpoint
         self.storage = storage
         self.deviceNameProvider = deviceNameProvider ?? { MSIDDeviceId.deviceHardwareType() }
         self.waitForEnrollmentValidationGracePeriod = waitForEnrollmentValidationGracePeriod
@@ -441,7 +445,7 @@ public actor MSALNativeAuthMFAManager {
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> [MSALNativeAuthMFAAuthSession] {
         let parsedNotification = Result {
-            try MSALNativeAuthMFANotification.parse(payload, validateEndpoint: sasClient.notificationEndpoint)
+            try MSALNativeAuthMFANotification.parse(payload, validateEndpoint: validatePushEndpoint)
         }
 
         return try await withErrorMapping { manager in

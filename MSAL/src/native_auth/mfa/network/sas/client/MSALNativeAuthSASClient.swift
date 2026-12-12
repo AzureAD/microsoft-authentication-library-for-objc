@@ -38,9 +38,6 @@ import Foundation
 /// rejection may use `enrollmentRejected`; cancellation or transport failure does not establish a safe-to-retry outcome.
 /// Unsupported operations must fail explicitly rather than fabricate success or silently use another SAS protocol.
 internal protocol MSALNativeAuthSASClient: Sendable {
-    /// Validates a push destination against this service route before any callback is processed.
-    func notificationEndpoint(_ value: String) throws -> URL
-
     /// Resolves the validated destination for a new operation, using this protocol's discovery/cache policy.
     /// The caller retains the returned route for the operation; later resolution must not redirect active work.
     /// - Throws: Invalid or untrusted routing information, cancellation, or discovery failures.

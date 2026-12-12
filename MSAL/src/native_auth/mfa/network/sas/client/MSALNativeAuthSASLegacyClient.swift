@@ -81,10 +81,6 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
 
     private static let activationService = "PfPaWs.asmx"
 
-    func notificationEndpoint(_ value: String) throws -> URL {
-        try MSALNativeAuthMFAEndpoint.notification(value)
-    }
-
     func endpoint(for scope: String, in endpoints: MSALNativeAuthSASEndpoints) throws -> URL {
         try MSALNativeAuthMFAEndpoint.phoneApp(endpoints.endpoints[scope] ?? endpoints.defaultURL)
     }

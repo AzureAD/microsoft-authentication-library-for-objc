@@ -34,6 +34,7 @@ import Foundation
 // swiftlint:disable:next type_body_length
 internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
     private typealias XML = MSALNativeAuthMFAXml
+    private typealias Route = MSALNativeAuthMFAEndpoint.EEIDRoute
     private typealias Failure = MSALNativeAuthMFAError.Reason
     private let namespace = "http://www.phonefactor.com/PfPaWs"
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -42,10 +43,6 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
 
     init(appLockEnabled: Bool = true) {
         self.appLockEnabled = appLockEnabled
-    }
-
-    func notificationEndpoint(_ value: String) throws -> URL {
-        try Route.phoneApp.url(value.contains("://") ? value : "https://" + value)
     }
 
     func authenticationChallenge(
@@ -596,70 +593,5 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
         request.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
         MSALNativeAuthMFARequestHeaders.apply(to: &request)
         return request
-    }
-
-    private enum Route: Sendable {
-        case activation
-        case phoneApp
-
-        private static let macPath = "/eeid/mac/MobileAppCommunicator.svc"
-
-        func validate(_ request: URLRequest) throws {
-            guard let endpoint = request.url, request.httpMethod == "POST", request.httpBody != nil else {
-                throw Failure.untrustedEndpoint
-            }
-            _ = try url(endpoint.absoluteString)
-        }
-
-        func acceptsEmptyResponse(_ response: HTTPURLResponse) throws -> Bool {
-            guard response.statusCode == 200 else { throw Failure.httpFailure(statusCode: response.statusCode) }
-            if let value = response.value(forHTTPHeaderField: "X-MS-EEID-Validation-Only") {
-                let value = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if value == "true" || value == "1" { throw Failure.validationOnlyEndpoint }
-                guard value == "false" || value == "0" else { throw Failure.invalidResponse }
-            }
-            guard let mime = response.mimeType?.lowercased(), ["text/xml", "application/xml"].contains(mime) else {
-                throw Failure.invalidResponse
-            }
-            return false
-        }
-
-        // swiftlint:disable:next cyclomatic_complexity
-        func url(_ value: String) throws -> URL {
-            guard value.utf8.count <= 4096, !value.contains("\\"),
-                  !value.unicodeScalars.contains(where: {
-                      CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains($0)
-                  }),
-                  let parts = URLComponents(string: value), parts.scheme?.lowercased() == "https",
-                  parts.host?.lowercased() == "mobileappcommunicator.auth.microsoft.com",
-                  parts.user == nil, parts.password == nil, parts.fragment == nil,
-                  parts.port == nil || parts.port == 443,
-                  let url = parts.url, url.absoluteString == value else { throw Failure.untrustedEndpoint }
-            if let items = parts.queryItems {
-                guard !items.isEmpty, Set(items.map(\.name)).count == items.count,
-                      items.allSatisfy({ item in
-                          guard let value = item.value, !value.isEmpty, value.utf8.count <= 256 else { return false }
-                          if item.name == "ts" { return value == "true" || value == "false" }
-                          return item.name == "su" && Self.isPathSegment(value)
-                      }) else { throw Failure.untrustedEndpoint }
-            }
-            switch self {
-            case .phoneApp:
-                guard parts.percentEncodedPath == Self.macPath else { throw Failure.untrustedEndpoint }
-            case .activation:
-                let segments = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
-                guard segments.count == 7, segments[0].isEmpty,
-                      "/" + segments[1...3].joined(separator: "/") == Self.macPath,
-                      Self.isPathSegment(String(segments[4])), Self.isPathSegment(String(segments[5])),
-                      segments[6] == "PfPaWs.asmx" else { throw Failure.untrustedEndpoint }
-            }
-            return url
-        }
-
-        private static func isPathSegment(_ value: String) -> Bool {
-            !value.isEmpty && value.utf8.count <= 1024 && value.utf8.allSatisfy {
-                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
-            }
-        }
     }
 }

@@ -1,6 +1,6 @@
 # Handle a forwarded push notification
 
-The host passes Apple's unmodified `userInfo` to `handlePushNotification(payload:isolation:)`, normally omitting the defaulted `isolation` argument. Parsing occurs on the caller's actor before the manager processes the normalized result. Never log the payload.
+The host passes Apple's unmodified `userInfo` to `handlePushNotification(payload:isolation:)`, normally omitting the defaulted `isolation` argument. The parser validates the callback URL against the selected service's endpoint rules on the caller's actor, before the manager processes the notification. Never log the payload.
 
 ```mermaid
 sequenceDiagram
