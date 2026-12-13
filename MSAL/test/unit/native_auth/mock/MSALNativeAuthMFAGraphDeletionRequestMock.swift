@@ -210,27 +210,27 @@ final class MSALNativeAuthMFAURLSessionManagerMock: MSIDURLSessionManager {
         super.init(configuration: .ephemeral, delegate: nil, delegateQueue: nil)
     }
 
-    extension MSALNativeAuthSASLegacyClient {
-        init(mockSession: MSALNativeAuthMFAURLSessionMock) {
-            self.init(makeSessionManager: {
-                guard let manager = MSALNativeAuthMFAURLSessionManagerMock(session: mockSession) else {
-                    throw MSALNativeAuthMFAError.Reason.transportFailure
-                }
-                return manager
-            })
-        }
+    override var session: URLSession { mockSession }
+}
 
-        init(respondToRequest: @escaping @Sendable (URLRequest) async throws -> Data) {
-            let session = MSALNativeAuthMFAURLSessionMock()
-            session.state.withValue {
-                $0.statusCode = 200
-                $0.respondToRequest = respondToRequest
+extension MSALNativeAuthSASLegacyClient {
+    init(mockSession: MSALNativeAuthMFAURLSessionMock) {
+        self.init(makeSessionManager: {
+            guard let manager = MSALNativeAuthMFAURLSessionManagerMock(session: mockSession) else {
+                throw MSALNativeAuthMFAError.Reason.transportFailure
             }
-            self.init(mockSession: session)
-        }
+            return manager
+        })
     }
 
-    override var session: URLSession { mockSession }
+    init(respondToRequest: @escaping @Sendable (URLRequest) async throws -> Data) {
+        let session = MSALNativeAuthMFAURLSessionMock()
+        session.state.withValue {
+            $0.statusCode = 200
+            $0.respondToRequest = respondToRequest
+        }
+        self.init(mockSession: session)
+    }
 }
 
 private final class MSALNativeAuthMFAURLSessionDataTaskMock: URLSessionDataTask, @unchecked Sendable {
