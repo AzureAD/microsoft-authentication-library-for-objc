@@ -42,4 +42,39 @@ internal struct MSALNativeAuthSASActivationResult: Codable, Sendable {
     let tenantId: String
     /// User object identifier within the tenant.
     let objectId: String
+    /// Optional server routing metadata; absent or empty XML fields remain nil.
+    let replicationScope: String?
+    let routingHint: String?
+    let countryCode: String?
+
+    init(
+        username: String, secret: String, confirmationCode: String, tenantId: String, objectId: String,
+        replicationScope: String? = nil, routingHint: String? = nil, countryCode: String? = nil
+    ) {
+        self.username = username
+        self.secret = secret
+        self.confirmationCode = confirmationCode
+        self.tenantId = tenantId
+        self.objectId = objectId
+        self.replicationScope = replicationScope
+        self.routingHint = routingHint
+        self.countryCode = countryCode
+    }
+
+    init(xml: MSALNativeAuthMFAXml) throws {
+        let username = try xml.value("Username")
+        let secret = try xml.value("OathTokenSecretKey")
+        let confirmationCode = try xml.value("ConfirmationCode")
+        let tenantId = try xml.value("TenantId")
+        let objectId = try xml.value("AzureObjectId")
+        guard [username, secret, confirmationCode, tenantId, objectId].allSatisfy({ !$0.isEmpty }) else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
+        self.init(
+            username: username, secret: secret, confirmationCode: confirmationCode, tenantId: tenantId, objectId: objectId,
+            replicationScope: try xml.optionalValue("ReplicationScope").flatMap { $0.isEmpty ? nil : $0 },
+            routingHint: try xml.optionalValue("RoutingHint").flatMap { $0.isEmpty ? nil : $0 },
+            countryCode: try xml.optionalValue("CountryCode").flatMap { $0.isEmpty ? nil : $0 }
+        )
+    }
 }

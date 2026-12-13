@@ -105,6 +105,184 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         try super.tearDownWithError()
     }
 
+    func testNotificationFields_whenOptionalMetadataPresent_shouldPreserveValuesWithoutInterpretingScenario() throws {
+        let payload: [String: String] = [
+            "type": "validate", "guid": guid,
+            "url": "https://sas.microsoft.com/pad", "oathCounter": "7",
+            "tenantId": "test-tenant", "deviceToken": token,
+            "validationScenario": "dEvIcEtOkEnChAnGe", "deviceTokenChangeVersion": "V2",
+            "replicationScope": "scope", "routingHint": "hint", "countryCode": "US"
+        ]
+
+        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(payload), payload)
+        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(["data": payload]), payload)
+    }
+
+    @MainActor
+    func testSASRequest_whenSerializedByCore_shouldPreserveXMLAndActionHeader() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let envelope = MSALNativeAuthMFAXml(name: "request", text: "A&B")
+        let correlationId = UUID()
+        let request = try MSALNativeAuthMFASASRequest(
+            endpoint: endpoint,
+            envelope: envelope,
+            headers: ["x-ms-mac-action": "GetDetails"],
+            route: MSALNativeAuthMFASASEndpoint.Route.phoneApp,
+            correlationId: correlationId
+        )
+
+        let transport = MSALNativeAuthMFAURLSessionMock()
+        transport.state.withValue {
+            $0.statusCode = 200
+            $0.responseBody = Data("<result>accepted</result>".utf8)
+        }
+        request.sessionManager.session.invalidateAndCancel()
+        request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
+
+        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self).xml
+
+        let sent = try XCTUnwrap(transport.state.snapshot.requests.first)
+        XCTAssertEqual(sent.url, endpoint)
+        XCTAssertEqual(sent.httpMethod, "POST")
+        XCTAssertEqual(sent.httpBody, Data("<request>A&amp;B</request>".utf8))
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "Content-Type"), "text/xml; charset=utf-8")
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "x-ms-mac-action"), "GetDetails")
+        XCTAssertEqual(request.context?.correlationId(), correlationId)
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "client-request-id"), correlationId.uuidString)
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "AppName"), Bundle.main.bundleIdentifier)
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "AppVersion"), Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        XCTAssertEqual(response.name, "result")
+        XCTAssertEqual(response.text, "accepted")
+    }
+
+    @MainActor
+    func testSASRequest_whenActivationEnvelopeIsSerialized_shouldKeepSOAPActionAndNamespace() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
+        let namespace = "http://www.phonefactor.com/PfPaWs"
+        let soap = "http://schemas.xmlsoap.org/soap/envelope/"
+        let envelope = MSALNativeAuthMFAXml(name: "soap:Envelope", attributes: ["xmlns:soap": soap], children: [
+            MSALNativeAuthMFAXml(name: "soap:Body", children: [MSALNativeAuthMFAXml(name: "ActivateNew", attributes: ["xmlns": namespace])])
+        ])
+        let request = try MSALNativeAuthMFASASRequest(
+            endpoint: endpoint,
+            envelope: envelope,
+            headers: ["SOAPAction": namespace + "/ActivateNew"],
+            route: MSALNativeAuthMFASASEndpoint.Route.activation,
+            correlationId: UUID()
+        )
+
+        let transport = MSALNativeAuthMFAURLSessionMock()
+        transport.state.withValue {
+            $0.statusCode = 200
+            $0.responseBody = Data("<soap:Envelope xmlns:soap=\"\(soap)\"><soap:Body/></soap:Envelope>".utf8)
+        }
+        request.sessionManager.session.invalidateAndCancel()
+        request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
+
+        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self).xml
+        let sent = try XCTUnwrap(transport.state.snapshot.requests.first)
+        XCTAssertEqual(sent.url, endpoint)
+        XCTAssertEqual(sent.httpMethod, "POST")
+        XCTAssertEqual(sent.httpBody, Data(envelope.encoded.utf8))
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "SOAPAction"), namespace + "/ActivateNew")
+        XCTAssertNil(sent.value(forHTTPHeaderField: "x-ms-mac-action"))
+        XCTAssertEqual(try response.child("Body").name, "Body")
+    }
+
+    func testLegacyActivationInput_whenManualOrQR_shouldUseSameTrustedDestination() throws {
+        let client = MSALNativeAuthSASLegacyClient()
+        let url = "https://sas.microsoft.com/activation"
+        let manual = try client.activationInput(.init(activationCode: " A+B ", activationURL: url))
+        let qr = try client.activationInput(.init(qrCode: "custom://activate_account?code=A%2BB&url=\(url)"))
+
+        XCTAssertEqual(manual.code, "A+B")
+        XCTAssertEqual(manual.endpoint.absoluteString, url)
+        XCTAssertEqual(qr, manual)
+        XCTAssertThrowsError(try client.activationInput(.init(qrCode: "custom://activate_account?code=a&code=b&url=\(url)"))) {
+            XCTAssertEqual($0 as? Failure, .invalidActivationInput)
+        }
+        XCTAssertThrowsError(try client.activationInput(.init(activationCode: "a", activationURL: "https://example.test/"))) {
+            XCTAssertEqual($0 as? Failure, .untrustedEndpoint)
+        }
+    }
+
+    func testLegacyTokenChangeStart_shouldUseV2ActionAndCorrespondingEnvelope() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let replacementToken = "apns2-replacement"
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+            XCTAssertEqual(request.url, endpoint)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppStartDeviceTokenChangeV2Request")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-client-tenant-id"), account.tenantId)
+            let envelope = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let fields = try envelope.child("request").child("phoneAppStartDeviceTokenChangeV2Request")
+            XCTAssertEqual(try fields.value("newDeviceToken"), replacementToken)
+            XCTAssertEqual(try fields.value("notificationType"), "APNS_SANDBOX")
+            return Data("""
+                <pfpMessage><response><status disposition="success"/><phoneAppStartDeviceTokenChangeV2Response>
+                <deviceTokenChangeResult>1</deviceTokenChangeResult></phoneAppStartDeviceTokenChangeV2Response></response></pfpMessage>
+                """.utf8)
+        })
+        try await client.startDeviceTokenChange(account: account, token: replacementToken, environment: .sandbox, endpoint: endpoint)
+    }
+
+    func testLegacyConfirmation_whenSentThroughCore_shouldBindSOAPActionToEnvelope() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
+        let namespace = "http://www.phonefactor.com/PfPaWs"
+        let registrationId = "test-registration"
+        let confirmationCode = "test-confirmation"
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+            XCTAssertEqual(request.url, endpoint)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "SOAPAction"), namespace + "/ConfirmActivation")
+            XCTAssertNil(request.value(forHTTPHeaderField: "x-ms-mac-action"))
+            let envelope = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let method = try envelope.child("Body").child("ConfirmActivation")
+            XCTAssertEqual(try method.value("confirmationCode"), confirmationCode)
+            return Data("""
+                <Envelope><Body><ConfirmActivationResponse><ConfirmActivationResult>true</ConfirmActivationResult>
+                <phoneAppDetailId>\(registrationId)</phoneAppDetailId></ConfirmActivationResponse></Body></Envelope>
+                """.utf8)
+        })
+        for registrationURL in [endpoint.deletingLastPathComponent(), endpoint] {
+            let confirmed = try await client.confirmActivation(code: confirmationCode, endpoint: registrationURL)
+            XCTAssertEqual(confirmed, registrationId)
+        }
+    }
+
+    func testSASSerializer_whenLengthUnknown_shouldBoundActualXMLAndRedactDescription() throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let response = try XCTUnwrap(HTTPURLResponse(url: endpoint, statusCode: 200, httpVersion: nil, headerFields: nil))
+        let serializer = MSALNativeAuthMFASASResponseSerializer(MSALNativeAuthMFASASEndpoint.Route.phoneApp)
+        let marker = "private-xml-marker"
+        let xml = Data("<result>\(marker)</result>".utf8)
+        let serialized = try serializer.responseObject(for: response, data: xml, context: nil)
+        let result = try XCTUnwrap(serialized as? MSALNativeAuthMFASASResponse)
+        XCTAssertEqual(result.xml.text, marker)
+        XCTAssertFalse(result.description.contains(marker))
+
+        var oversized = xml
+        oversized.append(Data(repeating: 0x20, count: MSALNativeAuthMFAXml.maximumResponseBytes + 1 - xml.count))
+        XCTAssertThrowsError(try serializer.responseObject(for: response, data: oversized, context: nil)) {
+            XCTAssertEqual($0 as? Failure, .invalidResponse)
+        }
+    }
+
+    func testLegacyConfirmation_whenHTTPFailsOrXMLIsMalformed_shouldDistinguishErrors() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
+        let cases: [(Int, Failure)] = [(404, .httpFailure(statusCode: 404)), (200, .invalidResponse)]
+        for (status, reason) in cases {
+            let transport = MSALNativeAuthMFAURLSessionMock()
+            transport.state.withValue {
+                $0.statusCode = status
+                $0.responseBody = Data("<incomplete".utf8)
+            }
+            let client = MSALNativeAuthSASLegacyClient(mockSession: transport)
+            let error = await captureMFAOperationError { try await client.confirmActivation(code: "test-confirmation", endpoint: endpoint) }
+            XCTAssertEqual(error as? Failure, reason)
+            XCTAssertEqual(transport.state.snapshot.requests.count, 1)
+        }
+    }
+
     func testGraphRequest_inheritsMSALHTTPSettingsAndEphemeralSessionTimeouts() throws {
         let account = try XCTUnwrap(self.account)
         let request = try MSALNativeAuthMFAGraphDeletionRequest(
@@ -324,6 +502,279 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             authorityURL: try authority.map { try XCTUnwrap(URL(string: $0)) } ?? parameters.authorityURL,
             authenticationScheme: scheme
         )
+    }
+
+    func testXmlCodec_whenValidResponse_shouldReadNamespacedValuesAndCDATA() throws {
+        let xml = """
+        <s:Envelope xmlns:s="urn:soap"><s:Body><Response><result>Success</result>\
+        <detail><![CDATA[<challenge>&value]]></detail></Response></s:Body></s:Envelope>
+        """
+        let root = try MSALNativeAuthMFAXml.parse(Data(xml.utf8))
+        let response = try root.child("Body").child("Response")
+        XCTAssertEqual(root.name, "Envelope")
+        XCTAssertEqual(try response.value("result"), "Success")
+        XCTAssertEqual(try response.value("detail"), "<challenge>&value")
+        XCTAssertNil(try response.optionalValue("absent"))
+    }
+
+    func testXmlCodec_whenEncodingReservedCharacters_shouldRoundTripTextAndAttributes() throws {
+        let value = "quotes \"' <tag> & value"
+        let node = MSALNativeAuthMFAXml(
+            name: "response", attributes: ["id": value], children: [MSALNativeAuthMFAXml(name: "value", text: value)]
+        )
+        XCTAssertTrue(node.encoded.contains("&quot;&apos; &lt;tag&gt; &amp; value"))
+        let decoded = try MSALNativeAuthMFAXml.parse(Data(node.encoded.utf8))
+        XCTAssertEqual(decoded.attributes["id"], value)
+        XCTAssertEqual(try decoded.value("value"), value)
+    }
+
+    func testXmlCodec_whenMalformedOrEntityDeclared_shouldReject() {
+        let invalid = [
+            "", "<r>", "<r></other>", "<a/><b/>", "<r>&unknown;</r>",
+            "<!DOCTYPE r [<!ENTITY x 'expanded'>]><r>&x;</r>",
+            "<!DOCTYPE r SYSTEM 'https://untrusted.example/entity'><r/>",
+            "<!ENTITY x 'expanded'><r/>"
+        ].map { Data($0.utf8) } + [Data([0xFF, 0xFE, 0x00])]
+        for data in invalid {
+            XCTAssertThrowsError(try MSALNativeAuthMFAXml.parse(data)) {
+                XCTAssertEqual($0 as? Failure, .invalidResponse)
+            }
+        }
+    }
+
+    func testXmlCodec_whenChildDuplicatedOrNotScalar_shouldRejectLookup() throws {
+        let root = try MSALNativeAuthMFAXml.parse(Data("<r><v>one</v><v>two</v><nested><v/></nested></r>".utf8))
+        XCTAssertThrowsError(try root.child("v")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+        XCTAssertThrowsError(try root.value("v")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+        XCTAssertThrowsError(try root.optionalValue("v")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+        XCTAssertThrowsError(try root.value("nested")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+        XCTAssertThrowsError(try root.child("absent")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+    }
+
+    func testXmlCodec_whenSizeDepthOrElementCountAtBoundary_shouldEnforceLimits() throws {
+        for size in [1_048_575, 1_048_576, 1_048_577] {
+            let data = Data(("<r>" + String(repeating: "x", count: size - 7) + "</r>").utf8)
+            XCTAssertEqual(data.count, size)
+            if size <= 1_048_576 {
+                XCTAssertEqual(try MSALNativeAuthMFAXml.parse(data).text.utf8.count, size - 7)
+            } else {
+                XCTAssertThrowsError(try MSALNativeAuthMFAXml.parse(data)) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+            }
+        }
+        for depth in [31, 32, 33] {
+            let data = Data((String(repeating: "<n>", count: depth) + String(repeating: "</n>", count: depth)).utf8)
+            if depth <= 32 {
+                XCTAssertNoThrow(try MSALNativeAuthMFAXml.parse(data))
+            } else {
+                XCTAssertThrowsError(try MSALNativeAuthMFAXml.parse(data)) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+            }
+        }
+        for count in [4095, 4096, 4097] {
+            let data = Data(("<r>" + String(repeating: "<n/>", count: count - 1) + "</r>").utf8)
+            if count <= 4096 {
+                XCTAssertEqual(try MSALNativeAuthMFAXml.parse(data).children.count, count - 1)
+            } else {
+                XCTAssertThrowsError(try MSALNativeAuthMFAXml.parse(data)) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
+            }
+        }
+    }
+
+    func testNotificationFields_whenScenarioAndRoutingMissingOrEmpty_shouldNotInferScenario() throws {
+        let absent = try MSALNativeAuthMFANotification.fields(["type": "validate", "deviceTokenChangeVersion": "V2"])
+        XCTAssertEqual(absent, ["type": "validate", "deviceTokenChangeVersion": "V2"])
+
+        let empty: [String: String] = [
+            "type": "validate", "validationScenario": "", "replicationScope": "",
+            "routingHint": "", "countryCode": "", "deviceTokenChangeVersion": ""
+        ]
+        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(empty), empty)
+    }
+
+    func testNotificationFields_whenOptionalMetadataInvalid_shouldRejectNonStringsAndOversizedValues() throws {
+        let keys = ["validationScenario", "replicationScope", "routingHint", "countryCode", "deviceTokenChangeVersion"]
+        let limit = String(repeating: "a", count: 4096)
+        let invalidValues: [Any] = [7, true, NSNull(), ["nested": "value"], limit + "a",
+                                    String(repeating: "\u{00E9}", count: 2049)]
+
+        for key in keys {
+            XCTAssertEqual(
+                try MSALNativeAuthMFANotification.fields(["type": "validate", key: limit])[key],
+                limit
+            )
+            for value in invalidValues {
+                XCTAssertThrowsError(try MSALNativeAuthMFANotification.fields(["type": "validate", key: value])) {
+                    XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+                }
+            }
+        }
+    }
+
+    func testNotificationFields_whenRequiredFieldEmptyOrInvalid_shouldStillReject() {
+        let invalidValues: [Any] = ["", 7, NSNull(), String(repeating: "a", count: 4097)]
+        for key in ["guid", "url", "oathCounter", "tenantId", "deviceToken"] {
+            for value in invalidValues {
+                XCTAssertThrowsError(try MSALNativeAuthMFANotification.fields(["type": "validate", key: value])) {
+                    XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+                }
+            }
+        }
+    }
+
+    func testNotificationFields_whenEnhanced_shouldRetainContextAndIgnoreEnhancedFieldsOnValidation() throws {
+        let payload = enhancedPushFields()
+        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(payload), payload)
+        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(["data": payload]), payload)
+        let invalidValues: [Any] = [NSNull(), 7, String(repeating: "a", count: 4097)]
+        for key in ["userObjectId", "expiration", "mode", "firstEntropyChallenge", "sasSessionId", "userCredentialPolicy"] {
+            for invalid in invalidValues {
+                let auth: [AnyHashable: Any] = ["type": "auth", key: invalid]
+                XCTAssertThrowsError(try MSALNativeAuthMFANotification.fields(auth))
+                let validation: [AnyHashable: Any] = ["type": "validate", key: invalid]
+                XCTAssertEqual(try MSALNativeAuthMFANotification.fields(validation), ["type": "validate"])
+            }
+        }
+    }
+
+    func testEnhancedChallenge_whenBoundByPhoneAppDetailId_shouldUseAccountAndNonblankRouting() throws {
+        var account = try XCTUnwrap(self.account)
+        account.replicationScope = "stored-scope"
+        account.routingHint = "stored-hint"
+        account.countryCode = "stored-country"
+        account.dosPreventer = "stored-dos"
+        var fields = enhancedPushFields()
+        fields["phoneAppDetailId"] = account.phoneAppDetailId.uppercased()
+        fields["groupKey"] = "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
+        fields["userObjectId"] = String(repeating: "0", count: 64)
+        fields["mode"] = "sTaNdArD"
+        fields["pinChangeRequired"] = "FaLsE"
+        fields["oathTokenEnabled"] = "TrUe"
+        fields["replicationScope"] = "new-scope"
+        fields["routingHint"] = " \n"
+        fields["countryCode"] = ""
+        fields["dosPreventer"] = "new-dos"
+
+        let result = try XCTUnwrap(MSALNativeAuthMFANotification.enhancedChallenge(
+            from: fields, guid: guid, accounts: [account]
+        ))
+
+        XCTAssertEqual(result.account.phoneAppDetailId, account.phoneAppDetailId)
+        XCTAssertEqual(result.expiresAt, Date(timeIntervalSince1970: 4_000_000_000))
+        XCTAssertEqual(result.counter, 7)
+        XCTAssertFalse(result.requiresNumberMatching)
+        XCTAssertEqual(result.replicationScope, "new-scope")
+        XCTAssertEqual(result.routingHint, account.routingHint)
+        XCTAssertEqual(result.countryCode, account.countryCode)
+        XCTAssertEqual(result.dosPreventer, "new-dos")
+    }
+
+    func testEnhancedChallenge_whenBoundByHashAndGroup_shouldUseExactObjectIdUTF8AndRejectAADGroup() throws {
+        var account = try XCTUnwrap(self.account)
+        var fields = enhancedPushFields()
+        fields["phoneAppDetailId"] = nil
+        fields["groupKey"] = account.groupKey.uppercased()
+        fields["userObjectId"] = fields["userObjectId"]?.uppercased()
+        let matched = try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account])
+        XCTAssertEqual(matched?.account.phoneAppDetailId, account.phoneAppDetailId)
+
+        account.objectId = account.objectId.uppercased()
+        XCTAssertNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        fields["userObjectId"] = "575ae2e1ef8f184fdc9524d017714622c33faad6fbd31da6a20918744c0aeb44"
+        XCTAssertNotNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+
+        fields["groupKey"] = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        account.groupKey = "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
+        XCTAssertNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+    }
+
+    func testEnhancedChallenge_whenIncompleteOrUnmatched_shouldRequestFetchFallback() throws {
+        let account = try XCTUnwrap(self.account)
+        for key in ["guid", "url", "expiration", "userObjectId", "mode", "pinChangeRequired", "userCanChangePin",
+                    "pinRetries", "fraudAllowed", "fraudBlock", "oathTokenEnabled", "oathCounter"] {
+            var fields = enhancedPushFields()
+            fields[key] = nil
+            XCTAssertNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        }
+        var fields = enhancedPushFields()
+        fields["userObjectId"] = " \n"
+        XCTAssertNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        XCTAssertNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: enhancedPushFields(), guid: guid, accounts: []))
+        fields = enhancedPushFields()
+        fields["phoneAppDetailId"] = "unmatched"
+        fields["groupKey"] = "unmatched"
+        XCTAssertNil(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+    }
+
+    func testEnhancedChallenge_whenIdentityMalformedOrAmbiguous_shouldReject() throws {
+        let account = try XCTUnwrap(self.account)
+        for (key, value) in [("userObjectId", account.objectId), ("userObjectId", String(repeating: "z", count: 64)),
+                             ("guid", "not-a-guid"), ("tenantId", "different-tenant")] {
+            var fields = enhancedPushFields()
+            fields[key] = value
+            XCTAssertThrowsError(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        }
+        XCTAssertThrowsError(try MSALNativeAuthMFANotification.enhancedChallenge(
+            from: enhancedPushFields(), guid: guid, accounts: [account, account]
+        ))
+    }
+
+    func testEnhancedChallenge_whenNumericBoundsExceeded_shouldRejectWithoutChangingExpirySemantics() throws {
+        let account = try XCTUnwrap(self.account)
+        for (key, value) in [("expiration", "-1"), ("expiration", "18446744073709551616"),
+                             ("oathCounter", "-1"), ("oathCounter", "18446744073709551616"),
+                             ("pinRetries", "-2147483649"), ("pinRetries", "2147483648")] {
+            var fields = enhancedPushFields()
+            fields[key] = value
+            XCTAssertThrowsError(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        }
+        var fields = enhancedPushFields()
+        fields["expiration"] = "0"
+        fields["oathCounter"] = "18446744073709551615"
+        fields["pinRetries"] = "-2147483648"
+        let result = try XCTUnwrap(MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        XCTAssertEqual(result.expiresAt, Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(result.counter, UInt64.max)
+    }
+
+    func testEnhancedChallenge_whenUnsupportedPolicyPresent_shouldNeverDowngradeToFetch() throws {
+        let account = try XCTUnwrap(self.account)
+        for (key, value) in [("mode", "pIn"), ("mode", "voiceprint"), ("mode", "unknown"),
+                             ("pinChangeRequired", "true"), ("returnLocationData", "true"),
+                             ("isSilent", "true"), ("isAppLockRequired", "true"),
+                             ("fraudAllowed", "yes"), ("oathTokenEnabled", "no"), ("userCredentialPolicy", "not-base64")] {
+            for incomplete in [false, true] {
+                var fields = enhancedPushFields()
+                fields[key] = value
+                if incomplete { fields["expiration"] = nil }
+                XCTAssertThrowsError(try MSALNativeAuthMFANotification.enhancedChallenge(
+                    from: fields, guid: guid, accounts: [account]
+                )) {
+                    XCTAssertEqual($0 as? Failure, .unsupportedPolicy)
+                }
+            }
+        }
+    }
+
+    func testEnhancedChallenge_whenNumberMatchingOrEEIDPolicyPresent_shouldDecodeWithoutWideningLegacy() throws {
+        let account = try XCTUnwrap(self.account)
+        var fields = enhancedPushFields()
+        fields["firstEntropyChallenge"] = "10"
+        XCTAssertThrowsError(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        fields["secondEntropyChallenge"] = "20"
+        fields["thirdEntropyChallenge"] = "30"
+        XCTAssertTrue(try XCTUnwrap(MSALNativeAuthMFANotification.enhancedChallenge(
+            from: fields, guid: guid, accounts: [account]
+        )).requiresNumberMatching)
+
+        fields = enhancedPushFields()
+        fields["userCredentialPolicy"] = Data([0x12, 0x04, 0x10, 0x01, 0x28, 0x02]).base64EncodedString()
+        XCTAssertTrue(try XCTUnwrap(MSALNativeAuthMFANotification.enhancedChallenge(
+            from: fields, guid: guid, accounts: [account]
+        )).requiresNumberMatching)
+        fields["userCredentialPolicy"] = Data([0x12, 0x00]).base64EncodedString()
+        XCTAssertThrowsError(try MSALNativeAuthMFANotification.enhancedChallenge(from: fields, guid: guid, accounts: [account]))
+        XCTAssertNotNil(try MSALNativeAuthMFANotification.enhancedChallenge(
+            from: fields, guid: guid, accounts: [account], allowsDeviceBasedPush: true
+        ))
     }
 
     func testAccountRecord_whenDecodingExistingStorage_shouldPreserveIDKeyOnRoundTrip() throws {
@@ -3715,6 +4166,102 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(transport.sendCount.snapshot, 1)
     }
 
+    func testSASHttpSend_whenCancelledAfterCallback_shouldPreserveXMLAndPreventNextRequest() async throws {
+        let transport = MSALNativeAuthMFAHttpCompletionMock(
+            statusCode: 200, cancellationOrder: .afterCompletion
+        )
+        let next = MSALNativeAuthMFAHttpCompletionMock(statusCode: 200, cancellationOrder: .none)
+        let operation = Task {
+            let response = try await transport.sendSAS()
+            XCTAssertEqual(response.name, "response")
+            return await captureMFAOperationError { try await next.sendSAS() }
+        }
+        let error = try await operation.value
+
+        XCTAssertTrue(operation.isCancelled)
+        XCTAssertTrue(error is CancellationError)
+        XCTAssertEqual(transport.sendCount.snapshot, 1)
+        XCTAssertEqual(next.sendCount.snapshot, 0)
+    }
+
+    func testSASHttpSend_whenCancelledBeforeCallback_shouldReturnXML() async throws {
+        let transport = MSALNativeAuthMFAHttpCompletionMock(statusCode: 200, cancellationOrder: .beforeCompletion)
+        let operation = Task {
+            try await transport.sendSAS().name
+        }
+        let name = try await operation.value
+
+        XCTAssertTrue(operation.isCancelled)
+        XCTAssertEqual(name, "response")
+        XCTAssertEqual(transport.sendCount.snapshot, 1)
+    }
+
+    func testSASHttpSend_whenRejectedResponseWins_shouldPreserveFailureDespiteLaterCancellation() async throws {
+        for statusCode in [204, 302, 400, 500] {
+            let transport = MSALNativeAuthMFAHttpCompletionMock(statusCode: statusCode, cancellationOrder: .afterCompletion)
+            let operation = Task {
+                await captureMFAOperationError { try await transport.sendSAS() }
+            }
+            let error = await operation.value
+
+            XCTAssertTrue(operation.isCancelled)
+            XCTAssertEqual(error as? Failure, .httpFailure(statusCode: statusCode))
+            XCTAssertEqual(transport.sendCount.snapshot, 1)
+        }
+    }
+
+    func testMFAHttpSend_whenTransportFails_shouldExposeOnlyBoundedDiagnosticCategories() async throws {
+        let cases: [(String, Int, Failure)] = [
+            (NSURLErrorDomain, URLError.timedOut.rawValue, .transportTimedOut),
+            (NSURLErrorDomain, URLError.cannotFindHost.rawValue, .connectivityFailure),
+            (NSURLErrorDomain, URLError.cannotConnectToHost.rawValue, .connectivityFailure),
+            (NSURLErrorDomain, URLError.dnsLookupFailed.rawValue, .connectivityFailure),
+            (NSURLErrorDomain, URLError.networkConnectionLost.rawValue, .connectivityFailure),
+            (NSURLErrorDomain, URLError.notConnectedToInternet.rawValue, .connectivityFailure),
+            (NSURLErrorDomain, URLError.cancelled.rawValue, .transportFailure),
+            (NSURLErrorDomain, URLError.serverCertificateUntrusted.rawValue, .transportFailure),
+            ("unrecognized-domain", URLError.timedOut.rawValue, .transportFailure)
+        ]
+        for (domain, code, expected) in cases {
+            for bypassErrorHandler in [false, true] {
+                let transport = MSALNativeAuthMFAHttpCompletionMock(
+                    statusCode: 200, cancellationOrder: .none,
+                    transportError: NSError(domain: domain, code: code, userInfo: [
+                        NSLocalizedDescriptionKey: "sensitive-transport-description",
+                        NSURLErrorFailingURLStringErrorKey: "https://example.invalid/sensitive-path",
+                        NSUnderlyingErrorKey: NSError(domain: NSURLErrorDomain, code: URLError.timedOut.rawValue)
+                    ]),
+                    bypassErrorHandler: bypassErrorHandler
+                )
+                let error = await captureMFAOperationError { try await transport.sendSAS() }
+
+                XCTAssertEqual(error as? Failure, expected)
+                XCTAssertFalse(String(describing: error).contains("sensitive-"))
+                XCTAssertEqual(transport.sendCount.snapshot, 1)
+            }
+        }
+    }
+
+    func testMFAHttpSend_whenCancelledDuringSend_shouldPreserveTimeout() async throws {
+        for bypassErrorHandler in [false, true] {
+            for order in [MSALNativeAuthMFAHttpCompletionMock.CancellationOrder.beforeCompletion, .afterCompletion] {
+                let transport = MSALNativeAuthMFAHttpCompletionMock(
+                    statusCode: 200, cancellationOrder: order,
+                    transportError: NSError(domain: NSURLErrorDomain, code: URLError.timedOut.rawValue),
+                    bypassErrorHandler: bypassErrorHandler
+                )
+                let operation = Task {
+                    await captureMFAOperationError { try await transport.sendSAS() }
+                }
+                let error = await operation.value
+
+                XCTAssertTrue(operation.isCancelled)
+                XCTAssertEqual(error as? Failure, .transportTimedOut)
+                XCTAssertEqual(transport.sendCount.snapshot, 1)
+            }
+        }
+    }
+
     func testTokenStorage_whenLastRegistrationDeleted_shouldClearGlobalsButRetainHostObservation() async throws {
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
@@ -4796,6 +5343,784 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(graph.state.snapshot.tokens.isEmpty)
         XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
+    }
+
+    func testLegacyAcceptedResponse_whenCancelledAfterDelivery_shouldPreserveValidatedDecision() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let token = self.token
+        for (code, expected) in [("6", MSALNativeAuthMFADecision.approved), ("7", .denied)] {
+            let response = legacyNumberMatchingFixture(resultElements: "<validationResult>\(code)</validationResult>")
+            let session = MSALNativeAuthMFAURLSessionMock()
+            session.state.withValue {
+                $0.statusCode = 200
+                $0.responseBody = response
+                $0.cancelAfterCompletion = true
+            }
+            let client = MSALNativeAuthSASLegacyClient(mockSession: session)
+            let operation = Task {
+                try await client.submitNumberMatchingResponse(
+                    challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
+                )
+            }
+            let decision = try await operation.value
+            XCTAssertEqual(decision, expected)
+            XCTAssertTrue(operation.isCancelled)
+            XCTAssertEqual(session.state.snapshot.requests.count, 1)
+        }
+    }
+
+    func testLegacyAcceptedResponse_whenCancelledAfterMalformedDelivery_shouldStillValidateBytes() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let token = self.token
+        let response = legacyNumberMatchingFixture(resultElements: "<validationResult>invalid</validationResult>")
+        let session = MSALNativeAuthMFAURLSessionMock()
+        session.state.withValue {
+            $0.statusCode = 200
+            $0.responseBody = response
+            $0.cancelAfterCompletion = true
+        }
+        let client = MSALNativeAuthSASLegacyClient(mockSession: session)
+        let operation = Task {
+            try await client.submitNumberMatchingResponse(
+                challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
+            )
+        }
+        do {
+            _ = try await operation.value
+            XCTFail("Accepted transport bytes still require valid SAS results")
+        } catch {
+            XCTAssertTrue(operation.isCancelled)
+            XCTAssertEqual(error as? Failure, .invalidResponse)
+        }
+    }
+
+    func testLegacyAcceptedResponse_whenAlreadyCancelled_shouldNotSendNewRequest() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let token = self.token
+        let response = legacyNumberMatchingFixture(resultElements: "<validationResult>6</validationResult>")
+        let requests = MSALNativeAuthMFAMockState<Int>(0)
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in
+            requests.withValue { $0 += 1 }
+            return response
+        })
+        let operation = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await client.submitNumberMatchingResponse(
+                challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
+            )
+        }
+        do {
+            _ = try await operation.value
+            XCTFail("Cancellation before send must prevent the request")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertEqual(requests.snapshot, 0)
+    }
+
+    func testLegacyPendingTokenProjection_whenGlobalTokenPresent_shouldUseGlobalPairOnWireWithoutChangingAccount() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let response = legacyPendingFixture(code: "101", account: account)
+        let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+            requests.withValue { $0.append(request) }
+            return response
+        })
+        let query = account.pendingQueryAccount(activatedToken: "global-activated-token")
+        let pending = try await client.checkForAuthentication(
+            account: query, previousToken: "global-previous-token", endpoint: endpoint
+        )
+        XCTAssertNil(pending)
+        XCTAssertEqual(account.activatedToken, token)
+        var expected = account
+        expected.activatedToken = "global-activated-token"
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(try encoder.encode(query), try encoder.encode(expected))
+        let request = try XCTUnwrap(requests.snapshot.first)
+        XCTAssertEqual(requests.snapshot.count, 1)
+        let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+        let fields = try xml.child("request").child("phoneAppCheckForAuthenticationRequest")
+        XCTAssertEqual(try fields.value("deviceToken"), "global-activated-token")
+        XCTAssertEqual(try fields.value("previousDeviceToken"), "global-previous-token")
+        XCTAssertEqual(try fields.value("dosPreventer"), account.dosPreventer)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-client-tenant-id"), account.tenantId)
+    }
+
+    func testLegacyPendingTokenProjection_whenMissingOrEmpty_shouldKeepAccountTokenAndEquivalentWireQueries() throws {
+        let account = try XCTUnwrap(self.account)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let globalTokens: [String?] = [nil, ""]
+        for globalToken in globalTokens {
+            let projected = account.pendingQueryAccount(activatedToken: globalToken)
+            XCTAssertEqual(try encoder.encode(projected), try encoder.encode(account))
+        }
+        var other = account
+        other.activatedToken = "other-account-token"
+        XCTAssertFalse(account.hasSamePendingQueryInputs(as: other))
+        let first = account.pendingQueryAccount(activatedToken: "global-token")
+        let second = other.pendingQueryAccount(activatedToken: "global-token")
+        XCTAssertTrue(first.hasSamePendingQueryInputs(as: second))
+        other.dosPreventer = "distinct-dos"
+        let distinct = other.pendingQueryAccount(activatedToken: "global-token")
+        XCTAssertFalse(first.hasSamePendingQueryInputs(as: distinct))
+    }
+
+    func testLegacyChallengeMetadata_whenNamePresentAbsentOrBlank_shouldProjectWithoutChangingIdentity() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let cases: [(String, String?)] = [
+            ("<phoneAppAccountName>Updated &amp; display</phoneAppAccountName>", "Updated & display"),
+            ("", nil),
+            ("<phoneAppAccountName></phoneAppAccountName>", ""),
+            ("<phoneAppAccountName>   </phoneAppAccountName>", "   ")
+        ]
+        for (element, expected) in cases {
+            let response = legacyChallengeMetadataFixture(account: account, nameElement: element)
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
+            let challenge = try await client.fetchAuthenticationChallenge(
+                guid: guid, token: token, account: account, counter: nil, endpoint: endpoint
+            )
+            XCTAssertEqual(challenge.accountName, expected)
+            XCTAssertEqual(challenge.registrationId, account.phoneAppDetailId)
+            XCTAssertEqual(challenge.tenantId, account.tenantId)
+            XCTAssertEqual(challenge.objectId, account.objectId)
+            XCTAssertEqual(challenge.dosPreventer, "server-dos")
+        }
+    }
+
+    func testLegacyChallengeMetadata_whenNameMalformed_shouldRejectResponse() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        for element in [
+            "<phoneAppAccountName>One</phoneAppAccountName><phoneAppAccountName>Two</phoneAppAccountName>",
+            "<phoneAppAccountName><nested>Value</nested></phoneAppAccountName>"
+        ] {
+            let response = legacyChallengeMetadataFixture(account: account, nameElement: element)
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
+            do {
+                _ = try await client.fetchAuthenticationChallenge(
+                    guid: guid, token: token, account: account, counter: nil, endpoint: endpoint
+                )
+                XCTFail("Malformed display metadata must not bypass scalar validation")
+            } catch {
+                XCTAssertEqual(error as? Failure, .invalidResponse)
+            }
+        }
+    }
+
+    func testLegacyChallengeGuid_whenCaseDiffersOrPolling_shouldAcceptAndPreserveWireSpelling() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let lower = "abcdef01-2345-6789-abcd-ef0123456789"
+        let mixed = "AbCdEf01-2345-6789-aBcD-eF0123456789"
+        for (requestGuid, responseGuid) in [(lower, lower.uppercased()), (mixed, lower), ("", mixed)] {
+            let response = legacyChallengeMetadataFixture(account: account, nameElement: "", responseGuid: responseGuid)
+            let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+                requests.withValue { $0.append(request) }
+                return response
+            })
+            let challenge = try await client.fetchAuthenticationChallenge(
+                guid: requestGuid, token: token, account: account, counter: nil, endpoint: endpoint
+            )
+            XCTAssertEqual(challenge.guid, responseGuid)
+            XCTAssertEqual(challenge.registrationId, account.phoneAppDetailId)
+            XCTAssertEqual(requests.snapshot.count, 1)
+            let request = try XCTUnwrap(requests.snapshot.first)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppAuthentication")
+            let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let context = try xml.child("request").child("phoneAppAuthenticationRequest").child("phoneAppContext")
+            XCTAssertEqual(try context.value("guid"), requestGuid)
+        }
+    }
+
+    func testLegacyChallengeGuid_whenMismatchedOrMalformed_shouldRejectResponse() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let valid = "abcdef01-2345-6789-abcd-ef0123456789"
+        let cases = [
+            (valid, "abcdef01-2345-6789-abcd-ef0123456780"),
+            ("not-a-uuid", valid),
+            (valid, "not-a-uuid"),
+            ("not-a-uuid", "not-a-uuid"),
+            ("", "not-a-uuid"),
+            ("", "")
+        ]
+        for (requestGuid, responseGuid) in cases {
+            let response = legacyChallengeMetadataFixture(account: account, nameElement: "", responseGuid: responseGuid)
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
+            do {
+                _ = try await client.fetchAuthenticationChallenge(
+                    guid: requestGuid, token: token, account: account, counter: nil, endpoint: endpoint
+                )
+                XCTFail("Only valid, matching UUIDs or the empty polling request may be accepted")
+            } catch {
+                XCTAssertEqual(error as? Failure, .invalidResponse)
+            }
+        }
+    }
+
+    private func legacyChallengeMetadataFixture(
+        account: MSALNativeAuthMFAAccountRecord, nameElement: String, responseGuid: String? = nil
+    ) -> Data {
+        Data("""
+        <pfpMessage><response><status disposition="success"/><phoneAppAuthenticationResponse>
+        <guid>\(responseGuid ?? guid)</guid><dosPreventer>server-dos</dosPreventer><phoneAppInfo mode="standard">
+        <phoneAppDetailId>\(account.phoneAppDetailId)</phoneAppDetailId><username>different@example.test</username>
+        <groupKey>\(account.groupKey)</groupKey>\(nameElement)
+        <firstEntropyChallenge></firstEntropyChallenge><returnLocationData>no</returnLocationData><isSilent>no</isSilent>
+        <tenantId>\(account.tenantId)</tenantId><azureObjectId>\(account.objectId)</azureObjectId><replicationScope></replicationScope>
+        </phoneAppInfo></phoneAppAuthenticationResponse></response></pfpMessage>
+        """.utf8)
+    }
+
+    func testLegacyEndpointResolution_whenScoped_shouldCacheByExactURLAndInvalidateOnlyThatKey() async throws {
+        var account = try XCTUnwrap(self.account)
+        account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let response = legacyEndpointsFixture()
+        let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+            requests.withValue { $0.append(request) }
+            return response
+        })
+        let bypass = try await client.resolveEndpoint(for: account)
+        XCTAssertEqual(bypass, account.endpoint)
+        XCTAssertTrue(requests.snapshot.isEmpty)
+
+        account.replicationScope = "scope"
+        let selected = try await client.resolveEndpoint(for: account)
+        XCTAssertEqual(selected.absoluteString, "https://routed.microsoft.com/pad")
+        let cached = try await client.resolveEndpoint(for: account)
+        XCTAssertEqual(cached, selected)
+        account.replicationScope = ""
+        let cachedDefault = try await client.resolveEndpoint(for: account)
+        XCTAssertEqual(cachedDefault.absoluteString, "https://default.microsoft.com/pad")
+        XCTAssertEqual(requests.snapshot.count, 1)
+
+        var other = account
+        other.replicationScope = "scope"
+        other.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/mac/MobileAppCommunicator.svc"))
+        let otherRoute = try await client.resolveEndpoint(for: other)
+        XCTAssertEqual(otherRoute, selected)
+        client.invalidateEndpoints(for: account)
+        let stillCached = try await client.resolveEndpoint(for: other)
+        XCTAssertEqual(stillCached, selected)
+        XCTAssertEqual(requests.snapshot.count, 2)
+        account.replicationScope = "scope"
+        let reloaded = try await client.resolveEndpoint(for: account)
+        XCTAssertEqual(reloaded, selected)
+        XCTAssertEqual(requests.snapshot.map(\.url), [account.endpoint, other.endpoint, account.endpoint])
+        XCTAssertTrue(requests.snapshot.allSatisfy {
+            $0.value(forHTTPHeaderField: "x-ms-mac-action") == "PhoneAppGetEndpoints"
+        })
+    }
+
+    func testLegacyEndpointResolution_whenInvalidatedDuringDiscovery_shouldNotCacheLateResponse() async throws {
+        var account = try XCTUnwrap(self.account)
+        account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        account.replicationScope = "scope"
+        let capturedAccount = account
+        let started = expectation(description: "Endpoint discovery started")
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let response = legacyEndpointsFixture()
+        let count = MSALNativeAuthMFAMockState<Int>(0)
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in
+            let requestNumber = count.withValue { value in
+                value += 1
+                return value
+            }
+            if requestNumber == 1 {
+                started.fulfill()
+                var iterator = release.stream.makeAsyncIterator()
+                _ = await iterator.next()
+            }
+            return response
+        })
+        let discovery = Task { try await client.resolveEndpoint(for: capturedAccount) }
+        await fulfillment(of: [started], timeout: 1)
+        client.invalidateEndpoints(for: account)
+        release.continuation.yield(())
+        let first = try await discovery.value
+        let second = try await client.resolveEndpoint(for: account)
+        let third = try await client.resolveEndpoint(for: account)
+
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(second, third)
+        XCTAssertEqual(count.snapshot, 2)
+    }
+
+    func testLegacyEndpointResolution_whenSelectedEndpointInvalid_shouldNotCacheResponse() async throws {
+        var account = try XCTUnwrap(self.account)
+        account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        account.replicationScope = "scope"
+        let invalid = legacyEndpointsFixture(routed: "https://untrusted.example/pad")
+        let valid = legacyEndpointsFixture()
+        let count = MSALNativeAuthMFAMockState<Int>(0)
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in
+            let requestNumber = count.withValue { value in
+                value += 1
+                return value
+            }
+            return requestNumber == 1 ? invalid : valid
+        })
+        do {
+            _ = try await client.resolveEndpoint(for: account)
+            XCTFail("An untrusted discovered endpoint must fail")
+        } catch {
+            XCTAssertEqual(error as? Failure, .untrustedEndpoint)
+        }
+        let endpoint = try await client.resolveEndpoint(for: account)
+        XCTAssertEqual(endpoint.absoluteString, "https://routed.microsoft.com/pad")
+        XCTAssertEqual(count.snapshot, 2)
+    }
+
+    private func legacyEndpointsFixture(routed: String = "https://routed.microsoft.com/pad") -> Data {
+        Data("""
+        <pfpMessage><response><status disposition="success"/><phoneAppGetEndpointsResponse>
+        <version>1</version><defaultUrl>https://default.microsoft.com/pad</defaultUrl><endpoints>
+        <endpoint><url>\(routed)</url><replicationScopes>scope</replicationScopes></endpoint>
+        </endpoints></phoneAppGetEndpointsResponse></response></pfpMessage>
+        """.utf8)
+    }
+
+    func testLegacyPendingDiscovery_whenKnownEmptyResults_shouldContinueButOtherCodesThrow() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        for code in ["100", "101", "0", "102", "bad"] {
+            let response = legacyPendingFixture(code: code, account: account)
+            let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+                requests.withValue { $0.append(request) }
+                return response
+            })
+            do {
+                let pending = try await client.checkForAuthentication(account: account, previousToken: nil, endpoint: endpoint)
+                XCTAssertTrue(["100", "101"].contains(code))
+                XCTAssertNil(pending)
+            } catch {
+                XCTAssertFalse(["100", "101"].contains(code), "Known no-pending results must not throw")
+                let expected: Failure = code == "bad" ? .invalidResponse : .serviceFailure(operation: "CheckForAuthentication", code: code)
+                XCTAssertEqual(error as? Failure, expected)
+            }
+            XCTAssertEqual(requests.snapshot.count, 1)
+            XCTAssertEqual(requests.snapshot.first?.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppCheckForAuthentication")
+        }
+    }
+
+    func testLegacyPendingDiscovery_whenGrouping_shouldCompareEveryAccountSpecificWireInput() throws {
+        let account = try XCTUnwrap(self.account)
+        var equivalent = account
+        equivalent.phoneAppDetailId = "other-registration"
+        equivalent.objectId = "other-object"
+        XCTAssertTrue(account.hasSamePendingQueryInputs(as: equivalent))
+        let fields: [WritableKeyPath<MSALNativeAuthMFAAccountRecord, String>] = [
+            \.tenantId, \.replicationScope, \.routingHint, \.countryCode, \.activatedToken, \.dosPreventer
+        ]
+        for field in fields {
+            var distinct = account
+            distinct[keyPath: field] += "-different"
+            XCTAssertFalse(account.hasSamePendingQueryInputs(as: distinct))
+        }
+    }
+
+    private func legacyPendingFixture(code: String, account: MSALNativeAuthMFAAccountRecord) -> Data {
+        Data("""
+        <pfpMessage><response><status disposition="success"/><phoneAppCheckForAuthenticationResponse>
+        <checkForAuthenticationResult>\(code)</checkForAuthenticationResult><padUrl>https://sas.microsoft.com/pad</padUrl>
+        <phoneAppDetailId>\(account.phoneAppDetailId)</phoneAppDetailId><groupKey>\(account.groupKey)</groupKey>
+        <username>\(account.username)</username><oathCounter>7</oathCounter>
+        </phoneAppCheckForAuthenticationResponse></response></pfpMessage>
+        """.utf8)
+    }
+
+    func testLegacyEnhancedPush_whenGroupAndHashMatch_shouldUseStoredIdentityAndBlankRoutingFallback() throws {
+        var account = try XCTUnwrap(self.account)
+        account.replicationScope = "stored-scope"
+        account.routingHint = "stored-route"
+        account.countryCode = "GB"
+        let client = MSALNativeAuthSASLegacyClient()
+        var payload = try legacyEnhancedPayload()
+        payload.removeValue(forKey: "phoneAppDetailId")
+        payload["groupKey"] = account.groupKey.uppercased()
+        payload["userObjectId"] = "A83B6AF711EDF339CC1AEF28EE798C11206BABCE931921301DD2BD0F9F721426"
+        for key in ["replicationScope", "routingHint", "countryCode", "dosPreventer"] {
+            payload[key] = " "
+        }
+
+        let projected = try XCTUnwrap(legacyEnhancedChallenge(client: client, payload: payload, accounts: [account]))
+
+        XCTAssertEqual(projected.registrationId, account.phoneAppDetailId)
+        XCTAssertEqual(projected.replicationScope, account.replicationScope)
+        XCTAssertEqual(projected.routingHint, account.routingHint)
+        XCTAssertEqual(projected.countryCode, account.countryCode)
+        XCTAssertEqual(projected.dosPreventer, account.dosPreventer)
+    }
+
+    private func legacyEnhancedPayload() throws -> [AnyHashable: Any] {
+        let account = try XCTUnwrap(self.account)
+        return [
+            "type": "auth", "guid": guid, "url": "https://sas.microsoft.com/pad",
+            "expiration": "4000000000", "phoneAppDetailId": account.phoneAppDetailId.uppercased(),
+            "userObjectId": "a83b6af711edf339cc1aef28ee798c11206babce931921301dd2bd0f9f721426",
+            "tenantId": account.tenantId, "groupKey": account.groupKey, "mode": "standard",
+            "pinChangeRequired": "false", "userCanChangePin": "false", "pinRetries": "0",
+            "fraudAllowed": "false", "fraudBlock": "false", "oathTokenEnabled": "false", "oathCounter": "7",
+            "firstEntropyChallenge": "1", "secondEntropyChallenge": "2", "thirdEntropyChallenge": "3",
+            "returnLocationData": "false", "isAppLockRequired": "false", "userCredentialPolicy": "",
+            "replicationScope": "push-scope", "routingHint": "push-route", "countryCode": "US", "dosPreventer": "push-dos"
+        ]
+    }
+
+    private func legacyEnhancedChallenge(
+        client: MSALNativeAuthSASLegacyClient, payload: [AnyHashable: Any], accounts: [MSALNativeAuthMFAAccountRecord]
+    ) throws -> MSALNativeAuthSASAuthenticationResult? {
+        let parsed = try XCTUnwrap(MSALNativeAuthMFANotification.parse(payload, validateEndpoint: MSALNativeAuthMFASASEndpoint.notification))
+        guard case .authentication(let guid, let endpoint, let fields) = parsed else {
+            throw Failure.unexpectedNotification
+        }
+        return try client.authenticationChallenge(from: fields, guid: guid, token: token, accounts: accounts, endpoint: endpoint)
+    }
+
+    func testLegacyNumberMatching_whenRecognizedResult_shouldReturnDecisionWithOneRequest() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        for (code, expected) in [("6", MSALNativeAuthMFADecision.approved), ("7", .denied)] {
+            let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+            let response = legacyNumberMatchingFixture(resultElements: "<validationResult>\(code)</validationResult>")
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+                requests.withValue { $0.append(request) }
+                return response
+            })
+
+            let decision = try await client.submitNumberMatchingResponse(
+                challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
+            )
+
+            XCTAssertEqual(decision, expected)
+            XCTAssertEqual(requests.snapshot.count, 1)
+            let request = try XCTUnwrap(requests.snapshot.first)
+            XCTAssertEqual(request.url, endpoint)
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppPinValidation")
+            let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let operation = try xml.child("request").child("phoneAppPinValidationRequest")
+            XCTAssertEqual(try xml.child("request").children.count, 1)
+            XCTAssertEqual(try operation.value("authenticate"), "yes")
+            XCTAssertEqual(try operation.value("selectedEntropyNumber"), "42")
+            XCTAssertEqual(try operation.value("completedInteractively"), "yes")
+            XCTAssertEqual(try operation.child("pin").attributes["stored"], "no")
+            XCTAssertEqual(try operation.child("phoneAppContext").value("guid"), challenge.guid)
+            XCTAssertEqual(try operation.child("phoneAppContext").value("deviceToken"), token)
+        }
+    }
+
+    func testLegacyNumberMatching_whenInvalidResultOrEnvelope_shouldThrowWithoutFallback() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let fixtures: [(Data, Failure)] = [
+            (legacyNumberMatchingFixture(resultElements: "<validationResult>5</validationResult>"), .completedSession),
+            (legacyNumberMatchingFixture(resultElements: "<validationResult>8</validationResult>"),
+             .serviceFailure(operation: "PhoneAppPinValidation", code: "8")),
+            (legacyNumberMatchingFixture(resultElements: "<validationResult>06</validationResult>"),
+             .serviceFailure(operation: "PhoneAppPinValidation", code: "06")),
+            (legacyNumberMatchingFixture(resultElements: "<validationResult>wrong</validationResult>"), .invalidResponse),
+            (legacyNumberMatchingFixture(resultElements: "<validationResult></validationResult>"), .invalidResponse),
+            (legacyNumberMatchingFixture(resultElements: "<validationResult>12345678901</validationResult>"), .invalidResponse),
+            (legacyNumberMatchingFixture(resultElements: ""), .invalidResponse),
+            (legacyNumberMatchingFixture(
+                resultElements: "<validationResult>6</validationResult><validationResult>7</validationResult>"
+            ), .invalidResponse),
+            (legacyNumberMatchingFixture(resultElements: "<validationResult>7</validationResult>", disposition: "failure"),
+             .serviceFailure(operation: "PhoneAppPinValidation", code: "Rejected")),
+            (legacyNumberMatchingFixture(
+                resultElements: "<validationResult>7</validationResult>", responseName: "phoneAppAuthenticationResultResponse"
+            ), .invalidResponse),
+            (Data("<pfpMessage>".utf8), .invalidResponse)
+        ]
+        for (response, expected) in fixtures {
+            let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+                requests.withValue { $0.append(request) }
+                return response
+            })
+            do {
+                let decision = try await client.submitNumberMatchingResponse(
+                    challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
+                )
+                XCTFail("Expected an error, received \(decision)")
+            } catch {
+                XCTAssertEqual(error as? Failure, expected)
+            }
+            XCTAssertEqual(requests.snapshot.count, 1)
+            XCTAssertEqual(requests.snapshot.first?.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppPinValidation")
+        }
+    }
+
+    func testLegacyNumberMatching_whenURLLoadingFails_shouldMapErrorWithoutFallback() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let challenge = try makeChallenge(requiresNumberMatching: true)
+        let failures: [(URLError.Code, Failure)] = [(.timedOut, .transportTimedOut), (.cancelled, .transportFailure)]
+        for (code, expectedReason) in failures {
+            let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+                requests.withValue { $0.append(request) }
+                throw URLError(code)
+            })
+            do {
+                let decision = try await client.submitNumberMatchingResponse(
+                    challenge: challenge, token: token, account: account, number: "42", endpoint: endpoint
+                )
+                XCTFail("Expected an error, received \(decision)")
+            } catch {
+                XCTAssertEqual(error as? Failure, expectedReason)
+            }
+            XCTAssertEqual(requests.snapshot.count, 1)
+            XCTAssertEqual(requests.snapshot.first?.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppPinValidation")
+        }
+    }
+
+    private func legacyNumberMatchingFixture(
+        resultElements: String,
+        disposition: String = "success",
+        responseName: String = "phoneAppPinValidationResponse"
+    ) -> Data {
+        Data("""
+        <pfpMessage><response><status disposition="\(disposition)"/>
+        <\(responseName)>\(resultElements)</\(responseName)></response></pfpMessage>
+        """.utf8)
+    }
+
+    func testLegacyNotification_whenScenarioMissingOrEmpty_shouldRequireV2MarkerForTokenChange() throws {
+        let account = try legacyValidationAccount()
+        let scenarios: [String?] = [nil, ""]
+        let markers: [String?] = [nil, "", "V1", "unknown", "V2", "v2", "v2 "]
+        for scenario in scenarios {
+            for marker in markers {
+                var payload = try legacyValidationPayload()
+                payload["validationScenario"] = scenario
+                payload["deviceTokenChangeVersion"] = marker
+                let notification = try legacyValidation(payload)
+                if marker?.lowercased() == "v2" {
+                    XCTAssertEqual(notification.scenario, .tokenChange)
+                    XCTAssertNoThrow(try notification.validateTokenChange(for: account))
+                } else {
+                    XCTAssertNil(notification.scenario)
+                    XCTAssertThrowsError(try notification.validateTokenChange(for: account)) {
+                        XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+                    }
+                }
+            }
+        }
+    }
+
+    func testLegacyNotification_whenExplicitScenario_shouldIgnoreMarkerAndMatchCaseInsensitively() throws {
+        for (scenario, expected) in [
+            ("qRrEgIsTrAtIoN", MSALNativeAuthSASValidationScenario.enrollment),
+            ("dEvIcEtOkEnChAnGeV2", .tokenChange)
+        ] {
+            for marker in ["V1", "V2"] {
+                var payload = try legacyValidationPayload()
+                payload["validationScenario"] = scenario
+                payload["deviceTokenChangeVersion"] = marker
+                XCTAssertEqual(try legacyValidation(payload).scenario, expected)
+            }
+        }
+        for scenario in ["DeviceTokenChange", "DeviceTokenChangeV1", "SignIn", "unknown"] {
+            var payload = try legacyValidationPayload()
+            payload["validationScenario"] = scenario
+            payload["deviceTokenChangeVersion"] = "V2"
+            XCTAssertThrowsError(try legacyValidation(payload)) {
+                XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+            }
+        }
+    }
+
+    func testLegacyNotification_whenRoutingPresent_shouldRequireExactCapturedTuple() throws {
+        var account = try legacyValidationAccount()
+        account.replicationScope = "scope"
+        account.routingHint = "route"
+        account.countryCode = "US"
+        var payload = try legacyValidationPayload()
+        payload["replicationScope"] = account.replicationScope
+        payload["routingHint"] = account.routingHint
+        payload["countryCode"] = account.countryCode
+
+        let notification = try legacyValidation(["data": payload])
+        XCTAssertEqual(notification.replicationScope, account.replicationScope)
+        XCTAssertEqual(notification.routingHint, account.routingHint)
+        XCTAssertEqual(notification.countryCode, account.countryCode)
+        XCTAssertNoThrow(try notification.validateTokenChange(for: account))
+
+        for key in ["replicationScope", "routingHint", "countryCode"] {
+            let exact = try XCTUnwrap(payload[key] as? String)
+            let changedCase = key == "countryCode" ? exact.lowercased() : exact.uppercased()
+            let values: [String?] = [nil, "", "other", changedCase]
+            for value in values {
+                var mismatched = payload
+                mismatched[key] = value
+                let rejected = try legacyValidation(mismatched)
+                XCTAssertThrowsError(try rejected.validateTokenChange(for: account)) {
+                    XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+                }
+            }
+        }
+    }
+
+    func testLegacyNotification_whenCapturedRoutingEmpty_shouldAcceptOnlyOmittedOrEmptyRouting() throws {
+        let account = try legacyValidationAccount()
+        let payload = try legacyValidationPayload()
+        XCTAssertNoThrow(try legacyValidation(payload).validateTokenChange(for: account))
+        for key in ["replicationScope", "routingHint", "countryCode"] {
+            var empty = payload
+            empty[key] = ""
+            XCTAssertNoThrow(try legacyValidation(empty).validateTokenChange(for: account))
+            empty[key] = "unexpected"
+            let rejected = try legacyValidation(empty)
+            XCTAssertThrowsError(try rejected.validateTokenChange(for: account)) {
+                XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+            }
+        }
+    }
+
+    func testLegacyNotification_whenTokenChangeMetadataInvalid_shouldRejectValidation() throws {
+        let account = try legacyValidationAccount()
+        let invalidFields: [(String, String?)] = [
+            ("tenantId", nil), ("tenantId", "different-tenant"),
+            ("oathCounter", nil), ("oathCounter", "invalid"), ("oathCounter", "-1"),
+            ("validationScenario", "QrRegistration")
+        ]
+        for (key, value) in invalidFields {
+            var payload = try legacyValidationPayload()
+            payload[key] = value
+            let notification = try legacyValidation(payload)
+            XCTAssertThrowsError(try notification.validateTokenChange(for: account)) {
+                XCTAssertEqual($0 as? Failure, .unexpectedNotification)
+            }
+        }
+    }
+
+    private func legacyValidationAccount() throws -> MSALNativeAuthMFAAccountRecord {
+        var account = try XCTUnwrap(self.account)
+        account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        return account
+    }
+
+    private func legacyValidationPayload() throws -> [AnyHashable: Any] {
+        let account = try legacyValidationAccount()
+        return [
+            "type": "validate", "guid": guid, "url": account.endpoint.absoluteString,
+            "validationScenario": "DeviceTokenChangeV2", "oathCounter": "7", "tenantId": account.tenantId
+        ]
+    }
+
+    private func legacyValidation(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASValidationNotification {
+        let parsed = try XCTUnwrap(MSALNativeAuthMFANotification.parse(payload, validateEndpoint: MSALNativeAuthMFASASEndpoint.notification))
+        guard case .validation(let notification) = parsed else {
+            throw Failure.unexpectedNotification
+        }
+        return notification
+    }
+
+    func testLegacyValidationXML_whenGroupKeyPresentAbsentOrEmpty_shouldPreserveServerValue() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        for (element, expected) in [("<groupKey>server-group</groupKey>", "server-group"), ("", ""), ("<groupKey/>", "")] {
+            let response = legacyValidationXMLFixture(groupElement: element)
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
+            let result = try await client.validateDeviceToken(guid: guid, token: token, endpoint: endpoint)
+            XCTAssertEqual(result.groupKey, expected)
+            XCTAssertEqual(result.accountName, "Server account")
+            XCTAssertEqual(result.username, "")
+            XCTAssertEqual(result.dosPreventer, "server-dos")
+        }
+    }
+
+    func testLegacyValidationXML_whenAccountNameMissingOrEmpty_shouldRejectResponse() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        for nameElement in ["", "<accountName/>"] {
+            let response = legacyValidationXMLFixture(groupElement: "", nameElement: nameElement)
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
+            do {
+                _ = try await client.validateDeviceToken(guid: guid, token: token, endpoint: endpoint)
+                XCTFail("Enrollment requires a nonempty server account name")
+            } catch {
+                XCTAssertEqual(error as? Failure, .invalidResponse)
+            }
+        }
+    }
+
+    func testLegacyActivationXML_whenRoutingAbsentEmptyOrPresent_shouldPreserveOptionalMetadata() throws {
+        for routing in ["", "<ReplicationScope/><RoutingHint/><CountryCode/>",
+                        "<ReplicationScope>scope</ReplicationScope><RoutingHint>hint</RoutingHint><CountryCode>US</CountryCode>"] {
+            let xml = try MSALNativeAuthMFAXml.parse(Data("""
+            <activationInfo><Username>user@example.test</Username><OathTokenSecretKey>test-secret</OathTokenSecretKey>
+            <ConfirmationCode>confirmation</ConfirmationCode><TenantId>tenant</TenantId><AzureObjectId>object</AzureObjectId>
+            \(routing)</activationInfo>
+            """.utf8))
+            let result = try MSALNativeAuthSASActivationResult(xml: xml)
+            XCTAssertEqual(result.username, "user@example.test")
+            XCTAssertEqual(result.secret, "test-secret")
+            XCTAssertEqual(result.confirmationCode, "confirmation")
+            XCTAssertEqual(result.tenantId, "tenant")
+            XCTAssertEqual(result.objectId, "object")
+            let hasRouting = routing.contains(">scope<")
+            XCTAssertEqual(result.replicationScope, hasRouting ? "scope" : nil)
+            XCTAssertEqual(result.routingHint, hasRouting ? "hint" : nil)
+            XCTAssertEqual(result.countryCode, hasRouting ? "US" : nil)
+        }
+    }
+
+    func testLegacyActivationXML_whenRequiredFieldMissingOrEmpty_shouldRejectResponse() throws {
+        let fields = ["Username", "OathTokenSecretKey", "ConfirmationCode", "TenantId", "AzureObjectId"]
+        for missing in fields {
+            for omit in [false, true] {
+                let children = fields.compactMap { field -> MSALNativeAuthMFAXml? in
+                    if field == missing && omit { return nil }
+                    return MSALNativeAuthMFAXml(name: field, text: field == missing ? "" : "value")
+                }
+                let xml = MSALNativeAuthMFAXml(name: "activationInfo", children: children)
+                XCTAssertThrowsError(try MSALNativeAuthSASActivationResult(xml: xml)) {
+                    XCTAssertEqual($0 as? Failure, .invalidResponse)
+                }
+            }
+        }
+    }
+
+    private func legacyValidationXMLFixture(
+        groupElement: String, nameElement: String = "<accountName>Server account</accountName>"
+    ) -> Data {
+        Data("""
+        <pfpMessage><response><status disposition="success"/><phoneAppValidateDeviceTokenResponse>
+        <username/>\(nameElement)\(groupElement)<dosPreventer>server-dos</dosPreventer>
+        </phoneAppValidateDeviceTokenResponse></response></pfpMessage>
+        """.utf8)
+    }
+
+    private func enhancedPushFields() -> [String: String] {
+        [
+            "type": "auth", "guid": guid, "url": "https://sas.microsoft.com/pad",
+            "expiration": "4000000000", "userObjectId": "a83b6af711edf339cc1aef28ee798c11206babce931921301dd2bd0f9f721426",
+            "phoneAppDetailId": "registration-one", "groupKey": "unit-test-group",
+            "tenantId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            "mode": "standard", "pinChangeRequired": "false", "userCanChangePin": "false", "pinRetries": "0",
+            "fraudAllowed": "false", "fraudBlock": "false", "oathTokenEnabled": "true", "oathCounter": "7",
+            "firstEntropyChallenge": "", "secondEntropyChallenge": "", "thirdEntropyChallenge": "",
+            "sasSessionId": "test-sas-session", "userCredentialPolicy": "", "returnLocationData": "false",
+            "isAppLockRequired": "false", "isSilent": "false", "authDetails": "{}", "endpointMapVersion": "1",
+            "replicationScope": "", "routingHint": "", "countryCode": "", "dosPreventer": ""
+        ]
     }
 
     private func configureSerializedGraph(

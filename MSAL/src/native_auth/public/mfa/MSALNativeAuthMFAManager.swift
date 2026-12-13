@@ -85,6 +85,10 @@ public actor MSALNativeAuthMFAManager {
         @TaskLocal static var correlationId: UUID?
     }
 
+    internal nonisolated static var currentOperationCorrelationId: UUID? {
+        OperationContext.correlationId
+    }
+
     /// Coordinates one enrollment or token-change attempt with its asynchronous validation push.
     /// Lives only in memory; a restart does not resume validation callbacks.
     private struct DeviceTokenValidationState {

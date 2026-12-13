@@ -1,4 +1,5 @@
 #TBD
+* Implement the concrete legacy SAS client for experimental MFA enrollment, V2 push-token validation, pending-request discovery, enhanced-push challenges, and approval/denial. Validate service endpoints and XML responses, cache endpoint discovery in memory, and use global activated/previous tokens for legacy polling.
 * Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.
 * Submit experimental MFA Graph deletions through MSIDHttpRequest. Check cancellation before sending; once submitted, await the response so confirmed deletions are reconciled even if the caller cancels.
 * Implement experimental MFA Keychain state storage using the isolated `com.microsoft.msal.mfa.v1` service, independent of network clients.

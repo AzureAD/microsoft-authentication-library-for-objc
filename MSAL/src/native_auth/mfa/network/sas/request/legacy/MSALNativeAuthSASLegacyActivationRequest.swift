@@ -1,0 +1,50 @@
+//------------------------------------------------------------------------------
+//
+// Copyright (c) Microsoft Corporation.
+// All rights reserved.
+//
+// This code is licensed under the MIT License.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files(the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and / or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions :
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
+//
+//------------------------------------------------------------------------------
+
+import Foundation
+
+internal class MSALNativeAuthSASLegacyActivationRequest: MSALNativeAuthMFASASRequest {
+    private static let namespace = "http://www.phonefactor.com/PfPaWs"
+    private static let soapActionHeader = "SOAPAction"
+    private static let activationService = "PfPaWs.asmx"
+
+    init(operation: String, endpoint registrationURL: URL, fields: [XML], makeSessionManager: SessionFactory) throws {
+        let base = try MSALNativeAuthMFASASEndpoint.validate(registrationURL.absoluteString)
+        let endpoint = base.lastPathComponent.caseInsensitiveCompare(Self.activationService) == .orderedSame
+            ? base : base.appendingPathComponent(Self.activationService)
+        let method = XML(name: operation, attributes: ["xmlns": Self.namespace], children: fields)
+        let envelope = XML(
+            name: "soap:Envelope", attributes: ["xmlns:soap": "http://schemas.xmlsoap.org/soap/envelope/"],
+            children: [XML(name: "soap:Body", children: [method])]
+        )
+        try super.init(
+            endpoint: endpoint, envelope: envelope, headers: [Self.soapActionHeader: Self.namespace + "/" + operation],
+            route: MSALNativeAuthMFASASEndpoint.Route.activation, correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
+            responseEnvelope: .activation(operation: operation), makeSessionManager: makeSessionManager
+        )
+    }
+}
