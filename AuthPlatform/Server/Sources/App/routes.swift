@@ -41,6 +41,7 @@ private struct AuthCapabilitiesResponse: Content {
     let methods: [String]
     let clients: [String]
     let workosClientID: String?
+    let microsoftSpaClientID: String?
 }
 
 private struct PasskeyRegistrationOptionsResponse: Content {
@@ -128,6 +129,19 @@ private struct ResendEmailPayload: Content {
     let to: [String]
     let subject: String
     let html: String
+}
+
+private struct MicrosoftMSALChallengeResponse: Content {
+    let state: String
+    let nonce: String
+    let clientID: String
+    let authority: String
+    let redirectURI: String
+}
+
+private struct MicrosoftMSALExchangeRequest: Content {
+    let state: String
+    let idToken: String
 }
 
 private struct AuthResponse: Content {
@@ -478,17 +492,47 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
 
 
     app.get("v1", "auth", "capabilities") { _ async -> AuthCapabilitiesResponse in
-        let workosClientID = Environment.get("WORKOS_CLIENT_ID")
-        var methods = ["email-password", "webauthn-passkey", "microsoft-oidc", "openai-oidc"]
-        if let workosClientID, !workosClientID.isEmpty {
+        func isConfigured(_ key: String) -> Bool {
+            guard let value = Environment.get(key) else { return false }
+            return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+
+        var methods = ["email-password"]
+        if isConfigured("WEBAUTHN_RP_ID") && isConfigured("WEBAUTHN_ORIGIN") {
+            methods.append("webauthn-passkey")
+        }
+        if isConfigured("MICROSOFT_CLIENT_ID")
+            && isConfigured("MICROSOFT_CLIENT_SECRET")
+            && isConfigured("MICROSOFT_REDIRECT_URI") {
+            methods.append("microsoft-oidc")
+        }
+
+        let openAITokenAuthMethod = Environment.get("OPENAI_TOKEN_ENDPOINT_AUTH_METHOD") ?? "none"
+        let openAIClientAuthReady = openAITokenAuthMethod == "none"
+            || (openAITokenAuthMethod == "client_secret_basic" && isConfigured("OPENAI_CLIENT_SECRET"))
+        if isConfigured("OPENAI_CLIENT_ID")
+            && isConfigured("OPENAI_REDIRECT_URI")
+            && openAIClientAuthReady {
+            methods.append("openai-oidc")
+        }
+
+        let workosClientID = isConfigured("WORKOS_CLIENT_ID") && isConfigured("WORKOS_API_KEY")
+            ? Environment.get("WORKOS_CLIENT_ID") : nil
+        if workosClientID != nil {
             methods.append("workos-authkit")
         }
+
+        let microsoftSpaClientID = isConfigured("MICROSOFT_SPA_CLIENT_ID")
+            && isConfigured("MICROSOFT_SPA_REDIRECT_URI")
+            ? Environment.get("MICROSOFT_SPA_CLIENT_ID") : nil
+
         return AuthCapabilitiesResponse(
             protocols: ["openid-connect", "oauth2"],
             methods: methods,
             clients: ["ios", "web"],
-            // A WorkOS client ID is a public OAuth identifier. Never expose WORKOS_API_KEY.
-            workosClientID: workosClientID
+            // These are public OAuth client identifiers; never expose provider secrets.
+            workosClientID: workosClientID,
+            microsoftSpaClientID: microsoftSpaClientID
         )
     }
 
@@ -704,6 +748,100 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
         return MessageResponse(message: "Password updated. Sign in again with your new password.")
     }
 
+    app.post("v1", "auth", "microsoft", "msal", "challenge") { request async throws -> MicrosoftMSALChallengeResponse in
+        guard let clientID = Environment.get("MICROSOFT_SPA_CLIENT_ID"), !clientID.isEmpty,
+              let redirectURI = Environment.get("MICROSOFT_SPA_REDIRECT_URI"),
+              let redirect = URL(string: redirectURI), redirect.scheme == "https",
+              redirect.host != nil
+        else { throw Abort(.serviceUnavailable, reason: "Microsoft SPA client ID and HTTPS redirect URI are not configured.") }
+        guard redirect.user == nil, redirect.password == nil, redirect.query == nil, redirect.fragment == nil,
+              let configuredOrigin = Environment.get("AUTH_WEB_ORIGIN"),
+              let origin = URLComponents(string: configuredOrigin),
+              origin.scheme == "https", origin.host?.lowercased() == redirect.host?.lowercased(),
+              origin.port == redirect.port,
+              origin.path.isEmpty || origin.path == "/"
+        else { throw Abort(.internalServerError, reason: "Microsoft SPA redirect URI must belong to the configured AuthPlatform web origin.") }
+        let apiTenant = Environment.get("MICROSOFT_TENANT_ID") ?? "organizations"
+        guard apiTenant.range(of: #"^[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil else {
+            throw Abort(.internalServerError, reason: "MICROSOFT_TENANT_ID is invalid.")
+        }
+
+        let state = secureToken()
+        let nonce = secureToken()
+        let transaction = OIDCLoginTransaction()
+        transaction.provider = "microsoft-msal"
+        transaction.stateHash = tokenDigest(state)
+        transaction.browserSessionHash = tokenDigest(state)
+        transaction.nonce = nonce
+        transaction.codeVerifier = "msal-spa"
+        transaction.redirectURI = redirectURI
+        transaction.expiresAt = Date().addingTimeInterval(10 * 60)
+        try await transaction.save(on: request.db)
+
+        let response = MicrosoftMSALChallengeResponse(
+            state: state,
+            nonce: nonce,
+            clientID: clientID,
+            authority: "https://login.microsoftonline.com/\(apiTenant)",
+            redirectURI: redirectURI
+        )
+        return response
+    }
+
+    app.post("v1", "auth", "microsoft", "msal", "exchange") { request async throws -> AuthResponse in
+        let input = try request.content.decode(MicrosoftMSALExchangeRequest.self)
+        guard input.idToken.count <= 20000, input.state.count >= 32
+        else { throw Abort(.unauthorized, reason: "Microsoft browser state or identity token is invalid.") }
+        let stateHash = tokenDigest(input.state)
+        let transaction = try await request.db.transaction { database -> OIDCTransactionSnapshot? in
+            guard let sql = database as? SQLDatabase else { throw Abort(.internalServerError, reason: "Microsoft login requires PostgreSQL.") }
+            _ = try await sql.raw("SELECT id FROM oidc_login_transactions WHERE state_hash = \(bind: stateHash) FOR UPDATE").all()
+            guard let stored = try await OIDCLoginTransaction.query(on: database)
+                .filter(\.$stateHash == stateHash).filter(\.$provider == "microsoft-msal").first(),
+                stored.consumedAt == nil, stored.expiresAt > Date(),
+                stored.browserSessionHash == tokenDigest(input.state)
+            else { return nil }
+            stored.consumedAt = Date()
+            try await stored.save(on: database)
+            return OIDCTransactionSnapshot(provider: "microsoft", nonce: stored.nonce, codeVerifier: "", redirectURI: stored.redirectURI)
+        }
+        guard let transaction else { throw Abort(.unauthorized, reason: "Microsoft state expired, was reused, or belongs to another browser.") }
+        guard let clientID = Environment.get("MICROSOFT_SPA_CLIENT_ID"),
+              let redirectURI = Environment.get("MICROSOFT_SPA_REDIRECT_URI"),
+              transaction.redirectURI == redirectURI
+        else { throw Abort(.unauthorized, reason: "Microsoft SPA configuration changed during sign-in.") }
+        let tenant = Environment.get("MICROSOFT_TENANT_ID") ?? "organizations"
+        let config = OIDCClientConfiguration(provider: "microsoft", clientID: clientID, clientSecret: nil,
+            tokenEndpointAuthMethod: "none", redirectURI: redirectURI,
+            discoveryURL: "https://login.microsoftonline.com/\(tenant)/v2.0/.well-known/openid-configuration")
+        let discovery = try await loadOIDCDiscovery(config, on: request)
+        let identity = try await verifyOIDCIdentity(provider: "microsoft", idToken: input.idToken,
+            nonce: transaction.nonce, clientID: clientID, discovery: discovery, on: request)
+        guard let email = normalizedEmail(identity.email) else { throw Abort(.unauthorized, reason: "Microsoft did not provide a usable account identifier.") }
+        let user: User
+        if let linked = try await OAuthAccount.query(on: request.db)
+            .filter(\.$issuer == identity.issuer).filter(\.$subject == identity.subject).first(),
+           let linkedUser = try await User.find(linked.userID, on: request.db) {
+            guard linkedUser.disabledAt == nil else { throw Abort(.forbidden, reason: "This account is disabled.") }
+            user = linkedUser
+        } else {
+            if try await User.query(on: request.db).filter(\.$emailNormalized == email).first() != nil {
+                throw Abort(.conflict, reason: "An account already uses this email. Sign in to that account before linking Microsoft.")
+            }
+            let created = User()
+            created.emailNormalized = email
+            created.emailVerifiedAt = nil
+            try await created.save(on: request.db)
+            guard let userID = created.id else { throw Abort(.internalServerError) }
+            let account = OAuthAccount()
+            account.userID = userID; account.provider = "microsoft"; account.issuer = identity.issuer; account.subject = identity.subject
+            try await account.save(on: request.db)
+            user = created
+        }
+        let auth = try await issueSession(for: user, on: request)
+        return auth
+    }
+
     app.get("v1", "oidc", ":provider", "start") { request async throws -> Response in
         let provider = try request.parameters.require("provider").lowercased()
         let configuration = try oidcClientConfiguration(for: provider)
@@ -736,6 +874,10 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
             URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256")
         ]
+        // Account selection is a UX hint only; tenant Conditional Access policies enforce MFA.
+        if provider == "microsoft" {
+            authorization?.queryItems?.append(URLQueryItem(name: "prompt", value: "select_account"))
+        }
         guard let destination = authorization?.url?.absoluteString else {
             throw Abort(.internalServerError, reason: "Unable to construct the identity provider authorization URL.")
         }
@@ -1562,4 +1704,332 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
         return .noContent
     }
 
+    registerDeviceAuthorizationRoutes(app)
+}
+
+private struct DeviceAuthorizationStartRequest: Content {
+    let clientID: String
+    let scope: String?
+
+    enum CodingKeys: String, CodingKey {
+        case clientID = "client_id"
+        case scope
+    }
+}
+
+private struct DeviceAuthorizationStartResponse: Content {
+    let deviceCode: String
+    let userCode: String
+    let verificationURI: String
+    let verificationURIComplete: String
+    let expiresIn: Int
+    let interval: Int
+
+    enum CodingKeys: String, CodingKey {
+        case deviceCode = "device_code"
+        case userCode = "user_code"
+        case verificationURI = "verification_uri"
+        case verificationURIComplete = "verification_uri_complete"
+        case expiresIn = "expires_in"
+        case interval
+    }
+}
+
+private struct DeviceAuthorizationApprovalRequest: Content {
+    let userCode: String
+
+    enum CodingKeys: String, CodingKey {
+        case userCode = "user_code"
+    }
+}
+
+private struct DeviceAuthorizationTokenRequest: Content {
+    let grantType: String
+    let deviceCode: String
+    let clientID: String
+
+    enum CodingKeys: String, CodingKey {
+        case grantType = "grant_type"
+        case deviceCode = "device_code"
+        case clientID = "client_id"
+    }
+}
+
+private struct DeviceAuthorizationTokenResponse: Content {
+    let accessToken: String
+    let tokenType: String
+    let expiresIn: Int
+    let refreshToken: String
+    let scope: String
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+        case tokenType = "token_type"
+        case expiresIn = "expires_in"
+        case refreshToken = "refresh_token"
+        case scope
+    }
+}
+
+private struct DeviceAuthorizationOAuthError: Content {
+    let error: String
+    let errorDescription: String
+
+    enum CodingKeys: String, CodingKey {
+        case error
+        case errorDescription = "error_description"
+    }
+}
+
+private struct DeviceAuthorizationApprovalResponse: Content {
+    let message: String
+}
+
+private struct DeviceAuthorizationPollDecision {
+    let outcome: String
+    let userID: UUID?
+    let scope: String
+}
+
+private func deviceAuthorizationUserCode() -> String {
+    let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+    var generator = SystemRandomNumberGenerator()
+    let characters = (0..<8).map { _ in alphabet.randomElement(using: &generator)! }
+    return String(characters.prefix(4)) + "-" + String(characters.suffix(4))
+}
+
+private func deviceAuthorizationVerificationURI() throws -> URLComponents {
+    let raw = Environment.get("AUTH_DEVICE_VERIFICATION_URI") ?? "https://authplatform-web.onrender.com/"
+    guard let components = URLComponents(string: raw),
+          components.scheme == "https",
+          components.host != nil,
+          components.user == nil,
+          components.password == nil,
+          components.query == nil,
+          components.fragment == nil
+    else {
+        throw Abort(.serviceUnavailable, reason: "AUTH_DEVICE_VERIFICATION_URI must be an HTTPS URL without credentials, query, or fragment.")
+    }
+    return components
+}
+
+private func deviceAuthorizationError(_ code: String, status: HTTPResponseStatus = .badRequest) throws -> Response {
+    let response = Response(status: status)
+    try response.content.encode(DeviceAuthorizationOAuthError(error: code, errorDescription: code))
+    response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+    response.headers.replaceOrAdd(name: .pragma, value: "no-cache")
+    return response
+}
+
+private func registerDeviceAuthorizationRoutes(_ app: Application) {
+    let grantType = "urn:ietf:params:oauth:grant-type:device_code"
+
+    // RFC 8628: the CLI receives the device_code and user_code; only the hash
+    // of the device_code is persisted. The user code is short-lived and one-time.
+    app.post("oauth", "device", "code") { request async throws -> Response in
+        let input = try request.content.decode(DeviceAuthorizationStartRequest.self)
+        let expectedClientID = Environment.get("AUTH_DEVICE_CLIENT_ID") ?? "authplatform-cli"
+        guard input.clientID == expectedClientID else {
+            throw Abort(.unauthorized, reason: "The device authorization client is not registered.")
+        }
+        let scope = (input.scope ?? "authplatform").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard scope == "authplatform" else {
+            throw Abort(.badRequest, reason: "invalid_scope")
+        }
+
+        let verification = try deviceAuthorizationVerificationURI()
+        let rawDeviceCode = secureToken()
+        let userCode = deviceAuthorizationUserCode()
+        let record = DeviceAuthorization()
+        record.deviceCodeHash = tokenDigest(rawDeviceCode)
+        record.userCode = userCode
+        record.clientID = expectedClientID
+        record.scope = scope
+        record.status = "pending"
+        record.expiresAt = Date().addingTimeInterval(10 * 60)
+        record.intervalSeconds = 5
+        try await record.save(on: request.db)
+
+        var complete = verification
+        complete.queryItems = [URLQueryItem(name: "user_code", value: userCode)]
+        guard let verificationURL = verification.url?.absoluteString,
+              let completeURL = complete.url?.absoluteString
+        else { throw Abort(.internalServerError, reason: "The device verification URL is invalid.") }
+
+        let response = Response(status: .ok)
+        try response.content.encode(DeviceAuthorizationStartResponse(
+            deviceCode: rawDeviceCode,
+            userCode: userCode,
+            verificationURI: verificationURL,
+            verificationURIComplete: completeURL,
+            expiresIn: 600,
+            interval: 5
+        ))
+        // The response contains the bearer-like device_code. It must never be
+        // cached by an intermediary, browser, or CLI HTTP cache.
+        response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        response.headers.replaceOrAdd(name: .pragma, value: "no-cache")
+        return response
+    }
+
+    // Approval is tied to the authenticated AuthPlatform account. For Microsoft
+    // accounts, Entra Conditional Access is responsible for enforcing MFA.
+    app.post("oauth", "device", "approve") { request async throws -> DeviceAuthorizationApprovalResponse in
+        let input = try request.content.decode(DeviceAuthorizationApprovalRequest.self)
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id, user.disabledAt == nil else {
+            throw Abort(.unauthorized, reason: "A valid signed-in account is required.")
+        }
+        let normalizedCode = input.userCode.uppercased().filter { $0.isLetter || $0.isNumber }
+        guard normalizedCode.count == 8 else {
+            throw Abort(.badRequest, reason: "Enter the eight-character device user code.")
+        }
+        let canonicalCode = String(normalizedCode.prefix(4)) + "-" + String(normalizedCode.suffix(4))
+        let approved = try await request.db.transaction { database -> Bool in
+            guard let sql = database as? SQLDatabase else {
+                throw Abort(.internalServerError, reason: "Device authorization requires PostgreSQL.")
+            }
+            _ = try await sql.raw("SELECT id FROM oauth_device_authorizations WHERE user_code = \(bind: canonicalCode) FOR UPDATE").all()
+            guard let authorization = try await DeviceAuthorization.query(on: database)
+                .filter(\.$userCode == canonicalCode).first(),
+                  authorization.status == "pending",
+                  authorization.expiresAt > Date()
+            else { return false }
+            authorization.status = "approved"
+            authorization.userID = userID
+            authorization.approvedAt = Date()
+            try await authorization.save(on: database)
+            let event = AuditEvent()
+            event.actorUserID = userID
+            event.eventType = "oauth.device.approved"
+            event.occurredAt = Date()
+            event.requestMetadata = "client_id=" + authorization.clientID
+            try await event.save(on: database)
+            return true
+        }
+        guard approved else {
+            throw Abort(.conflict, reason: "The device code is invalid, expired, already approved, or already used.")
+        }
+        return DeviceAuthorizationApprovalResponse(message: "Device approved. Return to your CLI; it can now complete sign-in.")
+    }
+
+    app.post("oauth", "device", "deny") { request async throws -> DeviceAuthorizationApprovalResponse in
+        let input = try request.content.decode(DeviceAuthorizationApprovalRequest.self)
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id else { throw Abort(.unauthorized) }
+        let normalizedCode = input.userCode.uppercased().filter { $0.isLetter || $0.isNumber }
+        guard normalizedCode.count == 8 else {
+            throw Abort(.badRequest, reason: "Enter the eight-character device user code.")
+        }
+        let code = String(normalizedCode.prefix(4)) + "-" + String(normalizedCode.suffix(4))
+        let denied = try await request.db.transaction { database -> Bool in
+            guard let sql = database as? SQLDatabase else {
+                throw Abort(.internalServerError, reason: "Device authorization requires PostgreSQL.")
+            }
+            _ = try await sql.raw("SELECT id FROM oauth_device_authorizations WHERE user_code = \(bind: code) FOR UPDATE").all()
+            guard let authorization = try await DeviceAuthorization.query(on: database)
+                .filter(\.$userCode == code).first(),
+                  authorization.status == "pending",
+                  authorization.expiresAt > Date()
+            else { return false }
+            authorization.status = "denied"
+            try await authorization.save(on: database)
+            let event = AuditEvent()
+            event.actorUserID = userID
+            event.eventType = "oauth.device.denied"
+            event.occurredAt = Date()
+            event.requestMetadata = "client_id=" + authorization.clientID
+            try await event.save(on: database)
+            return true
+        }
+        guard denied else {
+            throw Abort(.conflict, reason: "The device code is invalid, expired, or no longer pending.")
+        }
+        return DeviceAuthorizationApprovalResponse(message: "Device authorization denied.")
+    }
+
+    // The CLI polls this endpoint. A row lock and consumed-state transition ensure
+    // that concurrent polls can never mint more than one AuthPlatform session.
+    app.post("oauth", "device", "token") { request async throws -> Response in
+        let input = try request.content.decode(DeviceAuthorizationTokenRequest.self)
+        let expectedClientID = Environment.get("AUTH_DEVICE_CLIENT_ID") ?? "authplatform-cli"
+        guard input.clientID == expectedClientID else {
+            return try deviceAuthorizationError("invalid_client", status: .unauthorized)
+        }
+        guard input.grantType == grantType else {
+            return try deviceAuthorizationError("unsupported_grant_type")
+        }
+
+        let codeHash = tokenDigest(input.deviceCode)
+        let decision = try await request.db.transaction { database -> DeviceAuthorizationPollDecision in
+            guard let sql = database as? SQLDatabase else {
+                throw Abort(.internalServerError, reason: "Device authorization requires PostgreSQL.")
+            }
+            _ = try await sql.raw("SELECT id FROM oauth_device_authorizations WHERE device_code_hash = \(bind: codeHash) FOR UPDATE").all()
+            guard let authorization = try await DeviceAuthorization.query(on: database)
+                .filter(\.$deviceCodeHash == codeHash)
+                .filter(\.$clientID == expectedClientID)
+                .first(),
+                  authorization.consumedAt == nil
+            else {
+                return DeviceAuthorizationPollDecision(outcome: "invalid_grant", userID: nil, scope: "")
+            }
+
+            let now = Date()
+            if authorization.expiresAt <= now {
+                authorization.status = "expired"
+                try await authorization.save(on: database)
+                return DeviceAuthorizationPollDecision(outcome: "expired_token", userID: nil, scope: authorization.scope)
+            }
+
+            let pollingBaseline = authorization.lastPolledAt ?? authorization.createdAt
+            if let pollingBaseline,
+               now.timeIntervalSince(pollingBaseline) < Double(authorization.intervalSeconds) {
+                authorization.intervalSeconds += 5
+                authorization.lastPolledAt = now
+                try await authorization.save(on: database)
+                return DeviceAuthorizationPollDecision(outcome: "slow_down", userID: nil, scope: authorization.scope)
+            }
+
+            authorization.lastPolledAt = now
+            switch authorization.status {
+            case "pending":
+                try await authorization.save(on: database)
+                return DeviceAuthorizationPollDecision(outcome: "authorization_pending", userID: nil, scope: authorization.scope)
+            case "denied":
+                try await authorization.save(on: database)
+                return DeviceAuthorizationPollDecision(outcome: "access_denied", userID: nil, scope: authorization.scope)
+            case "approved":
+                guard let userID = authorization.userID else {
+                    return DeviceAuthorizationPollDecision(outcome: "invalid_grant", userID: nil, scope: authorization.scope)
+                }
+                authorization.status = "consumed"
+                authorization.consumedAt = now
+                try await authorization.save(on: database)
+                return DeviceAuthorizationPollDecision(outcome: "authorized", userID: userID, scope: authorization.scope)
+            default:
+                return DeviceAuthorizationPollDecision(outcome: "invalid_grant", userID: nil, scope: authorization.scope)
+            }
+        }
+
+        guard decision.outcome == "authorized", let userID = decision.userID,
+              let user = try await User.find(userID, on: request.db),
+              user.disabledAt == nil
+        else {
+            return try deviceAuthorizationError(decision.outcome)
+        }
+
+        let auth = try await issueSession(for: user, on: request)
+        let response = Response(status: .ok)
+        try response.content.encode(DeviceAuthorizationTokenResponse(
+            accessToken: auth.accessToken,
+            tokenType: "Bearer",
+            expiresIn: auth.accessTokenExpiresIn,
+            refreshToken: auth.refreshToken,
+            scope: decision.scope
+        ))
+        response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        response.headers.replaceOrAdd(name: .pragma, value: "no-cache")
+        return response
+    }
 }

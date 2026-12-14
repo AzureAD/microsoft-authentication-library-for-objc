@@ -3,10 +3,11 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
-    "build": "esbuild workos-entry.js --bundle --minify --format=iife --outfile=workos.bundle.js",
+    "build": "esbuild workos-entry.js --bundle --minify --format=iife --outfile=workos.bundle.js && esbuild msal-entry.js --bundle --minify --format=iife --outfile=msal.bundle.js",
     "test": "node --test tests/*.test.cjs"
   },
   "dependencies": {
+    "@azure/msal-browser": "^5.31.2",
     "@workos-inc/authkit-js": "0.20.5"
   },
   "devDependencies": {

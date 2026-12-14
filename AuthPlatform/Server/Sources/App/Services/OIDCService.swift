@@ -48,6 +48,51 @@ struct OIDCTransactionSnapshot {
     let redirectURI: String
 }
 
+private struct MicrosoftIdentityToken: JWTPayload {
+    let issuer: IssuerClaim
+    let subject: SubjectClaim
+    let audience: AudienceClaim
+    let expires: ExpirationClaim
+    let issuedAt: IssuedAtClaim
+    let notBefore: NotBeforeClaim
+    let nonce: String?
+    let tenantId: String?
+    let email: String?
+    let preferredUsername: String?
+    let name: String?
+
+    enum CodingKeys: String, CodingKey {
+        case issuer = "iss"
+        case subject = "sub"
+        case audience = "aud"
+        case expires = "exp"
+        case issuedAt = "iat"
+        case notBefore = "nbf"
+        case nonce
+        case tenantId = "tid"
+        case email
+        case preferredUsername = "preferred_username"
+        case name
+    }
+
+    func verify(using _: some JWTAlgorithm) async throws {
+        try expires.verifyNotExpired()
+        try notBefore.verifyNotBefore(currentDate: Date().addingTimeInterval(-300))
+        guard issuedAt.value <= Date().addingTimeInterval(300) else {
+            throw JWTError.claimVerificationFailure(failedClaim: issuedAt, reason: "Issued-at time is in the future.")
+        }
+        guard issuer.value.hasPrefix("https://login.microsoftonline.com/"),
+              issuer.value.hasSuffix("/v2.0"),
+              !issuer.value.contains(".."),
+              !subject.value.isEmpty,
+              let tenantId,
+              UUID(uuidString: tenantId) != nil
+        else {
+            throw JWTError.claimVerificationFailure(failedClaim: issuer, reason: "Microsoft identity token issuer, subject, or tenant is invalid.")
+        }
+    }
+}
+
 private struct OpenAIIdentityToken: JWTPayload {
     let issuer: IssuerClaim
     let subject: SubjectClaim
@@ -119,7 +164,8 @@ func oidcClientConfiguration(for provider: String) throws -> OIDCClientConfigura
         else {
             throw Abort(.serviceUnavailable, reason: "MICROSOFT_CLIENT_ID, MICROSOFT_CLIENT_SECRET, and MICROSOFT_REDIRECT_URI must be configured.")
         }
-        let tenant = Environment.get("MICROSOFT_TENANT_ID") ?? "common"
+        // This application is configured for organizational/work-or-school accounts.
+        let tenant = Environment.get("MICROSOFT_TENANT_ID") ?? "organizations"
         guard tenant.range(of: #"^[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil else {
             throw Abort(.internalServerError, reason: "MICROSOFT_TENANT_ID is invalid.")
         }
@@ -254,9 +300,8 @@ func verifyOIDCIdentity(
         let claims = try await keys.verify(idToken, as: MicrosoftIdentityToken.self)
         guard claims.audience.value == [clientID],
               claims.issuedAt.value <= Date().addingTimeInterval(300),
-              claims.notBefore.value <= Date(),
               claims.nonce == nonce,
-              let tenantID = claims.tenantId.value,
+              let tenantID = claims.tenantId,
               UUID(uuidString: tenantID) != nil,
               claims.issuer.value == discovery.issuer.replacingOccurrences(
                 of: "{tenantid}",

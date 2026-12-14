@@ -18,21 +18,47 @@ services:
         value: 10000
       - key: DATABASE_URL
         sync: false
+      - key: AUTH_PUBLIC_URL
+        value: https://authplatform-api.onrender.com
+      - key: AUTH_WEB_ORIGIN
+        value: https://authplatform-web.onrender.com
+      - key: AUTH_WEB_APP_URL
+        value: https://authplatform-web.onrender.com/
+      - key: WEBAUTHN_RP_ID
+        value: authplatform-web.onrender.com
+      - key: WEBAUTHN_RP_NAME
+        value: Moredesa AuthPlatform
+      - key: WEBAUTHN_ORIGIN
+        value: https://authplatform-web.onrender.com
+      - key: MICROSOFT_CLIENT_ID
+        sync: false
+      - key: MICROSOFT_CLIENT_SECRET
+        sync: false
+      - key: MICROSOFT_TENANT_ID
+        value: organizations
+      - key: MICROSOFT_REDIRECT_URI
+        value: https://authplatform-api.onrender.com/v1/oidc/microsoft/callback
+      - key: MICROSOFT_SPA_CLIENT_ID
+        value: aa29617f-81ca-4adb-8e22-77e090bc40da
+      - key: MICROSOFT_SPA_REDIRECT_URI
+        value: https://authplatform-web.onrender.com/
+      - key: AUTH_DEVICE_CLIENT_ID
+        value: authplatform-cli
+      - key: AUTH_DEVICE_VERIFICATION_URI
+        value: https://authplatform-web.onrender.com/
+      - key: OPENAI_CLIENT_ID
+        sync: false
+      - key: OPENAI_TOKEN_ENDPOINT_AUTH_METHOD
+        value: none
+      - key: OPENAI_REDIRECT_URI
+        value: https://authplatform-api.onrender.com/v1/oidc/openai/callback
       - key: WORKOS_CLIENT_ID
         sync: false
       - key: WORKOS_API_KEY
         sync: false
       - key: WORKOS_ISSUER
-        sync: false
+        value: https://api.workos.com/
       - key: WORKOS_JWKS_URL
-        sync: false
-      - key: WEBAUTHN_RP_ID
-        sync: false
-      - key: WEBAUTHN_RP_NAME
-        value: AuthPlatform
-      - key: WEBAUTHN_ORIGIN
-        sync: false
-      - key: AUTH_PUBLIC_URL
         sync: false
       - key: RESEND_API_KEY
         sync: false

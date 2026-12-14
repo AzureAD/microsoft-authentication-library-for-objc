@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - "AuthPlatform/iOS/**"
+      - "AuthPlatform/Server/**"
       - ".github/workflows/authplatform-ios.yml"
   workflow_dispatch:
 

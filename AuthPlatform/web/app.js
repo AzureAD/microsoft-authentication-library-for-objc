@@ -152,12 +152,15 @@
       const methods = capabilities.methods || [];
       show("Connected · " + methods.join(" · "), "success");
       $("passkey-sign-in").disabled = !methods.includes("webauthn-passkey") || !window.PublicKeyCredential || !navigator.credentials;
-      $("oidc-actions").hidden = !(methods.includes("microsoft-oidc") || methods.includes("openai-oidc"));
-      $("microsoft-sign-in").hidden = !methods.includes("microsoft-oidc");
+      $("oidc-actions").hidden = !(capabilities.microsoftSpaClientID || methods.includes("microsoft-oidc") || methods.includes("openai-oidc"));
+      $("microsoft-sign-in").hidden = !capabilities.microsoftSpaClientID && !methods.includes("microsoft-oidc");
       $("openai-sign-in").hidden = !methods.includes("openai-oidc");
       $("workos-sign-in").hidden = !capabilities.workosClientID || !methods.includes("workos-authkit");
       if (capabilities.workosClientID && methods.includes("workos-authkit")) {
         await initializeWorkOS(capabilities.workosClientID);
+      }
+      if (capabilities.microsoftSpaClientID && window.AuthPlatformMSAL) {
+        await completeMicrosoftRedirect(capabilities.microsoftSpaClientID);
       }
     } catch (error) {
       serviceReady = false;
@@ -579,7 +582,56 @@
     oidcPopup = popup;
     show("Continue sign-in in the " + (provider === "microsoft" ? "Microsoft" : "OpenAI") + " window…");
   }
-  $("microsoft-sign-in").addEventListener("click", () => startOIDC("microsoft"));
+  async function startMicrosoftMSAL() {
+    const button = $("microsoft-sign-in");
+    button.disabled = true;
+    show("Preparing secure Microsoft sign-in…");
+    try {
+      const challenge = await request("/v1/auth/microsoft/msal/challenge", {method:"POST", body:"{}"});
+      const client = window.AuthPlatformMSAL.createClient({
+        clientId: challenge.clientID,
+        authority: challenge.authority,
+        redirectUri: challenge.redirectURI,
+        navigateToLoginRequestUrl: false
+      });
+      await client.initialize();
+      await client.loginRedirect({
+        scopes:["openid","profile","email"],
+        nonce:challenge.nonce,
+        state:challenge.state,
+        prompt:"select_account"
+      });
+    } catch (error) {
+      show("Microsoft sign-in could not start: " + error.message, "error");
+      button.disabled = false;
+    }
+  }
+  async function completeMicrosoftRedirect(clientID) {
+    try {
+      const client = window.AuthPlatformMSAL.createClient({
+        clientId: clientID,
+        authority:"https://login.microsoftonline.com/organizations",
+        redirectUri:location.origin + location.pathname,
+        navigateToLoginRequestUrl:false
+      });
+      await client.initialize();
+      const result = await client.handleRedirectPromise();
+      if (!result) return;
+      if (!result.idToken || !result.state) throw new Error("Microsoft did not return a complete identity response.");
+      show("Verifying Microsoft identity with AuthPlatform…");
+      const auth = await request("/v1/auth/microsoft/msal/exchange", {
+        method:"POST", body:JSON.stringify({state:result.state,idToken:result.idToken})
+      });
+      await acceptSession(auth);
+      history.replaceState(null, "", location.pathname);
+    } catch (error) {
+      show("Microsoft sign-in could not be completed: " + error.message, "error");
+    }
+  }
+  $("microsoft-sign-in").addEventListener("click", () => {
+    if (window.AuthPlatformMSAL) startMicrosoftMSAL();
+    else startOIDC("microsoft");
+  });
   $("openai-sign-in").addEventListener("click", () => startOIDC("openai"));
   window.addEventListener("message", async event => {
     if (!oidcPopup || event.origin !== new URL(apiBase).origin || event.source !== oidcPopup) return;
@@ -631,6 +683,32 @@
     finally{$("device-bind").disabled=false;}
   });
   $("device-refresh").addEventListener("click",async()=>{try{await loadDevices();show("Device list refreshed.","success");}catch(error){show(error.message,"error");}});
+  $("device-code-approve-form").addEventListener("submit",async event=>{
+    event.preventDefault();
+    const button=$("device-code-approve");
+    const code=$("device-user-code").value.trim().toUpperCase();
+    if(!session){show("Sign in before approving a device request.","error");return;}
+    button.disabled=true;
+    try{
+      const result=await authenticatedRequest("/oauth/device/approve",{method:"POST",body:JSON.stringify({user_code:code})});
+      $("device-code-approve-form").reset();
+      show(result.message || "Device approved. Return to your CLI.","success");
+    }catch(error){show(error.message,"error");}
+    finally{button.disabled=false;}
+  });
+  $("device-code-deny").addEventListener("click",async()=>{
+    const code=$("device-user-code").value.trim().toUpperCase();
+    if(!session){show("Sign in before denying a device request.","error");return;}
+    if(!code){show("Enter the device code first.","error");return;}
+    $("device-code-deny").disabled=true;
+    try{
+      const result=await authenticatedRequest("/oauth/device/deny",{method:"POST",body:JSON.stringify({user_code:code})});
+      $("device-code-approve-form").reset();
+      show(result.message || "Device authorization denied.","success");
+    }catch(error){show(error.message,"error");}
+    finally{$("device-code-deny").disabled=false;}
+  });
+
   $("profile-refresh").addEventListener("click",async()=>{try{await loadProfile();show("Profile refreshed.","success");}catch(error){show(error.message,"error");}});
   $("sign-out").addEventListener("click",async()=>{
     const current=session; $("sign-out").disabled=true;
@@ -650,6 +728,8 @@
   apiInput.value=apiBase;
   const params=new URLSearchParams(location.search);
   const reset=params.get("token");
+  const deviceUserCode=params.get("user_code");
+  if(deviceUserCode && $("device-user-code")) $("device-user-code").value=deviceUserCode.toUpperCase();
   if(params.get("flow")==="reset" && reset){resetToken=reset;view("reset");}
   else if(params.get("flow")==="verify" && params.get("token")){$("verify-token").value=params.get("token");view("verify");}
   checkService();

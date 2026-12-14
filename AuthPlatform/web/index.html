@@ -96,6 +96,17 @@
         <button id="device-refresh" class="secondary" type="button">Refresh device list</button>
         <div id="device-list" class="device-list" aria-live="polite"></div>
       </section>
+      <section class="device-authorization" aria-labelledby="device-authorization-heading">
+        <h3 id="device-authorization-heading">Approve a CLI or another device</h3>
+        <p class="hint">Sign in to AuthPlatform first, then enter the one-time code shown by the CLI or other device. Microsoft sign-in can require Microsoft Authenticator MFA according to your Entra tenant policy.</p>
+        <form id="device-code-approve-form">
+          <label for="device-user-code">Device code</label>
+          <input id="device-user-code" name="user_code" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-EFGH" required>
+          <button id="device-code-approve" type="submit">Approve this device</button>
+          <button id="device-code-deny" class="secondary" type="button">Deny request</button>
+        </form>
+        <p class="hint">Only approve a code displayed on a device you initiated. Codes expire automatically and can be used only once.</p>
+      </section>
       <section id="vault-panel" class="vault-security" aria-labelledby="vault-heading">
         <h3 id="vault-heading">Encrypted password vault</h3>
         <p class="hint">Credentials are encrypted in this browser with AES-256-GCM before upload. The API stores ciphertext only. The recovery code and package use the same format as the native iOS vault, so you can restore the same vault on another device.</p>
@@ -159,6 +170,7 @@
     <footer><span>AuthPlatform Safari Web App</span><span>HTTPS · WebAuthn</span></footer>
   </main>
   <script src="./workos.bundle.js" defer></script>
+  <script src="./msal.bundle.js" defer></script>
   <script src="./vault-crypto.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
