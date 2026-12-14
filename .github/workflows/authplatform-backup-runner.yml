@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
 
       - name: Python syntax check
-        run: python3 -m py_compile AuthPlatform/BackupRunner/backup_once.py AuthPlatform/BackupRunner/server.py AuthPlatform/BackupRunner/test_totp.py
+        run: python3 -m py_compile AuthPlatform/BackupRunner/backup_once.py AuthPlatform/BackupRunner/server.py AuthPlatform/BackupRunner/test_totp.py AuthPlatform/BackupRunner/authplatform_backup_cli.py AuthPlatform/BackupRunner/test_backup_cli.py
 
       - name: TOTP authentication tests
         run: python3 -m unittest discover -s AuthPlatform/BackupRunner -p 'test_*.py' -v

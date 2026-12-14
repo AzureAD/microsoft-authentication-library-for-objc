@@ -20,31 +20,45 @@ Use the Free plan in Oregon, matching the database. No database credentials or t
 
 The staging folder was created at the Dropbox account root (`/AuthPlatform Backups`). Configure the Dropbox app for Full Dropbox access, but grant only `files.content.write` and `files.metadata.read` OAuth scopes. Do not grant sharing scopes. Generate a short-lived token for the one-time run and revoke it after upload.
 
-## GitHub Actions manual trigger
+## Authenticator CLI (Termius / operator shell)
 
-The repository workflow is `.github/workflows/authplatform-one-time-encrypted-backup.yml`.
-It is deliberately manual-only (`workflow_dispatch`) and requires the operator to select
-`confirm_backup=yes`. The runner requires both the bearer token and a current six-digit
-RFC 6238 TOTP code in the `X-Authy-TOTP` header for `POST /run`. Authy can enroll this
-standard TOTP account by scanning an `otpauth://` QR code. The workflow accepts the
-short-lived code as a manual dispatch input; GitHub workflow run access should therefore
-be restricted to trusted repository operators. The code is never printed by the workflow.
+Microsoft Authenticator is a standard TOTP generator, not a command-line
+program. Use the operator CLI to enter its current six-digit code securely.
 
-Before the workflow can run:
+Install the CLI from this repository on the operator workspace:
 
-1. In the repository, open **Settings → Secrets and variables → Actions**.
-2. Create a repository secret named exactly `BACKUP_TRIGGER_TOKEN`.
-3. Set its value to the same token configured as the Render runner's
-   `BACKUP_TRIGGER_TOKEN`. Enter it directly into GitHub; never commit it or paste it
-   into chat.
-4. Ensure the workflow file is present on the repository's default branch. GitHub's
-   manual workflow dispatch requires that.
-5. Open **Actions → AuthPlatform One-Time Encrypted Backup → Run workflow** and select
-   `yes` only when explicitly ready to start the production export.
+    sudo install -m 0755 AuthPlatform/BackupRunner/authplatform_backup_cli.py /usr/local/bin/authplatform-backup
+    authplatform-backup --help
 
-The workflow secret is separate from the Render runtime secrets. It contains only the
-trigger bearer token; the database URL, Dropbox token, and encryption passphrase remain
-configured in Render and are not copied into GitHub.
+Commands:
+
+- authplatform-backup status reads the runner's public execution state.
+- authplatform-backup preflight prompts for the bearer token using hidden
+  terminal input, then performs authenticated read-only PostgreSQL/Dropbox
+  checks. It does not start a backup.
+- authplatform-backup run --confirm-production-export requires explicit
+  command-line confirmation, repeats the read-only preflight, prompts for the
+  current Microsoft Authenticator code using hidden input, and sends the
+  authenticated one-time request.
+
+The bearer token and six-digit code are not written to shell history, files,
+or output. The TOTP seed remains only in the runner's secret configuration and
+the authenticator enrollment. The CLI uses the existing X-Authy-TOTP header
+for compatibility; the header name does not require the Authy app. Never pass
+a code or token as a command-line argument.
+
+Do not run the run command until the production export is intended and the
+preflight passes. The runner's /status endpoint exposes state only; it does
+not prove archive integrity or a successful restore. A restore test must use
+an isolated disposable PostgreSQL instance, never production.
+
+## GitHub Actions workflow
+
+The current manual workflow does not submit a live TOTP code. It therefore
+cannot trigger the runner successfully. Do not store a static six-digit code
+as a GitHub secret or disable runner-side TOTP enforcement. Use the operator
+CLI above until a separately reviewed short-lived GitHub Actions input flow is
+implemented.
 
 ## Read-only integration verification
 
