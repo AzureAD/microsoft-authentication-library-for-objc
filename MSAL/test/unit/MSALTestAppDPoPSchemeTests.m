@@ -58,39 +58,133 @@ static const NSInteger MSALDPoPFixtureIssuedAt = 1700000000;
 - (void)setBindingValidationEnabled:(BOOL)enabled;
 - (void)sendResourceRequest:(NSURLRequest *)request
                 completion:(void (^)(NSURLResponse *, NSError *))completion;
+- (NSURLSession *)resourceSessionWithConfiguration:(NSURLSessionConfiguration *)configuration
+                                          delegate:(id<NSURLSessionDataDelegate>)delegate;
+- (NSDictionary *)authorizationHeadersForToken:(NSString *)accessToken
+                                        signer:(MSIDAssymetricKeyPair *)signer
+                                         nonce:(NSString *)nonce
+                                         error:(NSError **)error;
 - (MSIDAssymetricKeyPair *)ephemeralProofKeyPairWithError:(NSError **)error;
 - (NSNumber *)proofIssuedAt;
+@end
+
+@interface MSALTestAppDPoPFixtureDataTask : MSIDTestURLSessionDataTask
+@property (nonatomic, weak) id<NSURLSessionDataDelegate> responseDelegate;
+@property (nonatomic, weak) MSIDTestURLSession *responseSession;
+@property (nonatomic) MSIDTestURLResponse *fixture;
+@property (nonatomic) BOOL duplicateResponses;
+@property (nonatomic) NSUInteger resumeCount;
+@property (nonatomic) NSUInteger dispositionCount;
+@property (nonatomic) NSURLSessionResponseDisposition disposition;
+@end
+
+@implementation MSALTestAppDPoPFixtureDataTask
+
+- (void)resume
+{
+    self.resumeCount++;
+    id<NSURLSessionDataDelegate> delegate = self.responseDelegate;
+    NSURLSession *session = (NSURLSession *)self.responseSession;
+    NSURLSessionDataTask *task = (NSURLSessionDataTask *)self;
+    NSError *error = self.fixture ? self.fixture->_error : nil;
+    NSURLResponse *response = self.fixture ? self.fixture->_response : nil;
+    if (response && !error)
+    {
+        [delegate URLSession:session dataTask:task didReceiveResponse:response
+           completionHandler:^(NSURLSessionResponseDisposition disposition)
+        {
+            self.dispositionCount++;
+            self.disposition = disposition;
+        }];
+        error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil];
+    }
+    [delegate URLSession:session task:task didCompleteWithError:error];
+    if (self.duplicateResponses)
+    {
+        [delegate URLSession:session task:task didCompleteWithError:error];
+    }
+}
+
+@end
+
+@interface MSALTestAppDPoPFixtureSession : MSIDTestURLSession
+@property (nonatomic, copy) MSIDTestURLResponse *(^responseProvider)(NSURLRequest *);
+@property (nonatomic) BOOL failTaskCreation;
+@property (nonatomic) BOOL duplicateResponses;
+@property (nonatomic) NSUInteger invalidationCount;
+@property (nonatomic) NSUInteger taskCreationCount;
+@property (nonatomic) MSALTestAppDPoPFixtureDataTask *task;
+@end
+
+@implementation MSALTestAppDPoPFixtureSession
+
+- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
+{
+    self.taskCreationCount++;
+    if (self.failTaskCreation)
+    {
+        return nil;
+    }
+    self.task = [[MSALTestAppDPoPFixtureDataTask alloc] initWithRequest:request delegate:self.delegate session:self];
+    self.task.responseDelegate = self.delegate;
+    self.task.responseSession = self;
+    self.task.fixture = self.responseProvider(request);
+    self.task.duplicateResponses = self.duplicateResponses;
+    return (NSURLSessionDataTask *)self.task;
+}
+
+- (void)finishTasksAndInvalidate
+{
+    self.invalidationCount++;
+    [super finishTasksAndInvalidate];
+}
+
 @end
 
 @interface MSALTestAppDPoPFixtureScheme : MSALTestAppDPoPScheme
 @property (nonatomic) NSMutableArray<MSIDTestURLResponse *> *responses;
 @property (nonatomic) NSMutableArray<NSURLRequest *> *requests;
+@property (nonatomic) NSMutableArray<MSALTestAppDPoPFixtureSession *> *sessions;
+@property (nonatomic) NSMutableArray<NSURLSessionConfiguration *> *configurations;
 @property (nonatomic) MSIDAssymetricKeyPair *negativeKeyFixture;
 @property (nonatomic) MSIDAssymetricKeyPair *negativeKeyPair;
 @property (nonatomic) BOOL duplicateResponses;
+@property (nonatomic) BOOL failTaskCreation;
 @property (nonatomic) BOOL failKeyGeneration;
 @property (nonatomic) NSInteger issuedAt;
+- (MSIDTestURLResponse *)responseForRequest:(NSURLRequest *)request;
 @end
 
 @implementation MSALTestAppDPoPFixtureScheme
 
-- (void)sendResourceRequest:(NSURLRequest *)request
-                completion:(void (^)(NSURLResponse *, NSError *))completion
+- (NSURLSession *)resourceSessionWithConfiguration:(NSURLSessionConfiguration *)configuration
+                                          delegate:(id<NSURLSessionDataDelegate>)delegate
+{
+    self.configurations = self.configurations ?: [NSMutableArray new];
+    [self.configurations addObject:configuration];
+    MSALTestAppDPoPFixtureSession *session = [[MSALTestAppDPoPFixtureSession alloc] initWithDelegate:delegate delegateQueue:nil];
+    session.failTaskCreation = self.failTaskCreation;
+    session.duplicateResponses = self.duplicateResponses;
+    __weak MSALTestAppDPoPFixtureScheme *weakSelf = self;
+    session.responseProvider = ^MSIDTestURLResponse *(NSURLRequest *request)
+    {
+        return [weakSelf responseForRequest:request];
+    };
+    self.sessions = self.sessions ?: [NSMutableArray new];
+    [self.sessions addObject:session];
+    return (NSURLSession *)session;
+}
+
+- (MSIDTestURLResponse *)responseForRequest:(NSURLRequest *)request
 {
     self.requests = self.requests ?: [NSMutableArray new];
     [self.requests addObject:request];
     MSIDTestURLResponse *fixture = self.responses.firstObject;
-    if (!fixture)
+    if (fixture)
     {
-        completion(nil, nil);
-        return;
+        [self.responses removeObjectAtIndex:0];
     }
-    [self.responses removeObjectAtIndex:0];
-    completion(fixture->_response, fixture->_error);
-    if (self.duplicateResponses)
-    {
-        completion(fixture->_response, fixture->_error);
-    }
+    return fixture;
 }
 
 - (MSIDAssymetricKeyPair *)ephemeralProofKeyPairWithError:(NSError **)error
@@ -121,8 +215,7 @@ static const NSInteger MSALDPoPFixtureIssuedAt = 1700000000;
 
 @implementation MSALTestAppDPoPEnforcingResourceScheme
 
-- (void)sendResourceRequest:(NSURLRequest *)request
-                completion:(void (^)(NSURLResponse *, NSError *))completion
+- (MSIDTestURLResponse *)responseForRequest:(NSURLRequest *)request
 {
     self.requests = self.requests ?: [NSMutableArray new];
     self.statuses = self.statuses ?: [NSMutableArray new];
@@ -174,9 +267,22 @@ static const NSInteger MSALDPoPFixtureIssuedAt = 1700000000;
     NSInteger status = accepted ? 204 : 401;
     [self.statuses addObject:@(status)];
     NSDictionary *headers = accepted ? @{} : @{@"WWW-Authenticate": @"DPoP error=\"invalid_dpop_proof\""};
-    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:status HTTPVersion:@"HTTP/1.1"
-                                                         headerFields:headers];
-    completion(response, nil);
+    MSIDTestURLResponse *response = [MSIDTestURLResponse new];
+    [response setResponseURL:request.URL.absoluteString code:status headerFields:headers];
+    return response;
+}
+
+@end
+
+@interface MSALTestAppDPoPFixtureKeyPair : MSIDAssymetricKeyPair
+@property (nonatomic, copy) NSString *fixtureJwk;
+@end
+
+@implementation MSALTestAppDPoPFixtureKeyPair
+
+- (NSString *)stkJwk
+{
+    return self.fixtureJwk;
 }
 
 @end
@@ -297,6 +403,30 @@ static const NSInteger MSALDPoPFixtureIssuedAt = 1700000000;
     XCTAssertEqualObjects(request.URL.query, @"query=value");
     XCTAssertEqualObjects([request valueForHTTPHeaderField:@"DPoP"], proof);
     XCTAssertEqualObjects(self.scheme.authorizationHeaders, headers);
+}
+
+- (void)testCallerKey_whenJwkIsMalformedOrNotRSA_shouldRejectPreparationAndProof
+{
+    MSALTestAppDPoPFixtureKeyPair *keyPair = [[MSALTestAppDPoPFixtureKeyPair alloc]
+        initWithPrivateKey:self.keyPair.privateKeyRef publicKey:self.keyPair.publicKeyRef privateKeyDict:@{}];
+    XCTAssertNotNil(keyPair);
+    for (NSString *jwk in @[@"not-json", @"[]", @"null", @"{}", @"{\"kty\":\"EC\"}", @"{\"kty\":[]}"])
+    {
+        keyPair.fixtureJwk = jwk;
+        NSError *error = nil;
+        MSALTestAppDPoPScheme *scheme = [[MSALTestAppDPoPScheme alloc]
+            initWithRequestURL:[NSURL URLWithString:@"https://example.invalid/api"]
+                    httpMethod:@"GET" keyPair:keyPair error:&error];
+        XCTAssertNotNil(scheme);
+        XCTAssertNil(error);
+        XCTAssertNil([scheme getSchemeParameters:nil]);
+        XCTAssertNil([scheme getClientAccessToken:[self accessToken] popManager:nil error:&error]);
+        XCTAssertEqual(error.code, MSIDErrorServerInvalidResponse);
+        XCTAssertNil(scheme.authorizationHeaders);
+        error = nil;
+        XCTAssertNil([scheme authorizationHeadersForToken:[self accessToken].accessToken signer:keyPair nonce:nil error:&error]);
+        XCTAssertEqual(error.code, MSIDErrorInvalidInternalParameter);
+    }
 }
 
 - (void)testBindingIntegration_whenFreshAndReopenedCachedTokens_shouldEnforceTheTrustedProofKey
@@ -855,54 +985,104 @@ static const NSInteger MSALDPoPFixtureIssuedAt = 1700000000;
 
 - (void)testResourceTransport_whenHeadersArrive_shouldCancelBodyAndCompleteBeforeCancellationExactlyOnce
 {
-    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://example.invalid/stream"]
-                                                            statusCode:200 HTTPVersion:@"HTTP/1.1"
-                                                          headerFields:@{@"Content-Length": @"4294967296"}];
+    MSALTestAppDPoPFixtureScheme *scheme = [self preparedSchemeForBinding:NO];
+    scheme.duplicateResponses = YES;
+    scheme.responses = [@[[self responseWithStatus:200 headers:@{@"Content-Length": @"4294967296"}]] mutableCopy];
     __block NSUInteger completions = 0;
-    MSALTestAppDPoPResponseDelegate *delegate = [[MSALTestAppDPoPResponseDelegate alloc]
-        initWithCompletion:^(NSURLResponse *observed, NSError *error)
+    [scheme validateResourceWithCompletion:^(NSInteger status, NSError *error)
     {
         completions++;
-        XCTAssertEqual(observed, response);
+        XCTAssertEqual(status, 200);
         XCTAssertNil(error);
+        MSALTestAppDPoPFixtureSession *session = scheme.sessions.firstObject;
+        XCTAssertEqual(session.task.dispositionCount, 1U);
+        XCTAssertEqual(session.task.disposition, NSURLSessionResponseCancel);
+        XCTAssertNotNil(session.delegate);
     }];
-    MSIDTestURLSession *session = [[MSIDTestURLSession alloc] initWithDelegate:delegate delegateQueue:nil];
-    MSIDTestURLSessionDataTask *task = [[MSIDTestURLSessionDataTask alloc]
-        initWithRequest:[NSURLRequest requestWithURL:response.URL] delegate:delegate session:session];
-    __block NSUInteger dispositions = 0;
-    [delegate URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:response
-       completionHandler:^(NSURLSessionResponseDisposition disposition)
-    {
-        dispositions++;
-        XCTAssertEqual(disposition, NSURLSessionResponseCancel);
-    }];
-    XCTAssertEqual(dispositions, 1U);
     XCTAssertEqual(completions, 1U);
-    [delegate URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
-        didCompleteWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]];
-    XCTAssertEqual(completions, 1U);
+    XCTAssertEqual(scheme.sessions.count, 1U);
+    MSALTestAppDPoPFixtureSession *session = scheme.sessions.firstObject;
+    XCTAssertEqual(session.taskCreationCount, 1U);
+    XCTAssertEqual(session.task.resumeCount, 1U);
     XCTAssertNil(session.delegate);
+    XCTAssertGreaterThan(session.invalidationCount, 0U);
+    XCTAssertEqual(scheme.requests.count, 1U);
+    XCTAssertFalse(scheme.requests.firstObject.HTTPShouldHandleCookies);
+    XCTAssertEqual(scheme.configurations.count, 1U);
+    NSURLSessionConfiguration *configuration = scheme.configurations.firstObject;
+    XCTAssertNil(configuration.identifier);
+    XCTAssertNil(configuration.URLCache);
+    XCTAssertNil(configuration.URLCredentialStorage);
+    XCTAssertNil(configuration.HTTPCookieStorage);
+    XCTAssertFalse(configuration.HTTPShouldSetCookies);
+    XCTAssertEqual(configuration.requestCachePolicy, NSURLRequestReloadIgnoringLocalCacheData);
+    XCTAssertEqual(configuration.timeoutIntervalForRequest, 30);
+    XCTAssertEqual(configuration.timeoutIntervalForResource, 60);
 }
 
-- (void)testResourceTransport_whenFailurePrecedesHeaders_shouldPreserveOneFailureAndInvalidateSession
+- (void)testValidateResource_whenTransportFails_shouldPreserveDomainAndCodeWithoutSensitiveDiagnostics
 {
-    NSError *failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil];
+    for (NSNumber *code in @[@(NSURLErrorTimedOut), @(NSURLErrorSecureConnectionFailed),
+                             @(NSURLErrorNotConnectedToInternet), @(NSURLErrorCancelled)])
+    {
+        MSALTestAppDPoPFixtureScheme *scheme = [self preparedSchemeForBinding:NO];
+        scheme.duplicateResponses = YES;
+        NSString *sensitiveDetail = @"synthetic-sensitive-transport-detail";
+        NSURL *failingURL = [NSURL URLWithString:@"https://example.invalid/api?sensitive=fixture"];
+        NSError *failure = [NSError errorWithDomain:NSURLErrorDomain code:code.integerValue
+                                          userInfo:@{NSLocalizedDescriptionKey: sensitiveDetail,
+                                                     NSLocalizedFailureReasonErrorKey: sensitiveDetail,
+                                                     NSLocalizedRecoverySuggestionErrorKey: sensitiveDetail,
+                                                     NSURLErrorFailingURLErrorKey: failingURL,
+                                                     NSURLErrorFailingURLStringErrorKey: failingURL.absoluteString,
+                                                     NSUnderlyingErrorKey: [NSError errorWithDomain:NSOSStatusErrorDomain
+                                                                                              code:errSecAuthFailed
+                                                                                          userInfo:@{NSLocalizedDescriptionKey: sensitiveDetail}]}];
+        MSIDTestURLResponse *response = [MSIDTestURLResponse new];
+        [response setError:failure];
+        scheme.responses = [@[response] mutableCopy];
+        __block NSUInteger completions = 0;
+        [scheme validateResourceWithCompletion:^(NSInteger status, NSError *error)
+        {
+            completions++;
+            XCTAssertEqual(status, 0);
+            XCTAssertNotNil(error);
+            XCTAssertNotEqual(error, failure);
+            XCTAssertEqualObjects(error.domain, failure.domain);
+            XCTAssertEqual(error.code, failure.code);
+            XCTAssertEqualObjects(error.userInfo, (@{NSLocalizedDescriptionKey: @"Resource transport failed."}));
+        }];
+        XCTAssertEqual(completions, 1U);
+        XCTAssertEqual(scheme.sessions.count, 1U);
+        MSALTestAppDPoPFixtureSession *session = scheme.sessions.firstObject;
+        XCTAssertEqual(session.task.resumeCount, 1U);
+        XCTAssertEqual(session.task.dispositionCount, 0U);
+        XCTAssertNil(session.delegate);
+        XCTAssertGreaterThan(session.invalidationCount, 0U);
+    }
+}
+
+- (void)testResourceTransport_whenTaskCreationFails_shouldCompleteOnceAndInvalidateWithoutResuming
+{
+    MSALTestAppDPoPFixtureScheme *scheme = [self preparedSchemeForBinding:NO];
+    scheme.failTaskCreation = YES;
     __block NSUInteger completions = 0;
-    MSALTestAppDPoPResponseDelegate *delegate = [[MSALTestAppDPoPResponseDelegate alloc]
-        initWithCompletion:^(NSURLResponse *response, NSError *error)
+    [scheme validateResourceWithCompletion:^(NSInteger status, NSError *error)
     {
         completions++;
-        XCTAssertNil(response);
-        XCTAssertEqualObjects(error, failure);
+        XCTAssertEqual(status, 0);
+        XCTAssertEqualObjects(error.domain, MSIDErrorDomain);
+        XCTAssertEqual(error.code, MSIDErrorServerInvalidResponse);
+        XCTAssertEqualObjects(error.userInfo, (@{NSLocalizedDescriptionKey: @"Resource transport failed."}));
     }];
-    MSIDTestURLSession *session = [[MSIDTestURLSession alloc] initWithDelegate:delegate delegateQueue:nil];
-    MSIDTestURLSessionDataTask *task = [[MSIDTestURLSessionDataTask alloc]
-        initWithRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://example.invalid/stream"]]
-        delegate:delegate session:session];
-    [delegate URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:failure];
-    [delegate URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:failure];
     XCTAssertEqual(completions, 1U);
+    XCTAssertEqual(scheme.sessions.count, 1U);
+    MSALTestAppDPoPFixtureSession *session = scheme.sessions.firstObject;
+    XCTAssertEqual(session.taskCreationCount, 1U);
+    XCTAssertNil(session.task);
+    XCTAssertEqual(session.invalidationCount, 1U);
     XCTAssertNil(session.delegate);
+    XCTAssertEqual(scheme.requests.count, 0U);
 }
 
 @end

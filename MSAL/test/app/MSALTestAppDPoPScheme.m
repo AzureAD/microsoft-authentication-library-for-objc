@@ -25,6 +25,7 @@
 #import "MSIDAuthenticationSchemeDPoP.h"
 #import "MSIDAccessToken.h"
 #import "MSIDAssymetricKeyPair.h"
+#import "MSIDAssymetricKeyKeychainGenerator.h"
 #import "MSIDDevicePopManager.h"
 #import "MSIDJWTHelper.h"
 #import "MSIDError.h"
@@ -206,9 +207,8 @@
 - (NSDictionary *)getSchemeParameters:(MSIDDevicePopManager *)popManager
 {
     MSIDAssymetricKeyPair *keyPair = [self resolvedCallerKeyPairWithPopManager:popManager];
-    NSData *publicData = [keyPair.stkJwk dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary *jwk = publicData ? [NSJSONSerialization JSONObjectWithData:publicData options:0 error:nil] : nil;
-    if (![jwk[@"kty"] isEqualToString:@"RSA"] || !keyPair.kid.length ||
+    NSDictionary *jwk = keyPair.stkJwk.msidJson;
+    if (![jwk isKindOfClass:NSDictionary.class] || ![jwk[@"kty"] isEqual:@"RSA"] || !keyPair.kid.length ||
         !keyPair.publicKeyRef || SecKeyGetBlockSize(keyPair.publicKeyRef) < 256)
     {
         MSID_LOG_WITH_CTX(MSIDLogLevelError, nil, @"The DPoP validation client requires an available caller-owned RSA key.");
@@ -335,9 +335,9 @@
                                          nonce:(NSString *)nonce
                                          error:(NSError **)error
 {
-    NSData *publicData = [signer.stkJwk dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary *jwk = publicData ? [NSJSONSerialization JSONObjectWithData:publicData options:0 error:nil] : nil;
-    if (![jwk[@"kty"] isEqualToString:@"RSA"] || !signer.privateKeyRef || !signer.publicKeyRef ||
+    NSDictionary *jwk = signer.stkJwk.msidJson;
+    if (![jwk isKindOfClass:NSDictionary.class] || ![jwk[@"kty"] isEqual:@"RSA"] ||
+        !signer.privateKeyRef || !signer.publicKeyRef ||
         SecKeyGetBlockSize(signer.publicKeyRef) < 256)
     {
         MSIDFillAndLogError(error, MSIDErrorInvalidInternalParameter, @"An RSA proof signing key is required.", nil);
@@ -402,6 +402,12 @@
     }
 }
 
+- (NSURLSession *)resourceSessionWithConfiguration:(NSURLSessionConfiguration *)configuration
+                                          delegate:(id<NSURLSessionDataDelegate>)delegate
+{
+    return [NSURLSession sessionWithConfiguration:configuration delegate:delegate delegateQueue:nil];
+}
+
 - (void)sendResourceRequest:(NSURLRequest *)request
                 completion:(void (^)(NSURLResponse *, NSError *))completion
 {
@@ -414,9 +420,7 @@
     configuration.timeoutIntervalForRequest = 30;
     configuration.timeoutIntervalForResource = 60;
     MSALTestAppDPoPResponseDelegate *delegate = [[MSALTestAppDPoPResponseDelegate alloc] initWithCompletion:completion];
-    NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
-                                                         delegate:delegate
-                                                    delegateQueue:nil];
+    NSURLSession *session = [self resourceSessionWithConfiguration:configuration delegate:delegate];
     NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
     if (!task)
     {
@@ -429,7 +433,7 @@
 
 - (NSError *)resourceError:(NSString *)message
 {
-    // Never propagate NSURLSession errors, response bodies, or headers into UI diagnostics.
+    // Never include response bodies, headers, or raw transport diagnostics.
     return [NSError errorWithDomain:MSIDErrorDomain code:MSIDErrorServerInvalidResponse
                            userInfo:@{NSLocalizedDescriptionKey: message}];
 }
@@ -501,7 +505,14 @@
         }
         NSHTTPURLResponse *httpResponse = [response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)response : nil;
         NSInteger status = httpResponse.statusCode;
-        if (requestError || !httpResponse)
+        if (requestError)
+        {
+            NSError *sanitizedError = [NSError errorWithDomain:requestError.domain code:requestError.code
+                                                     userInfo:@{NSLocalizedDescriptionKey: @"Resource transport failed."}];
+            completion(status, 1, nil, sanitizedError);
+            return;
+        }
+        if (!httpResponse)
         {
             completion(status, 1, nil, [self resourceError:@"Resource transport failed or returned no HTTP response."]);
             return;
@@ -563,21 +574,7 @@
 
 - (MSIDAssymetricKeyPair *)ephemeralProofKeyPairWithError:(NSError **)error
 {
-    NSDictionary *attributes = @{(__bridge id)kSecAttrKeyType: (__bridge id)kSecAttrKeyTypeRSA,
-                                 (__bridge id)kSecAttrKeySizeInBits: @2048,
-                                 (__bridge id)kSecAttrIsPermanent: @NO};
-    SecKeyRef privateKey = SecKeyCreateRandomKey((__bridge CFDictionaryRef)attributes, NULL);
-    SecKeyRef publicKey = privateKey ? SecKeyCopyPublicKey(privateKey) : NULL;
-    MSIDAssymetricKeyPair *keyPair = publicKey ? [[MSIDAssymetricKeyPair alloc] initWithPrivateKey:privateKey
-                                                                                    publicKey:publicKey privateKeyDict:@{}] : nil;
-    if (privateKey)
-    {
-        CFRelease(privateKey);
-    }
-    if (publicKey)
-    {
-        CFRelease(publicKey);
-    }
+    MSIDAssymetricKeyPair *keyPair = [[MSIDAssymetricKeyKeychainGenerator new] generateEphemeralKeyPair:nil];
     if (!keyPair && error)
     {
         *error = [self resourceError:@"Could not create an ephemeral negative-case signing key."];
