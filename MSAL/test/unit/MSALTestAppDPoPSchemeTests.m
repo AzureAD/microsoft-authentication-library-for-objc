@@ -107,6 +107,10 @@ static const NSInteger MSALDPoPFixtureIssuedAt = 1700000000;
 
 @end
 
+@interface MSIDTestURLSession (DPoPResourceTests)
+- (void)finishTasksAndInvalidate;
+@end
+
 @interface MSALTestAppDPoPFixtureSession : MSIDTestURLSession
 @property (nonatomic, copy) MSIDTestURLResponse *(^responseProvider)(NSURLRequest *);
 @property (nonatomic) BOOL failTaskCreation;
