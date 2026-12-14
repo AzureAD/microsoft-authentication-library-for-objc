@@ -23,8 +23,9 @@ enum EncryptedVaultService {
         return UUID(uuidString: formatted)!
     }
 
-    /// Pull remote changes first so a server tombstone is applied before a stale
-    /// local copy can be uploaded. Every active record is authenticated before save.
+    /// Synchronize using server versions as compare-and-swap tokens. A local edit
+    /// wins over the snapshot read at the start of this sync; stale writes are rejected
+    /// by the API instead of silently overwriting a concurrent device update.
     static func synchronize(api: AuthPlatformAPI, accessToken: String) async throws -> Int {
         guard VaultCryptography.hasVaultKey() else {
             throw VaultCryptography.VaultError.keyUnavailable(errSecItemNotFound)
@@ -32,8 +33,10 @@ enum EncryptedVaultService {
 
         let remote = try await api.listVaultItems(accessToken: accessToken)
         var changed = 0
+        var seenRemoteIDs = Set<UUID>()
 
         for record in remote {
+            seenRemoteIDs.insert(record.clientItemID)
             if record.isDeleted {
                 if let credential = try findLocalCredential(for: record.clientItemID) {
                     try SharedCredentialVault.delete(service: credential.service, username: credential.username)
@@ -49,32 +52,61 @@ enum EncryptedVaultService {
                 authenticationTag: record.authenticationTag,
                 formatVersion: record.formatVersion
             )
-            let credential = try VaultCryptography.open(envelope, as: StoredPasswordCredential.self)
-            guard !credential.service.isEmpty, !credential.username.isEmpty else {
+            let remoteCredential = try VaultCryptography.open(envelope, as: StoredPasswordCredential.self)
+            guard !remoteCredential.service.isEmpty,
+                  !remoteCredential.username.isEmpty,
+                  stableItemID(for: remoteCredential) == record.clientItemID else {
                 throw SyncError.invalidCredential
             }
-            if try SharedCredentialVault.credential(service: credential.service, username: credential.username) != credential {
-                try SharedCredentialVault.save(credential)
+
+            if let localCredential = try SharedCredentialVault.credential(
+                service: remoteCredential.service,
+                username: remoteCredential.username
+            ) {
+                // Preserve a local edit and update the server only against the version
+                // just read. A concurrent write returns HTTP 409 and remains visible.
+                if localCredential != remoteCredential {
+                    let localEnvelope = try VaultCryptography.seal(
+                        localCredential,
+                        clientItemID: record.clientItemID
+                    )
+                    _ = try await api.saveVaultItem(
+                        localEnvelope,
+                        expectedVersion: record.version,
+                        accessToken: accessToken
+                    )
+                }
+            } else {
+                try SharedCredentialVault.save(remoteCredential)
                 changed += 1
             }
         }
 
-        // Re-read after applying remote changes. This uploads new local items and
-        // updates changed local values, always as authenticated ciphertext envelopes.
+        // Upload only credentials that do not exist on the remote snapshot. Existing
+        // items were either accepted unchanged or updated with their observed version;
+        // tombstoned IDs are not resurrected by this pass.
         for credential in try SharedCredentialVault.allCredentials() {
             let id = stableItemID(for: credential)
+            guard !seenRemoteIDs.contains(id) else { continue }
             let envelope = try VaultCryptography.seal(credential, clientItemID: id)
-            _ = try await api.saveVaultItem(envelope, accessToken: accessToken)
+            _ = try await api.saveVaultItem(envelope, expectedVersion: nil, accessToken: accessToken)
         }
         return changed
     }
 
-    /// Commit the server tombstone before removing the local copy. If the network
-    /// request fails, the local credential remains available rather than being lost
-    /// while another device can still restore the remote copy.
+    /// Read the current server version before deleting. The If-Match precondition
+    /// prevents a stale device from deleting a newer edit; local deletion happens
+    /// only after the server tombstone is accepted (or already exists).
     static func delete(_ credential: StoredPasswordCredential, api: AuthPlatformAPI, accessToken: String) async throws {
         let id = stableItemID(for: credential)
-        try await api.deleteVaultItem(clientItemID: id, accessToken: accessToken)
+        let remote = try await api.listVaultItems(accessToken: accessToken)
+        if let record = remote.first(where: { $0.clientItemID == id }), !record.isDeleted {
+            try await api.deleteVaultItem(
+                clientItemID: id,
+                expectedVersion: record.version,
+                accessToken: accessToken
+            )
+        }
         try SharedCredentialVault.delete(service: credential.service, username: credential.username)
     }
 

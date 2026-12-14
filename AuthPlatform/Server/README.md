@@ -43,3 +43,18 @@ A stopped or removed Railway PostgreSQL service is not proof that the applicatio
 ## Can PostgreSQL be removed?
 
 Only after an intentional architecture change replaces every database-backed capability with an equivalent durable and secure persistence layer, migrations and tests are rewritten, and the product scope explicitly removes features such as account/session persistence or encrypted vault sync. That is not the architecture currently implemented.
+
+## Versioned encrypted vault API
+
+The versioned `/v2/vault/items` API uses compare-and-swap semantics:
+
+- Create a new item with `expectedVersion: null`.
+- Update an existing item only with the version most recently read from the API.
+- A stale write is rejected with HTTP 409; clients must re-read and resolve the conflict rather than retrying without a version.
+- Delete an existing item with the matching `If-Match` version header. The server records a tombstone and rejects stale deletes.
+- Clients must never resurrect a tombstoned item under the same item ID. An explicitly restored credential should use a new item ID after user confirmation.
+
+The client sends only authenticated AES-GCM envelopes. The server never receives plaintext credentials or the vault master key.
+
+
+When multiple devices edit the same item, clients must submit the last observed version. HTTP 409 signals a concurrent change; clients must re-read and resolve it rather than retrying without a version.
