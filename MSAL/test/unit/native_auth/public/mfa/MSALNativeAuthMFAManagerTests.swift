@@ -832,6 +832,81 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         ))
     }
 
+    func testCredentialPolicy_whenCapabilitiesSupported_shouldCombineNumberMatchingRequirements() throws {
+        // Arrange
+        let phone: [UInt8] = [0x12, 2, 0x10, 1]
+        let matchingPhone: [UInt8] = [0x12, 4, 0x10, 2, 0x28, 2]
+        let cases: [(String, [UInt8], Bool)] = [
+            ("phone only", phone, false),
+            ("phone with availability", [0x12, 6, 0x08, 1, 0x10, 2, 0x38, 2], false),
+            ("companion requires matching", phone + [0x22, 4, 0x28, 2, 0x38, 2], true),
+            ("companion cannot clear phone matching", matchingPhone + [0x22, 2, 0x28, 0], true),
+            ("platform disabled", phone + [0x2A, 2, 0x08, 0], false)
+        ]
+        for (name, bytes, requiresNumberMatching) in cases {
+            let encoded = Data(bytes).base64EncodedString()
+
+            // Act
+            let policy = try MSALNativeAuthMFACredentialPolicy(encoded: encoded)
+
+            // Assert
+            XCTAssertEqual(policy.requiresNumberMatching, requiresNumberMatching, name)
+        }
+    }
+
+    func testCredentialPolicy_whenCapabilitiesUnsupported_shouldRejectPolicy() {
+        // Arrange
+        let phone: [UInt8] = [0x12, 2, 0x10, 1]
+        let cases: [(String, [UInt8])] = [
+            ("missing phone", [0x22, 0]),
+            ("unsupported phone mode", [0x12, 2, 0x10, 3]),
+            ("unsupported phone matching", [0x12, 4, 0x10, 1, 0x28, 1]),
+            ("unsupported phone availability", [0x12, 4, 0x10, 1, 0x38, 3]),
+            ("unsupported companion matching", phone + [0x22, 2, 0x28, 1]),
+            ("unsupported companion availability", phone + [0x22, 2, 0x38, 3]),
+            ("unknown companion capability", phone + [0x22, 2, 0x10, 1]),
+            ("platform enabled", phone + [0x2A, 2, 0x08, 1]),
+            ("unknown platform capability", phone + [0x2A, 2, 0x10, 0])
+        ]
+        for (name, bytes) in cases {
+            assertUnsupportedPolicy(Data(bytes).base64EncodedString(), name)
+        }
+    }
+
+    func testCredentialPolicy_whenProtobufMalformed_shouldRejectPolicy() {
+        // Arrange
+        let phone: [UInt8] = [0x12, 2, 0x10, 1]
+        let overflowingVarint = [UInt8](repeating: 0x80, count: 9) + [0x02]
+        let cases: [(String, [UInt8])] = [
+            ("length exceeds remaining bytes", [0x12, 3, 0x10, 1]),
+            ("duplicate phone", phone + phone),
+            ("duplicate mode", [0x12, 4, 0x10, 1, 0x10, 2]),
+            ("unknown message", phone + [0x32, 0]),
+            ("unknown phone field", [0x12, 4, 0x10, 1, 0x48, 0]),
+            ("zero field number", phone + [0, 0]),
+            ("scalar instead of message", phone + [0x20, 0]),
+            ("message instead of scalar", [0x12, 4, 0x10, 1, 0x2A, 0]),
+            ("unsupported wire type", phone + [0x25, 0, 0, 0, 0]),
+            ("truncated tag", phone + [0x80]),
+            ("truncated length", phone + [0x22, 0x80]),
+            ("truncated scalar", [0x12, 4, 0x10, 1, 0x28, 0x80]),
+            ("overflowing scalar", phone + [0x22, 11, 0x28] + overflowingVarint)
+        ]
+        for (name, bytes) in cases {
+            assertUnsupportedPolicy(Data(bytes).base64EncodedString(), name)
+        }
+    }
+
+    private func assertUnsupportedPolicy(_ encoded: String, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        // Act
+        let result = Result { try MSALNativeAuthMFACredentialPolicy(encoded: encoded) }
+
+        // Assert
+        XCTAssertThrowsError(try result.get(), name, file: file, line: line) { error in
+            XCTAssertEqual(error as? Failure, .unsupportedPolicy, name, file: file, line: line)
+        }
+    }
+
     func testAccountRecord_whenDecodingExistingStorage_shouldPreserveIDKeyOnRoundTrip() throws {
         // Arrange
         let legacyRecord: [String: String] = [
@@ -5774,6 +5849,142 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             XCTAssertTrue(error is CancellationError)
         }
         XCTAssertEqual(requests.snapshot, 0)
+    }
+
+    // RFC 4226 Appendix D uses the ASCII test key "12345678901234567890" and the full SHA-1 digest before truncation.
+    private enum ProofFixture {
+        static let base32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        static let counter: UInt64 = 1
+        static let digest = "75A48A19D4CBE100644E8AC1397EEA747A2D33AB"
+    }
+
+    func testValidationProof_whenUsingKnownCounters_shouldReturnFullUppercaseDigest() throws {
+        // Arrange
+        let cases: [(String, UInt64, String)] = [
+            (ProofFixture.base32, 0, "CC93CF18508D94934C64B65D8BA7667FB7CDE4B0"),
+            (ProofFixture.base32.lowercased(), ProofFixture.counter, ProofFixture.digest)
+        ]
+        for (secret, counter, expected) in cases {
+            // Act
+            let proof = try MSALNativeAuthSASProof.validation(secret: secret, counter: counter)
+
+            // Assert
+            XCTAssertEqual(proof, expected, "Counter \(counter)")
+        }
+    }
+
+    func testValidationProof_whenSecretMalformed_shouldRejectBeforeSigning() {
+        // Arrange
+        let cases: [(String, Failure)] = [
+            ("", .missingSecretKey),
+            ("====", .invalidResponse),
+            ("M0", .invalidResponse),
+            ("MY=A", .invalidResponse),
+            ("MZ", .invalidResponse),
+            (String(repeating: "A", count: 1025), .invalidResponse)
+        ]
+        for (secret, expected) in cases {
+            // Act
+            let result = Result { try MSALNativeAuthSASProof.validation(secret: secret, counter: ProofFixture.counter) }
+
+            // Assert
+            XCTAssertThrowsError(try result.get()) { error in
+                XCTAssertEqual(error as? Failure, expected)
+            }
+        }
+    }
+
+    func testLegacyAuthenticationChallenge_whenPending_shouldSendProofInPhoneAppContext() async throws {
+        // Arrange
+        var account = try XCTUnwrap(self.account)
+        account.secret = ProofFixture.base32
+        let session = MSALNativeAuthMFAURLSessionMock()
+        session.state.withValue {
+            $0.statusCode = 200
+            $0.responseBody = legacyChallengeMetadataFixture(account: account, nameElement: "")
+        }
+        let client = MSALNativeAuthSASLegacyClient(mockSession: session)
+
+        // Act
+        _ = try await client.resolveAuthenticationChallenge(
+            guid: "", token: token, account: account, counter: ProofFixture.counter, endpoint: account.endpoint
+        )
+
+        // Assert
+        let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(session.state.snapshot.requests.first?.httpBody))
+        let context = try xml.child("request").child("phoneAppAuthenticationRequest").child("phoneAppContext")
+        XCTAssertEqual(try context.value("oathCode"), ProofFixture.digest)
+    }
+
+    func testLegacyCompleteDeviceTokenChange_whenAccountAccepted_shouldSendAccountProofAndComplete() async throws {
+        // Arrange
+        var account = try XCTUnwrap(self.account)
+        account.secret = ProofFixture.base32
+        let session = MSALNativeAuthMFAURLSessionMock()
+        session.state.withValue {
+            $0.statusCode = 200
+            $0.responseBody = tokenChangeResponse(result: "1", validation: """
+            <phoneAppDetailId>\(account.phoneAppDetailId)</phoneAppDetailId><validationResult>Success</validationResult>
+            """)
+        }
+        let client = MSALNativeAuthSASLegacyClient(mockSession: session)
+
+        // Act
+        try await client.completeDeviceTokenChange(
+            account: account, token: token, counter: ProofFixture.counter, endpoint: account.endpoint
+        )
+
+        // Assert
+        let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(session.state.snapshot.requests.first?.httpBody))
+        let request = try xml.child("request").child("phoneAppCompleteDeviceTokenChangeV2Request")
+        let sentAccount = try request.child("accounts").child("account")
+        XCTAssertEqual(try sentAccount.value("phoneAppDetailId"), account.phoneAppDetailId)
+        XCTAssertEqual(try sentAccount.value("oathCode"), ProofFixture.digest)
+    }
+
+    func testLegacyCompleteDeviceTokenChange_whenRejectedOrMalformed_shouldReportSpecificFailure() async throws {
+        // Arrange
+        var account = try XCTUnwrap(self.account)
+        account.secret = ProofFixture.base32
+        let operation = "CompleteDeviceTokenChange"
+        let rejected = Failure.serviceFailure(operation: operation, code: "AccountRejected")
+        let identifier = "<phoneAppDetailId>\(account.phoneAppDetailId)</phoneAppDetailId>"
+        let success = "<validationResult>Success</validationResult>"
+        let cases: [(name: String, result: String, validation: String?, expected: Failure)] = [
+            ("service rejection", "2", identifier + success, .serviceFailure(operation: operation, code: "2")),
+            ("invalid result", "bad", identifier + success, .invalidResponse),
+            ("rejected account", "1", identifier + "<validationResult>Failed</validationResult>", rejected),
+            ("other account", "1", "<phoneAppDetailId>other</phoneAppDetailId>" + success, rejected),
+            ("missing results", "1", nil, .invalidResponse),
+            ("missing identifier", "1", success, .invalidResponse),
+            ("missing validation", "1", identifier, .invalidResponse),
+            ("duplicate validation", "1", identifier + success + success, .invalidResponse)
+        ]
+        for (name, result, validation, expected) in cases {
+            let response = tokenChangeResponse(result: result, validation: validation)
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
+
+            // Act
+            let error = await captureMFAOperationError { [account, token] in
+                try await client.completeDeviceTokenChange(
+                    account: account, token: token, counter: ProofFixture.counter, endpoint: account.endpoint
+                )
+            }
+
+            // Assert
+            XCTAssertEqual(error as? Failure, expected, name)
+        }
+    }
+
+    private func tokenChangeResponse(result: String, validation: String?) -> Data {
+        let results = validation.map {
+            "<accountValidationResults><accountValidationResult>\($0)</accountValidationResult></accountValidationResults>"
+        } ?? ""
+        return Data("""
+        <pfpMessage><response><status disposition="success"/><phoneAppCompleteDeviceTokenChangeV2Response>
+        <deviceTokenChangeResult>\(result)</deviceTokenChangeResult>\(results)
+        </phoneAppCompleteDeviceTokenChangeV2Response></response></pfpMessage>
+        """.utf8)
     }
 
     func testLegacyPendingTokenProjection_whenGlobalTokenPresent_shouldUseGlobalPairOnWireWithoutChangingAccount() async throws {
