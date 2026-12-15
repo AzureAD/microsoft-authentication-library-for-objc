@@ -91,7 +91,7 @@
       <div id="session-status" class="status" role="status" aria-live="polite">Session ready.</div>
       <section class="device-security" aria-labelledby="device-heading">
         <h3 id="device-heading">Trusted devices</h3>
-        <p class="hint">Before binding, verify a registered passkey with Face ID, Touch ID, or your device authenticator. No passkey yet? Add one above and then return here. Authenticated API requests require fresh signatures from this browser-held device key. Some Safari privacy modes block persistent key storage; in that case the binding lasts only for this page session.</p>
+        <p class="hint">Before binding, verify a registered passkey with Face ID, Touch ID, or your device authenticator. No passkey yet? Add one above and then return here. Authenticated API requests require fresh signatures from this browser-held device key. Some browser privacy modes block persistent key storage; in that case the binding lasts only for this page session.</p>
         <button id="device-bind" type="button">Bind this device</button>
         <button id="device-refresh" class="secondary" type="button">Refresh device list</button>
         <div id="device-list" class="device-list" aria-live="polite"></div>
@@ -167,7 +167,7 @@
       <p class="hint">Use your deployed HTTPS API origin. The API must allow this exact website origin through CORS.</p>
       <button id="save-api" class="secondary" type="button">Use this API URL</button>
     </details>
-    <footer><span>AuthPlatform Safari Web App</span><span>HTTPS · WebAuthn</span></footer>
+    <footer><span>AuthPlatform Web App</span><span>HTTPS · WebAuthn</span></footer>
   </main>
   <script src="./workos.bundle.js" defer></script>
   <script src="./msal.bundle.js" defer></script>

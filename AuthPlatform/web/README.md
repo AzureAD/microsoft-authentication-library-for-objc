@@ -1,12 +1,12 @@
-# AuthPlatform iPhone Web App (PWA)
+# AuthPlatform Cross-Browser Web App (PWA)
 
-This is an installable development client for iPhone Safari. It does not require Xcode, a Mac, Apple signing, TestFlight, or paid Apple Developer enrollment.
+This is an installable, responsive Progressive Web App for modern Chromium and WebKit browsers, including Google Chrome, Microsoft Edge, and Apple Safari on desktop and mobile. Chrome on iOS uses Apple's WebKit engine. The web app does not require Xcode, a Mac, Apple signing, TestFlight, or paid Apple Developer enrollment.
 
 ## Implemented UI and flows
 
 - Responsive sign-in and account-registration screens.
 - Forgot-password request, password-reset form, and email-verification form.
-- Safari WebAuthn passkey sign-in and authenticated passkey enrollment.
+- Cross-browser WebAuthn passkey sign-in and authenticated passkey enrollment where supported by the browser, platform authenticator, and HTTPS origin.
 - WorkOS AuthKit browser sign-in using the official `@workos-inc/authkit-js` SDK, authorization-code + PKCE, a public client ID returned by the API capabilities endpoint, and server-side access-token verification/exchange.
 - Authenticated profile retrieval, access-token refresh with refresh-token rotation, and server-side logout/revocation.
 - Encrypted password vault with create, restore, list, reveal, edit, delete, and refresh. WebCrypto uses AES-256-GCM and HKDF with the same associated data and recovery-package format as the native iOS vault. The master `CryptoKey` is stored non-extractably in IndexedDB; plaintext credentials are never sent to the API. Save the one-time recovery code and package when creating the vault. If those are lost, the vault remains available only on the browser that still has its IndexedDB key.
@@ -18,7 +18,7 @@ This is an installable development client for iPhone Safari. It does not require
 
 ## Microsoft Entra ID and Microsoft Authenticator MFA
 
-The Safari PWA uses `@azure/msal-browser` with authorization-code + PKCE and the public Entra SPA client ID. The API validates the returned Microsoft ID token signature, issuer, audience, nonce, expiry, subject, and tenant ID before creating an AuthPlatform session. The SPA client secret is never shipped to the browser. The tenant defaults to `organizations` for work/school accounts. A separate server-side OIDC callback remains available for clients configured with the confidential Web platform.
+The browser PWA uses `@azure/msal-browser` with authorization-code + PKCE and the public Entra SPA client ID. The API validates the returned Microsoft ID token signature, issuer, audience, nonce, expiry, subject, and tenant ID before creating an AuthPlatform session. The SPA client secret is never shipped to the browser. The tenant defaults to `organizations` for work/school accounts. A separate server-side OIDC callback remains available for clients configured with the confidential Web platform.
 
 Register this exact redirect URI in the Microsoft Entra app registration while the current Render API hostname is in use:
 
@@ -69,23 +69,23 @@ For WorkOS browser sign-in, register `https://authplatform-web.onrender.com` as 
 
 ## iPhone installation
 
-1. Open `https://authplatform-web.onrender.com/` in Safari.
+1. Open `https://authplatform-web.onrender.com/` in Chrome or Safari.
 2. Tap **Share → Add to Home Screen**.
 3. Enable **Open as Web App** if offered, then tap **Add**.
 4. Launch AuthPlatform from the Home Screen.
 
 ## Current scope and validation
 
-This PWA implements email/password, account recovery, email verification, WebAuthn passkey enrollment/sign-in, Microsoft/OpenAI OIDC browser sign-in, WorkOS AuthKit browser sign-in (when configured), profile refresh, refresh-token rotation, server-side logout, encrypted vault CRUD, and device binding. Browser vault recovery packages are compatible with the native iOS vault format, allowing the same master key to be restored on both platforms. Native Keychain and Credential Provider management remain iOS-only; the browser uses Safari Password AutoFill and passkeys instead. The browser vault key is protected by non-extractable WebCrypto key storage in IndexedDB, not by the native Keychain access group.
+This PWA implements email/password, account recovery, email verification, WebAuthn passkey enrollment/sign-in, Microsoft/OpenAI OIDC browser sign-in, WorkOS AuthKit browser sign-in (when configured), profile refresh, refresh-token rotation, server-side logout, encrypted vault CRUD, and device binding. Browser vault recovery packages are compatible with the native iOS vault format, allowing the same master key to be restored on both platforms. Native Keychain and Credential Provider management remain iOS-only; the browser uses its native password manager and passkeys instead. The browser vault key is protected by non-extractable WebCrypto key storage in IndexedDB, not by the native Keychain access group. Chrome, Edge, and Safari use their own browser-profile storage; vault keys and passkeys are not automatically shared between different browser profiles.
 
-Passkeys require HTTPS, a correctly configured relying-party ID and origin, and a supported Safari/iOS version. Test enrollment and sign-in on a physical iPhone with the intended iCloud Keychain/passkey settings. A successful simulator build does not validate WebAuthn or iCloud Keychain behavior.
+Passkeys require HTTPS, a correctly configured relying-party ID and origin, and a a supported browser/platform-authenticator combination. Test enrollment and sign-in on a physical iPhone with the intended iCloud Keychain/passkey settings. A successful simulator build does not validate WebAuthn or iCloud Keychain behavior.
 
 Never enter production credentials into an unverified development deployment.
 
 
 ### Microsoft MSAL Browser SPA
 
-The Safari PWA now includes `@azure/msal-browser` and uses its authorization-code flow with PKCE. Configure `MICROSOFT_SPA_CLIENT_ID` to the public client ID of the Entra application and `MICROSOFT_SPA_REDIRECT_URI` to the exact HTTPS PWA origin registered under the **Single-page application (SPA)** platform (currently `https://authplatform-web.onrender.com/`). The server validates the returned ID token signature against Microsoft JWKS and checks audience, tenant-specific issuer, expiry, subject and the one-time nonce/state transaction before issuing an AuthPlatform session. No client secret is shipped to the browser; MSAL's cache is memory-only.
+The cross-browser PWA now includes `@azure/msal-browser` and uses its authorization-code flow with PKCE. Configure `MICROSOFT_SPA_CLIENT_ID` to the public client ID of the Entra application and `MICROSOFT_SPA_REDIRECT_URI` to the exact HTTPS PWA origin registered under the **Single-page application (SPA)** platform (currently `https://authplatform-web.onrender.com/`). The server validates the returned ID token signature against Microsoft JWKS and checks audience, tenant-specific issuer, expiry, subject and the one-time nonce/state transaction before issuing an AuthPlatform session. No client secret is shipped to the browser; MSAL uses tab-scoped session storage for redirect state and clears its temporary cache after the AuthPlatform session exchange.
 
 The same Entra app registration can contain both redirect platform entries: the server-side **Web** callback at `https://authplatform-api.onrender.com/v1/oidc/microsoft/callback` and the SPA callback above. Keep `MICROSOFT_CLIENT_SECRET` server-only. Add the SPA redirect URI exactly in Entra before enabling the client ID.
 
@@ -96,7 +96,7 @@ MFA is enforced by Microsoft Entra Conditional Access, not by `prompt=select_acc
 
 ## OAuth 2.0 Device Authorization Grant (CLI / second device)
 
-AuthPlatform implements the RFC 8628 device authorization grant for headless CLI clients. A CLI starts a device authorization request, displays the returned short user code and verification URL, and polls the token endpoint. The user opens the URL on an already signed-in AuthPlatform Safari session, enters the user code, and explicitly approves or denies the request. Only the CLI's original device code can exchange a successful approval for an AuthPlatform access/refresh-token pair.
+AuthPlatform implements the RFC 8628 device authorization grant for headless CLI clients. A CLI starts a device authorization request, displays the returned short user code and verification URL, and polls the token endpoint. The user opens the URL on an already signed-in AuthPlatform browser session, enters the user code, and explicitly approves or denies the request. Only the CLI's original device code can exchange a successful approval for an AuthPlatform access/refresh-token pair.
 
 The CLI client ID defaults to `authplatform-cli`; configure `AUTH_DEVICE_CLIENT_ID` to a different registered identifier if needed. Configure `AUTH_DEVICE_VERIFICATION_URI` to the public HTTPS AuthPlatform PWA URL. No client secret is embedded in the CLI.
 
@@ -111,9 +111,9 @@ curl -sS -X POST "$AUTHPLATFORM_API/oauth/device/code" \
 
 The response contains `device_code` (keep private), `user_code` (display to the user), `verification_uri`, `verification_uri_complete`, `expires_in`, and `interval`. The device code is stored only as a SHA-256 digest on the server. Never log or share the device code.
 
-### Approve on iPhone Safari
+### Approve in Chrome or Safari
 
-1. Open the returned `verification_uri` on the iPhone.
+1. Open the returned `verification_uri` in your preferred browser.
 2. Sign in with **Continue with Microsoft** or another enabled AuthPlatform identity method. Microsoft Authenticator number matching/TOTP is handled by Microsoft Entra Conditional Access and its authentication-method policy.
 3. In the signed-in session, enter the CLI's `user_code` and choose **Approve this device**. Choose **Deny request** if you did not initiate it.
 

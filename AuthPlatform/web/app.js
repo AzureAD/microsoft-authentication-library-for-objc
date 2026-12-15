@@ -231,7 +231,7 @@
 
   async function verifyPasskeyForDeviceBinding() {
     if (!window.PublicKeyCredential || !navigator.credentials) {
-      throw new Error("Passkey verification requires Safari on a supported HTTPS device.");
+      throw new Error("Passkey verification requires a supported browser on a secure HTTPS origin.");
     }
     const options = await authenticatedRequest("/v1/devices/binding/passkey/options",{method:"POST",body:"{}"});
     const credential = await navigator.credentials.get({publicKey:requestOptions(options.publicKey)});
@@ -255,7 +255,7 @@
       const publicBytes = await crypto.subtle.exportKey("raw",pair.publicKey);
       record = {
         deviceID:crypto.randomUUID().replace(/-/g,""),
-        deviceName:(/iPhone|iPad|Macintosh|Android|Windows|Linux/.exec(navigator.userAgent)?.[0] || "Safari device") + " · AuthPlatform",
+        deviceName:(/iPhone|iPad|Macintosh|Android|Windows|Linux/.exec(navigator.userAgent)?.[0] || "Web browser") + " · AuthPlatform",
         privateKey:pair.privateKey,
         publicKey:base64URLFromBuffer(publicBytes)
       };
@@ -579,7 +579,7 @@
   function startOIDC(provider) {
     const popup = window.open(endpoint("/v1/oidc/" + provider + "/start"), "authplatform-" + provider, "popup,width=520,height=700");
     if (!popup) {
-      show("Safari blocked the sign-in window. Allow pop-ups for this site and try again.", "error");
+      show("Your browser blocked the sign-in window. Allow pop-ups for this site and try again.", "error");
       return;
     }
     oidcPopup = popup;
@@ -664,7 +664,7 @@
     finally{$("passkey-register").disabled=false;}
   });
   $("passkey-sign-in").addEventListener("click",async()=>{
-    if(!window.PublicKeyCredential || !navigator.credentials){show("Passkeys require Safari on a supported device and a secure HTTPS origin.","error");return;}
+    if(!window.PublicKeyCredential || !navigator.credentials){show("Passkeys require a supported browser and a secure HTTPS origin.","error");return;}
     const email=$("email").value.trim();
     if(!email){show("Enter your email address first so AuthPlatform can find your registered passkeys.","error");$("email").focus();return;}
     $("passkey-sign-in").disabled=true;show("Looking up your passkey…");
@@ -684,7 +684,7 @@
       const binding=await enrollThisDevice();
       show(binding.keyPersisted
         ? "Device bound: "+binding.deviceName+". Future authenticated requests require a signature from this device key."
-        : "Device bound for this page session. Safari blocked secure key persistence, so sign in and bind again after closing this page.",
+        : "Device bound for this page session. Your browser blocked secure key persistence, so sign in and bind again after closing this page.",
         "success");
       await loadProfile();
       await loadDevices();

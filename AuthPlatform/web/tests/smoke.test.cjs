@@ -61,7 +61,7 @@ test("device-bound sessions sign authenticated requests and support enrollment/r
   assert.ok(js.includes("X-AuthPlatform-Device-Signature"));
   assert.ok(js.includes("crypto.subtle.sign"));
   assert.ok(js.includes('generateKey({name:"ECDSA",namedCurve:"P-256"},false,["sign","verify"])'),
-    "the Safari private key must be generated non-extractable");
+    "the browser private key must be generated non-extractable");
   assert.ok(js.includes("verifyPasskeyForDeviceBinding"));
   assert.ok(js.includes("ephemeralDeviceRecord"));
   assert.ok(js.includes('DataCloneError'));
@@ -187,4 +187,23 @@ test("device authorization approval is exposed only inside the authenticated ses
   assert.ok(routes.includes('authorization.status = "consumed"'));
   assert.ok(migration.includes('unique(on: "device_code_hash")'));
   assert.ok(migration.includes('unique(on: "user_code")'));
+});
+
+
+test("web app advertises cross-browser support without Safari-only runtime requirements", () => {
+  const html = read("index.html");
+  const js = read("app.js");
+  const readme = read("README.md");
+  const manifest = JSON.parse(read("manifest.json"));
+  assert.ok(html.includes('rel="manifest"'));
+  assert.ok(html.includes('name="apple-mobile-web-app-capable"'), "Apple install metadata remains an optional iOS enhancement");
+  assert.ok(readme.includes("Google Chrome"));
+  assert.ok(readme.includes("Microsoft Edge"));
+  assert.ok(readme.includes("Apple Safari"));
+  assert.ok(!/Safari-only|requires Safari|Safari device|Safari blocked/i.test(js));
+  assert.ok(!html.includes("AuthPlatform Safari Web App"));
+  assert.ok(manifest.display === "standalone");
+  assert.ok(manifest.start_url && manifest.scope);
+  assert.ok(js.includes("window.PublicKeyCredential") && js.includes("navigator.credentials"));
+  assert.ok(js.includes("crypto?.subtle"));
 });
