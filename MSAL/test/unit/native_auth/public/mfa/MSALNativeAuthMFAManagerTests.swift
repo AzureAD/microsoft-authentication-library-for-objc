@@ -133,6 +133,65 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(sas).state.snapshot.calls.isEmpty)
     }
 
+    func testNotificationEndpoint_whenTrusted_shouldNormalizeHostsAndPreserveServiceURLs() throws {
+        // Arrange
+        let legacy = "https://sas.phonefactor.net/pad"
+        let government = "https://sas.microsoft.us:443/pad"
+        let china = "https://sas.microsoft.cn/mac/MobileAppCommunicator.svc/"
+        let communicator = "https://mobileappcommunicator.auth.microsoft.com/mac/MobileAppCommunicator.svc"
+        let routed = communicator + "?su=test&ignored=value"
+        let cases = [
+            ("sas.phonefactor.net", legacy),
+            ("https://sas.phonefactor.net", legacy),
+            (legacy, legacy),
+            (government, government),
+            (china, china),
+            (communicator, communicator),
+            (routed, routed)
+        ]
+
+        for (input, expected) in cases {
+            // Act
+            let endpoint = try MSALNativeAuthMFASASEndpoint.notification(input)
+
+            // Assert
+            XCTAssertEqual(endpoint.absoluteString, expected, input)
+        }
+    }
+
+    func testNotificationEndpoint_whenAuthorityPathOrQueryIsInvalid_shouldReject() {
+        // Arrange
+        let host = "sas.microsoft.com"
+        let service = "https://\(host)"
+        let communicator = service + "/mac/MobileAppCommunicator.svc"
+        let invalidURLs = [
+            "http://\(host)/pad",
+            "\(service):8443/pad",
+            "https://user:password@\(host)/pad",
+            "\(service)/pad#fragment",
+            "https://%73as.microsoft.com/pad",
+            "https://sas.microsoft.com.example.invalid/pad",
+            "\(service)/other",
+            "\(service)/pad?su=test",
+            "https://sas.phonefactor.net/mac/MobileAppCommunicator.svc",
+            "\(communicator)/other",
+            "\(communicator)?su=a&su=b",
+            "\(communicator)?unsupported=test",
+            "\(communicator)?su=",
+            "\(communicator)?ignored=%0A"
+        ]
+
+        for input in invalidURLs {
+            // Act
+            let result = Result { try MSALNativeAuthMFASASEndpoint.notification(input) }
+
+            // Assert
+            XCTAssertThrowsError(try result.get(), input) { error in
+                XCTAssertEqual(error as? Failure, .untrustedEndpoint, input)
+            }
+        }
+    }
+
     func testNotification_whenTopLevelTypePresent_shouldNotUseWrappedPayload() throws {
         // Arrange
         let wrapped = enhancedPushFields()
@@ -2803,10 +2862,12 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         var second = account
         second.phoneAppDetailId = "registration-two"
         storage.state.withValue { $0.stored.accounts.append(second) }
-        let expired = Failure.expiredAuthenticationChallenge
         let unsupported = try makeChallenge(policySupported: false)
-        let outcomes: [Result<MSALNativeAuthSASAuthenticationResult, Error>] = [.failure(expired), .success(unsupported)]
-        for outcome in outcomes {
+        let outcomes: [(Result<MSALNativeAuthSASAuthenticationResult, Error>, Failure)] = [
+            (.failure(Failure.expiredAuthenticationChallenge), .expiredAuthenticationChallenge),
+            (.success(unsupported), .unsupportedPolicy)
+        ]
+        for (outcome, expectedReason) in outcomes {
             sas.state.withValue {
                 $0.calls = []
                 $0.discoveries = [.success(pending), .failure(Failure.transportFailure)]
@@ -2827,7 +2888,9 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             let pushError = await captureMFAOperationError { try await sut.handlePushNotification(payload: sas.notificationPayload()) }
 
             // Assert
-            XCTAssertNotNil(pushError, "Polling suppression must not change push handling")
+            let failure = try XCTUnwrap(pushError as? MSALNativeAuthMFAError)
+            XCTAssertEqual(failure.reason, expectedReason)
+            XCTAssertEqual(failure.isInvalidChallenge, expectedReason == .expiredAuthenticationChallenge)
         }
     }
 
@@ -5432,8 +5495,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     private func legacyValidation(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASValidationNotification {
-        let parsed = try XCTUnwrap(MSALNativeAuthSASNotification.parse(payload))
-        guard case .validation(let notification) = parsed else {
+        let parsed = try MSALNativeAuthSASNotification.parse(payload)
+        guard case .validation(let notification) = try XCTUnwrap(parsed) else {
             throw Failure.unexpectedNotification
         }
         return notification

@@ -71,7 +71,7 @@ internal enum MSALNativeAuthMFASASEndpoint {
               !value.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains($0) }),
               let parts = URLComponents(string: value),
               parts.url?.absoluteString == value,
-              let host = parts.host, !host.contains("%"),
+              let hostRange = parts.rangeOfHost, !value[hostRange].contains("%"),
               [padPath, communicatorPath, communicatorPath + "/"].contains(parts.percentEncodedPath) else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }

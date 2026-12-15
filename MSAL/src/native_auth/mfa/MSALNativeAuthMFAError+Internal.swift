@@ -203,7 +203,7 @@ internal extension MSALNativeAuthMFAError {
         case .httpFailure(let status):
             type = .generalError
             message = "The MFA service returned HTTP \(status). A submitted operation may already have completed."
-        case .serviceFailure, .expiredAuthenticationChallenge:
+        case .serviceFailure:
             type = .generalError
             message = "The MFA service reported a failure. A submitted operation may already have completed."
         case .enrollmentRejected:
@@ -242,7 +242,7 @@ internal extension MSALNativeAuthMFAError {
         case .invalidSession:
             type = .generalError
             message = "The session is invalid or already submitted. Do not reuse it."
-        case .completedSession:
+        case .completedSession, .expiredAuthenticationChallenge:
             type = .invalidChallenge
             message = "The challenge is expired or completed, or a decision is already being submitted."
         case .unsupportedPolicy:
