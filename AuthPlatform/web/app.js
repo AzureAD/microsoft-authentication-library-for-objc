@@ -610,8 +610,9 @@
     }
   }
   async function completeMicrosoftRedirect(clientID) {
+    let client;
     try {
-      const client = window.AuthPlatformMSAL.createClient({
+      client = window.AuthPlatformMSAL.createClient({
         clientId: clientID,
         authority:"https://login.microsoftonline.com/organizations",
         redirectUri:location.origin + location.pathname,
@@ -629,6 +630,12 @@
       history.replaceState(null, "", location.pathname);
     } catch (error) {
       show("Microsoft sign-in could not be completed: " + error.message, "error");
+    } finally {
+      // The backend now owns the verified AuthPlatform session. Do not retain
+      // Microsoft ID/access tokens in the tab cache after redirect processing.
+      if (client) {
+        try { await client.clearCache(); } catch {}
+      }
     }
   }
   $("microsoft-sign-in").addEventListener("click", () => {
