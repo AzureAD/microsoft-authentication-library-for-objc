@@ -355,7 +355,8 @@
         MSIDTokenResult *tokenResult = [self ciamDPoPTokenResult];
         if ([invalidField isEqualToString:@"missing-token"])
         {
-            tokenResult.accessToken = nil;
+            MSIDAccessToken *missingAccessToken = nil;
+            tokenResult.accessToken = missingAccessToken;
         }
         else if ([invalidField isEqualToString:@"blank-token"])
         {
