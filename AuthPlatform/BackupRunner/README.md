@@ -77,7 +77,7 @@ authenticated. `/health` is a liveness check, not an integration check.
 
 `GET /source-counts` requires the same `Authorization: Bearer <BACKUP_TRIGGER_TOKEN>`
 header as the backup trigger. It returns exact aggregate row counts and existence flags
-for the fixed 11-table application allowlist used by the isolated restore validation.
+for the fixed 14-table application allowlist, including trusted-device binding tables used by the isolated restore validation.
 It does not accept SQL, schema names, or table names from the request and never returns
 records or credentials. The query runs with PostgreSQL's read-only transaction setting
 and a 15-second statement timeout. Failures return a generic error without database

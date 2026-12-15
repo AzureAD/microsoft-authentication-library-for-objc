@@ -14,6 +14,8 @@ This is an installable development client for iPhone Safari. It does not require
 - Service worker caches only static application-shell assets. API requests are never cached or intercepted.
 - API origin defaults to `https://authplatform-api.onrender.com` and can be changed in Connection settings for development.
 
+## Render deployment
+
 ## Microsoft Entra ID and Microsoft Authenticator MFA
 
 The Safari PWA uses `@azure/msal-browser` with authorization-code + PKCE and the public Entra SPA client ID. The API validates the returned Microsoft ID token signature, issuer, audience, nonce, expiry, subject, and tenant ID before creating an AuthPlatform session. The SPA client secret is never shipped to the browser. The tenant defaults to `organizations` for work/school accounts. A separate server-side OIDC callback remains available for clients configured with the confidential Web platform.
@@ -28,26 +30,30 @@ Configure these server-only values in the API environment: `MICROSOFT_CLIENT_ID`
 
 Microsoft Authenticator approval is enforced by the organization's Microsoft Entra Conditional Access policy, not by the `prompt=select_account` browser parameter. Configure a Conditional Access policy for this enterprise application that requires multifactor authentication, and ensure users have registered Microsoft Authenticator. The account-selection prompt is only a UX choice and is not proof of MFA.
 
-## Publish with GitHub Pages
+## Optional GitHub Pages
 
-1. Open repository **Settings → Pages**.
-2. Under Build and deployment, select **GitHub Actions** as the source.
-3. Review and merge this branch into the intended deployment branch. The separate workflow `.github/workflows/authplatform-web-pwa.yml` publishes `AuthPlatform/web`.
-4. The expected URL is `https://dabelstech-creator.github.io/microsoft-authentication-library-for-objc/`.
+The canonical web deployment is the Render Static Site `authplatform-web`:
 
-The Pages workflow is separate from `.github/workflows/authplatform-ios.yml`; it does not replace or modify the iOS simulator build.
+- URL: `https://authplatform-web.onrender.com/`
+- Repository: `dabelstech-creator/microsoft-authentication-library-for-objc`
+- Branch: `feature/secure-auth-platform-vapor`
+- Build command: `npm ci --prefix AuthPlatform/web && npm run build --prefix AuthPlatform/web`
+- Publish directory: `AuthPlatform/web`
+- API: `https://authplatform-api.onrender.com`
+
+The static site auto-deploys on commits to the configured branch. The optional GitHub Pages workflow remains separate from `.github/workflows/authplatform-ios.yml` and does not replace or modify the iOS simulator build.
 
 ## Backend environment configuration
 
-After deploying the reviewed backend changes to a test/staging API, configure:
+The production Render API is configured for the canonical Render site with:
 
 ```text
-AUTH_WEB_ORIGIN=https://dabelstech-creator.github.io
-AUTH_WEB_APP_URL=https://dabelstech-creator.github.io/microsoft-authentication-library-for-objc/
-AUTH_PUBLIC_URL=https://YOUR_AUTHPLATFORM_API_HOST
-WEBAUTHN_RP_ID=dabelstech-creator.github.io
+AUTH_WEB_ORIGIN=https://authplatform-web.onrender.com
+AUTH_WEB_APP_URL=https://authplatform-web.onrender.com/
+AUTH_PUBLIC_URL=https://authplatform-api.onrender.com
+WEBAUTHN_RP_ID=authplatform-web.onrender.com
 WEBAUTHN_RP_NAME=Moredesa AuthPlatform
-WEBAUTHN_ORIGIN=https://dabelstech-creator.github.io
+WEBAUTHN_ORIGIN=https://authplatform-web.onrender.com
 ```
 
 - `AUTH_WEB_ORIGIN` is the exact browser origin for CORS; do not include the repository path.
@@ -57,13 +63,13 @@ WEBAUTHN_ORIGIN=https://dabelstech-creator.github.io
 - The web vault requires IndexedDB structured-clone support for non-extractable WebCrypto `CryptoKey` objects. If the browser cannot persist the key, vault setup fails closed rather than saving credentials that would become undecryptable after reload.
 - A custom domain is preferable for a long-lived passkey relying-party ID. Changing the RP ID later can make existing passkeys unavailable to the new origin.
 
-The Vapor CORS middleware is opt-in and allows only the configured exact HTTPS origin, GET/POST/OPTIONS/DELETE, and the required request headers. Credentialed CORS and wildcard origins are disabled. No production environment values are changed by this PR.
+The Vapor CORS middleware allows only the configured exact HTTPS origin, GET/POST/OPTIONS/DELETE, and the required request headers. Credentialed CORS and wildcard origins are disabled. The production API is configured for the Render origin above.
 
-For WorkOS browser sign-in, register the exact deployed PWA origin as an allowed Redirect URI and Sign-out URI in the WorkOS application. The API must have both `WORKOS_CLIENT_ID` and the server-only `WORKOS_API_KEY` configured. The public client ID is returned by `/v1/auth/capabilities`; the API key is never returned. The current production API has not yet advertised WorkOS in its capabilities response, so this branch's WorkOS button will remain hidden until the reviewed backend deployment and server-side WorkOS configuration are active.
+For WorkOS browser sign-in, register `https://authplatform-web.onrender.com` as an allowed Redirect URI and Sign-out URI in the WorkOS application. The API must have both `WORKOS_CLIENT_ID` and the server-only `WORKOS_API_KEY` configured. The API key must never be exposed to the browser. WorkOS is currently not advertised by the production `/v1/auth/capabilities` response, so its button remains hidden until those server-side values and the provider redirect configuration are in place.
 
 ## iPhone installation
 
-1. Open the published HTTPS URL in Safari.
+1. Open `https://authplatform-web.onrender.com/` in Safari.
 2. Tap **Share → Add to Home Screen**.
 3. Enable **Open as Web App** if offered, then tap **Add**.
 4. Launch AuthPlatform from the Home Screen.

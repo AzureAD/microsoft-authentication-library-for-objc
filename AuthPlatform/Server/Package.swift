@@ -24,7 +24,8 @@ let package = Package(
                 .product(name: "SQLKit", package: "sql-kit"),
                 .product(name: "WebAuthn", package: "swift-webauthn"),
                 .product(name: "JWTKit", package: "jwt-kit")
-            ]
+            ],
+            exclude: ["Models/README.md"]
         ),
         .testTarget(
             name: "AppTests",
