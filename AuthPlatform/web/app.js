@@ -736,5 +736,5 @@
   if(params.get("flow")==="reset" && reset){resetToken=reset;view("reset");}
   else if(params.get("flow")==="verify" && params.get("token")){$("verify-token").value=params.get("token");view("verify");}
   checkService();
-  if("serviceWorker" in navigator && location.protocol==="https:") window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
+  if("serviceWorker" in navigator && location.protocol==="https:") window.addEventListener("load",()=>{navigator.serviceWorker.register("./sw.js",{updateViaCache:"none"}).then(registration=>registration.update()).catch(()=>{});});
 })();
