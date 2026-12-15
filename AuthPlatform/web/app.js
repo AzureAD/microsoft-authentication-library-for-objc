@@ -145,8 +145,11 @@
     }
   }
   async function checkService() {
+    // Capabilities is the readiness check needed by this UI. Do not serialize
+    // the first paint behind /health: on a sleeping API instance that probe
+    // can consume the entire cold-start window before the useful request runs.
+    show("Connecting to AuthPlatform…");
     try {
-      await request("/health");
       const capabilities = await request("/v1/auth/capabilities");
       serviceReady = true;
       const methods = capabilities.methods || [];
