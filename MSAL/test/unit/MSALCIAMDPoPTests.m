@@ -45,6 +45,7 @@
 #import "MSIDTestCacheDataSource.h"
 #import "MSIDTestURLSession+MSAL.h"
 #import "MSIDTestURLResponse+MSAL.h"
+#import "MSIDTestURLResponse+Util.h"
 #import "MSIDTestIdTokenUtil.h"
 #import "MSIDTestIdentifiers.h"
 #import "MSIDCIAMOauth2Factory.h"
