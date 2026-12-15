@@ -13,3 +13,4 @@ DerivedData/
 AuthPlatform/web/node_modules/
 AuthPlatform/web/workos.bundle.js
 AuthPlatform/web/msal.bundle.js
+.amplify/

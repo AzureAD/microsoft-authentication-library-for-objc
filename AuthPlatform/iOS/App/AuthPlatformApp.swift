@@ -13,6 +13,7 @@ struct AuthPlatformApp: App {
 
 @MainActor
 private struct AuthenticationDemoView: View {
+    @Environment(\.scenePhase) private var scenePhase
     private enum JSONEncoder {
         static var prettyPrinted: Foundation.JSONEncoder {
             let encoder = Foundation.JSONEncoder()
@@ -29,16 +30,14 @@ private struct AuthenticationDemoView: View {
     @State private var workosSignedIn = false
     @State private var status = "Sign in to your AuthPlatform account."
     @State private var isBusy = false
+    @State private var savedCredentials: [StoredPasswordCredential] = []
+    @State private var credentialsUnlocked = false
     @State private var recoveryCode = ""
     @State private var recoveryPackageJSON = ""
     @State private var recoveryCodeInput = ""
     @State private var showRecoveryImporter = false
     @State private var showRecoveryExporter = false
     @AppStorage("authplatform.vaultRecoveryAcknowledged") private var recoveryAcknowledged = false
-
-    private var savedCredentials: [StoredPasswordCredential] {
-        (try? SharedCredentialVault.allCredentials()) ?? []
-    }
 
     private var service: String {
         Bundle.main.object(forInfoDictionaryKey: "AUTH_CREDENTIAL_SERVICE") as? String ?? "auth.example.com"
@@ -98,25 +97,38 @@ private struct AuthenticationDemoView: View {
 
                 if signedIn {
                     Section("Manage saved credentials") {
-                        if savedCredentials.isEmpty {
-                            Text("No credentials are saved on this iPhone.")
+                        if !credentialsUnlocked {
+                            Text("Saved passwords remain locked until you verify with Face ID, Touch ID, or your device passcode.")
                                 .font(.footnote)
+                            Button("Unlock saved credentials") {
+                                Task { await unlockSavedCredentials() }
+                            }
+                            .disabled(isBusy)
                         } else {
-                            ForEach(savedCredentials) { credential in
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text(credential.username)
-                                        Text(credential.service)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
+                            if savedCredentials.isEmpty {
+                                Text("No credentials are saved on this iPhone.")
+                                    .font(.footnote)
+                            } else {
+                                ForEach(savedCredentials) { credential in
+                                    HStack {
+                                        VStack(alignment: .leading) {
+                                            Text(credential.username)
+                                            Text(credential.service)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Button("Delete", role: .destructive) {
+                                            Task { await deleteSavedCredential(credential) }
+                                        }
+                                        .disabled(isBusy)
                                     }
-                                    Spacer()
-                                    Button("Delete", role: .destructive) {
-                                        Task { await deleteSavedCredential(credential) }
-                                    }
-                                    .disabled(isBusy)
                                 }
                             }
+                            Button("Lock saved credentials", role: .cancel) {
+                                lockSavedCredentials()
+                            }
+                            .disabled(isBusy)
                         }
                     }
                 }
@@ -194,6 +206,11 @@ private struct AuthenticationDemoView: View {
                 }
             }
             .navigationTitle("AuthPlatform")
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background {
+                    lockSavedCredentials()
+                }
+            }
             .fileImporter(isPresented: $showRecoveryImporter, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
                 restoreEncryptedVault(from: result)
             }
@@ -246,6 +263,7 @@ private struct AuthenticationDemoView: View {
         isBusy = true
         defer { isBusy = false }
         do {
+            try await authenticateDeviceOwner(reason: "Confirm deleting a saved sign-in")
             guard let refreshToken = try AuthSessionVault.refreshToken() else {
                 status = "Sign in again before deleting a synchronized credential."
                 return
@@ -255,6 +273,7 @@ private struct AuthenticationDemoView: View {
             try AuthSessionVault.save(refreshToken: refreshed.refreshToken)
             currentAccessToken = refreshed.accessToken
             try await EncryptedVaultService.delete(credential, api: api, accessToken: refreshed.accessToken)
+            savedCredentials.removeAll { $0.id == credential.id }
             status = "Credential deleted locally and a server tombstone was recorded for other devices."
         } catch {
             status = "Credential was not deleted because secure synchronization could not be confirmed: \(error.localizedDescription)"
@@ -265,6 +284,7 @@ private struct AuthenticationDemoView: View {
         isBusy = true
         defer { isBusy = false }
         do {
+            try await authenticateDeviceOwner(reason: "Unlock saved passwords to synchronize your encrypted vault")
             guard let refreshToken = try AuthSessionVault.refreshToken() else {
                 status = "Your session has expired. Sign in again before synchronizing."
                 return
@@ -278,6 +298,8 @@ private struct AuthenticationDemoView: View {
             try AuthSessionVault.save(refreshToken: refreshed.refreshToken)
             currentAccessToken = refreshed.accessToken
             let changed = try await EncryptedVaultService.synchronize(api: api, accessToken: refreshed.accessToken)
+            savedCredentials = try SharedCredentialVault.allCredentials()
+            credentialsUnlocked = true
             status = "Encrypted vault synchronized. \(changed) remote credential changes applied. The server received encrypted envelopes only."
         } catch {
             status = "Encrypted vault synchronization failed: \(error.localizedDescription)"
@@ -343,21 +365,53 @@ private struct AuthenticationDemoView: View {
 
     private func saveCredential() {
         do {
-            _ = try SharedCredentialVault.save(
-                StoredPasswordCredential(service: service, username: username, password: password)
-            )
+            let credential = StoredPasswordCredential(service: service, username: username, password: password)
+            _ = try SharedCredentialVault.save(credential)
+            if credentialsUnlocked {
+                savedCredentials.removeAll { $0.id == credential.id }
+                savedCredentials.append(credential)
+            }
             status = "Saved on this iPhone. The system AutoFill identity index is being refreshed."
         } catch {
             status = "Could not save this credential: \(error.localizedDescription)"
         }
     }
 
+    private func unlockSavedCredentials() async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            try await authenticateDeviceOwner(reason: "Unlock saved AuthPlatform passwords")
+            savedCredentials = try SharedCredentialVault.allCredentials()
+            credentialsUnlocked = true
+            status = savedCredentials.isEmpty
+                ? "No credentials are saved on this iPhone."
+                : "Saved credentials unlocked for this app session."
+        } catch {
+            lockSavedCredentials()
+            status = "Saved credentials remain locked: \(error.localizedDescription)"
+        }
+    }
+
+    private func lockSavedCredentials() {
+        savedCredentials.removeAll(keepingCapacity: false)
+        credentialsUnlocked = false
+    }
+
+    private func authenticateDeviceOwner(reason: String) async throws {
+        let context = LAContext()
+        var policyError: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &policyError) else {
+            throw policyError ?? LAError(.authenticationFailed)
+        }
+        try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+    }
+
     private func unlockCredential() async {
         isBusy = true
         defer { isBusy = false }
         do {
-            let context = LAContext()
-            try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock your saved AuthPlatform sign-in")
+            try await authenticateDeviceOwner(reason: "Unlock your saved AuthPlatform sign-in")
             guard let credential = try SharedCredentialVault.credential(service: service, username: username) else {
                 status = "No saved credential was found for this email and domain."
                 return

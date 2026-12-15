@@ -164,6 +164,7 @@ test("Microsoft MSAL SPA uses PKCE redirect and server-side ID-token validation"
 });
 
 
+
 test("device authorization approval is exposed only inside the authenticated session", () => {
   const html = read("index.html");
   const js = read("app.js");
@@ -182,6 +183,6 @@ test("device authorization approval is exposed only inside the authenticated ses
   assert.ok(routes.includes("expired_token"));
   assert.ok(routes.includes("FOR UPDATE"));
   assert.ok(routes.includes('authorization.status = "consumed"'));
-  assert.ok(migration.includes("unique(on: \"device_code_hash\")"));
-  assert.ok(migration.includes("unique(on: \"user_code\")"));
+  assert.ok(migration.includes('unique(on: "device_code_hash")'));
+  assert.ok(migration.includes('unique(on: "user_code")'));
 });

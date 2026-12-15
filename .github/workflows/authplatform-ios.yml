@@ -48,6 +48,17 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+      - name: Build unsigned generic iPhone device target
+        run: |
+          xcodebuild \
+            -project AuthPlatform/iOS/AuthPlatform.xcodeproj \
+            -scheme AuthPlatform \
+            -destination 'generic/platform=iOS' \
+            -configuration Debug \
+            -derivedDataPath "$RUNNER_TEMP/AuthPlatformDeviceDerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
       - name: Verify Credential Provider source and built bundle metadata
         run: |
           python3 - <<'PY'
@@ -100,5 +111,18 @@ jobs:
             -scheme AuthPlatformTests \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath "$RUNNER_TEMP/AuthPlatformDerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/AuthPlatformTests.xcresult" \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGNING_IDENTITY="-"
+
+      - name: Upload simulator and unsigned device build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuthPlatform-iOS-builds-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/AuthPlatformDerivedData/Build/Products/Debug-iphonesimulator/AuthPlatform.app
+            ${{ runner.temp }}/AuthPlatformDeviceDerivedData/Build/Products/Debug-iphoneos/AuthPlatform.app
+            ${{ runner.temp }}/AuthPlatformTests.xcresult
+          if-no-files-found: warn
+          retention-days: 7

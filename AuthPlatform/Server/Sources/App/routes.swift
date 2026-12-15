@@ -775,6 +775,12 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
             throw Abort(.internalServerError, reason: "MICROSOFT_TENANT_ID is invalid.")
         }
 
+        // Expired browser transactions are no longer usable; prune them before
+        // issuing another challenge so nonce material is not retained indefinitely.
+        try await OIDCLoginTransaction.query(on: request.db)
+            .filter(\.$expiresAt < Date())
+            .delete()
+
         let state = secureToken()
         let nonce = secureToken()
         let transaction = OIDCLoginTransaction()
@@ -855,6 +861,10 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
         let provider = try request.parameters.require("provider").lowercased()
         let configuration = try oidcClientConfiguration(for: provider)
         let discovery = try await loadOIDCDiscovery(configuration, on: request)
+
+        try await OIDCLoginTransaction.query(on: request.db)
+            .filter(\.$expiresAt < Date())
+            .delete()
 
         let state = secureToken()
         let nonce = secureToken()
