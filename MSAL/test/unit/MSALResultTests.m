@@ -50,6 +50,7 @@
 #import "MSALCIAMAuthority.h"
 #import "MSALCIAMOauth2Provider.h"
 #import "MSIDAuthority.h"
+#import "MSALTestConstants.h"
 
 @interface MSALResultPreparingBearerScheme : MSALAuthenticationSchemeBearer
 @property (nonatomic) MSALResultPreparingBearerScheme *preparedScheme;
@@ -323,12 +324,15 @@
 {
     MSIDTokenResult *tokenResult = [self ciamDPoPTokenResult];
     MSALAuthenticationSchemeDPoP *requestScheme = [[MSALAuthenticationSchemeDPoP alloc] initWithRequestConfirmation:@"eyJraWQiOiJLZXktWCJ9" error:nil];
+    MSALCIAMOauth2Provider *provider = [[MSALCIAMOauth2Provider alloc] initWithClientId:UNIT_TEST_CLIENT_ID
+                                                                          tokenCache:nil
+                                                                accountMetadataCache:nil];
     NSError *error = nil;
 
-    MSALResult *result = [[MSALCIAMOauth2Provider new] resultWithTokenResult:tokenResult
-                                                                 authScheme:requestScheme
-                                                                 popManager:nil
-                                                                      error:&error];
+    MSALResult *result = [provider resultWithTokenResult:tokenResult
+                                             authScheme:requestScheme
+                                             popManager:nil
+                                                  error:&error];
 
     XCTAssertNotNil(result);
     XCTAssertNil(error);
@@ -343,6 +347,9 @@
 - (void)testCIAMResult_whenDPoPTokenIsMissingOrHasWrongBinding_shouldRejectProjection
 {
     MSALAuthenticationSchemeDPoP *requestScheme = [[MSALAuthenticationSchemeDPoP alloc] initWithRequestConfirmation:@"eyJraWQiOiJLZXktWCJ9" error:nil];
+    MSALCIAMOauth2Provider *provider = [[MSALCIAMOauth2Provider alloc] initWithClientId:UNIT_TEST_CLIENT_ID
+                                                                          tokenCache:nil
+                                                                accountMetadataCache:nil];
     for (NSString *invalidField in @[@"missing-token", @"blank-token", @"missing-key", @"different-key", @"different-type"])
     {
         MSIDTokenResult *tokenResult = [self ciamDPoPTokenResult];
@@ -368,10 +375,10 @@
         }
         NSError *error = nil;
 
-        MSALResult *result = [[MSALCIAMOauth2Provider new] resultWithTokenResult:tokenResult
-                                                                     authScheme:requestScheme
-                                                                     popManager:nil
-                                                                          error:&error];
+        MSALResult *result = [provider resultWithTokenResult:tokenResult
+                                                 authScheme:requestScheme
+                                                 popManager:nil
+                                                      error:&error];
 
         XCTAssertNil(result, @"%@", invalidField);
         XCTAssertEqualObjects(error.domain, MSIDErrorDomain);
