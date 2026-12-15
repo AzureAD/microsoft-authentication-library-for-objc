@@ -2,7 +2,7 @@
 
 `pullPendingNotifications()` performs one on-demand pass. It returns at most one actionable session and stops after the first positive discovery, even if that discovery's details are suppressed.
 
-The SDK participant includes the concrete legacy SAS client, which owns endpoint resolution. Arrows to SAS show exact wire-operation names; pending-query account projection is local. Keychain storage is implemented, while concrete EEID support is outside this layer. The sequence describes source behavior, not evidence of live-service success.
+SAS arrows describe the intended service operations. The manager uses the injected SAS contract; the default legacy client throws `sasClientUnavailable` without sending requests.
 
 ```mermaid
 sequenceDiagram

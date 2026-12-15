@@ -2,7 +2,7 @@
 
 Call `respond(authSession:action:)` with the exact object returned by [polling](pending-notifications.md) or [push handling](push-notification.md). IDs cannot reconstruct a valid session. The host owns UI and submits the user's explicit action; the manager does not present a prompt.
 
-The SDK participant includes the concrete legacy SAS client; arrows to SAS show exact wire-operation names. Keychain storage is implemented, while concrete EEID support is outside this layer. These sequences describe manager orchestration, not live-service guarantees. There is no public App Lock parameter or verifier in this layer.
+SAS arrows describe the intended service operations. The manager uses the injected SAS contract; the default legacy client throws `sasClientUnavailable` without sending requests.
 
 ```mermaid
 sequenceDiagram

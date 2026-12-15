@@ -31,32 +31,6 @@ internal enum MSALNativeAuthMFASASEndpoint {
     private static let maximumURLBytes = 4096
     private static let padPath = "/pad"
     private static let communicatorPath = "/mac/MobileAppCommunicator.svc"
-    enum Route: MSALNativeAuthMFASASRoute {
-        case activation, phoneApp
-
-        func validate(_ request: URLRequest) throws {
-            guard let url = request.url, request.httpMethod == "POST", request.httpBody != nil else {
-                throw MSALNativeAuthMFAError.Reason.invalidResponse
-            }
-
-            switch self {
-            case .activation:
-                _ = try MSALNativeAuthMFASASEndpoint.validate(url.absoluteString)
-            case .phoneApp:
-                _ = try MSALNativeAuthMFASASEndpoint.phoneApp(url.absoluteString)
-            }
-        }
-
-        func validateSASResponse(_ response: HTTPURLResponse) throws {
-            guard response.statusCode == 200 else {
-                throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: response.statusCode)
-            }
-        }
-    }
-
-    static func validate(_ value: String, allowsLegacyService: Bool = false) throws -> URL {
-        try validate(value, allowsLegacyService: allowsLegacyService, allowsQuery: false)
-    }
 
     private static func validate(_ value: String, allowsLegacyService: Bool, allowsQuery: Bool) throws -> URL {
         let trustedDomains = ["microsoft.com", "microsoft.us", "microsoft.cn"] + (allowsLegacyService ? ["phonefactor.net"] : [])

@@ -90,14 +90,6 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
             )
         }
     }
-
-    func sendSAS(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFAXml {
-        guard let url = URL(string: "https://sas.microsoft.com/pad") else {
-            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
-        }
-        let request = try MSALNativeAuthMFASerializedSASRequestMock(endpoint: url, completion: self)
-        return try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self, isolation: isolation).xml
-    }
 }
 
 final class MSALNativeAuthMFASerializedGraphRequestMock: MSALNativeAuthMFAGraphDeletionRequest {
@@ -112,25 +104,6 @@ final class MSALNativeAuthMFASerializedGraphRequestMock: MSALNativeAuthMFAGraphD
     ) throws {
         self.completion = completion
         try super.init(objectId: objectId, phoneAppDetailId: phoneAppDetailId, correlationId: correlationId, accessToken: accessToken)
-    }
-
-    override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {
-        completion.complete(self, completion: completionBlock)
-    }
-}
-
-private final class MSALNativeAuthMFASerializedSASRequestMock: MSALNativeAuthMFASASRequest {
-    private let completion: MSALNativeAuthMFAHttpCompletionMock
-
-    init(endpoint: URL, completion: MSALNativeAuthMFAHttpCompletionMock) throws {
-        self.completion = completion
-        try super.init(
-            endpoint: endpoint,
-            envelope: MSALNativeAuthMFAXml(name: "request"),
-            headers: [:],
-            route: MSALNativeAuthMFASASEndpoint.Route.phoneApp,
-            correlationId: UUID()
-        )
     }
 
     override func send(_ completionBlock: MSIDHttpRequestDidCompleteBlock!) {
@@ -211,26 +184,6 @@ final class MSALNativeAuthMFAURLSessionManagerMock: MSIDURLSessionManager {
     }
 
     override var session: URLSession { mockSession }
-}
-
-extension MSALNativeAuthSASLegacyClient {
-    init(mockSession: MSALNativeAuthMFAURLSessionMock) {
-        self.init(makeSessionManager: {
-            guard let manager = MSALNativeAuthMFAURLSessionManagerMock(session: mockSession) else {
-                throw MSALNativeAuthMFAError.Reason.transportFailure
-            }
-            return manager
-        })
-    }
-
-    init(respondToRequest: @escaping @Sendable (URLRequest) async throws -> Data) {
-        let session = MSALNativeAuthMFAURLSessionMock()
-        session.state.withValue {
-            $0.statusCode = 200
-            $0.respondToRequest = respondToRequest
-        }
-        self.init(mockSession: session)
-    }
 }
 
 private final class MSALNativeAuthMFAURLSessionDataTaskMock: URLSessionDataTask, @unchecked Sendable {
