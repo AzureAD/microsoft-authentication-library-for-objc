@@ -28,7 +28,7 @@
 import Foundation
 @_implementationOnly import MSAL_Private
 
-internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
+internal class MSALNativeAuthMFAGraphDeletionRequest: MSALNativeAuthMFAHttpRequest {
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
     init(objectId: String, phoneAppDetailId: String, correlationId: UUID, accessToken: String) throws {
@@ -58,17 +58,5 @@ internal class MSALNativeAuthMFAGraphDeletionRequest: MSIDHttpRequest {
             correlationId: correlationId,
             responseSerializer: MSALNativeAuthMFAGraphDeletionSerializer()
         )
-    }
-
-    func submit(isolation: isolated (any Actor)?) async throws {
-        defer { sessionManager.session.finishTasksAndInvalidate() }
-
-        try Task.checkCancellation()
-        let result = await sendAsync(isolation: isolation)
-        let response = try result.mapError(MSALNativeAuthMFAHttpErrorHandler.callbackError).get()
-
-        guard response is Int else {
-            throw Failure.invalidResponse
-        }
     }
 }
