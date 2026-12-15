@@ -384,7 +384,6 @@ static NSString * const MSALCIAMDPoPConfirmation = @"eyJraWQiOiJLZXktWCJ9";
         XCTAssertTrue([MSIDTestURLSession noResponsesLeft]);
         XCTAssertEqual(self.browserRequestCount, 0U);
 
-        [self enqueueResponses:@[[MSIDTestURLResponse oidcResponseForAuthority:MSALCIAMDPoPAuthorityURL]]];
         error = nil;
         XCTAssertNil([self acquireSilentForAccount:self.account forceRefresh:YES error:&error]);
         XCTAssertEqual(error.code, MSALErrorInteractionRequired);
@@ -426,6 +425,42 @@ static NSString * const MSALCIAMDPoPConfirmation = @"eyJraWQiOiJLZXktWCJ9";
         XCTAssertNil([self cachedTokenForScheme:self.nativeScheme]);
         XCTAssertTrue([MSIDTestURLSession noResponsesLeft]);
         XCTAssertEqual(self.browserRequestCount, 0U);
+    }
+}
+
+- (void)testCIAMInteractive_whenCachedRefreshTokenRequiresCallerProof_shouldNotFallBackToBrowser
+{
+    for (NSString *challenge in @[@"use_dpop_nonce", @"invalid_dpop_proof"])
+    {
+        [self resetApplicationAndTransport];
+        [self seedTokenForScheme:[MSIDAuthenticationScheme new] accessToken:@"cached-bearer-token"];
+        MSIDTestURLResponse *response = [self refreshResponseWithJSON:@{
+            @"error": challenge,
+            @"error_description": @"Synthetic unsupported caller-proof requirement."
+        }];
+        [response setResponseURL:response->_requestURL.absoluteString code:400 headerFields:@{@"DPoP-Nonce": @"synthetic-nonce"}];
+        [self enqueueResponses:@[[MSIDTestURLResponse oidcResponseForAuthority:MSALCIAMDPoPAuthorityURL], response]];
+
+        MSALWebviewParameters *webview = [[MSALWebviewParameters alloc] initWithAuthPresentationViewController:[self.class sharedViewControllerStub]];
+        webview.webviewType = MSALWebviewTypeWKWebView;
+        MSALInteractiveTokenParameters *parameters = [[MSALInteractiveTokenParameters alloc] initWithScopes:@[@"scope.one"]
+                                                                                         webviewParameters:webview];
+        parameters.authenticationScheme = self.scheme;
+        parameters.account = self.account;
+        NSError *error = nil;
+
+        MSALResult *result = [self acquireWithBlock:^(MSALCompletionBlock completionBlock)
+        {
+            [self.application acquireTokenWithParameters:parameters completionBlock:completionBlock];
+        } error:&error];
+
+        XCTAssertNil(result);
+        XCTAssertEqualObjects(error.domain, MSALErrorDomain);
+        XCTAssertEqual(error.code, MSALErrorInternal);
+        XCTAssertEqualObjects(error.userInfo[MSALOAuthErrorKey], challenge);
+        XCTAssertEqualObjects(error.userInfo[MSALErrorDescriptionKey], @"Caller-key DPoP token-endpoint proofs are not supported.");
+        XCTAssertEqual(self.browserRequestCount, 0U);
+        XCTAssertTrue([MSIDTestURLSession noResponsesLeft]);
     }
 }
 
