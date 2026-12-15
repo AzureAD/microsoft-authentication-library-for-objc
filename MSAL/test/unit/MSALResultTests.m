@@ -49,6 +49,7 @@
 
 @interface MSALResultPreparingBearerScheme : MSALAuthenticationSchemeBearer
 @property (nonatomic) MSALResultPreparingBearerScheme *preparedScheme;
+@property (nonatomic) NSError *preparationError;
 @end
 
 @implementation MSALResultPreparingBearerScheme
@@ -59,6 +60,15 @@
                               clientAccessToken:(NSString * _Nullable * _Nonnull)clientAccessToken
                                           error:(NSError * _Nullable * _Nullable)error
 {
+    if (self.preparationError)
+    {
+        if (error)
+        {
+            *error = self.preparationError;
+        }
+        return nil;
+    }
+
     *clientAccessToken = accessToken ? [self getClientAccessToken:accessToken popManager:popManager error:error] : @"";
     self.preparedScheme = [self.class new];
     return self.preparedScheme;
@@ -341,6 +351,31 @@
     XCTAssertEqualObjects(result.accessToken, tokenResult.accessToken.accessToken);
     XCTAssertEqualObjects(result.authenticationScheme, MSID_OAUTH2_DPOP);
     XCTAssertEqualObjects(result.authorizationHeader, @"DPoP opaque-dpop-test-value");
+}
+
+- (void)testMSALResultWithTokenResult_whenSchemeRejectsProjection_shouldReturnNilAndPreserveError
+{
+    MSALAADAuthority *authority = [[MSALAADAuthority alloc] initWithURL:[NSURL URLWithString:@"https://login.microsoftonline.com/tenant_id"] error:nil];
+    MSIDTokenResult *tokenResult = [MSIDTokenResult new];
+    tokenResult.rawIdToken = @"eyJhbGciOiJub25lIn0.eyJ0aWQiOiJ0ZW5hbnRfaWQifQ.";
+    tokenResult.accessToken = [MSIDAccessToken new];
+    tokenResult.accessToken.accessToken = @"opaque-test-token";
+    NSError *expectedError = [NSError errorWithDomain:MSIDErrorDomain
+                                               code:MSIDErrorServerInvalidResponse
+                                           userInfo:@{NSLocalizedDescriptionKey: @"Synthetic projection rejection."}];
+    MSALResultPreparingBearerScheme *requestScheme = [MSALResultPreparingBearerScheme new];
+    requestScheme.preparationError = expectedError;
+    NSError *error = nil;
+
+    MSALResult *result = [MSALResult resultWithMSIDTokenResult:tokenResult
+                                                  authority:authority
+                                                 authScheme:requestScheme
+                                                 popManager:nil
+                                                      error:&error];
+
+    XCTAssertNil(result);
+    XCTAssertEqual(error, expectedError);
+    XCTAssertNil(requestScheme.preparedScheme);
 }
 
 - (void)testMSALResultWithTokenResult_whenPopSigningFails_shouldPreserveResultMetadataAndError
