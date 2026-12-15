@@ -26,6 +26,7 @@
 // ------------------------------------------------------------------------------
 
 import Foundation
+@_implementationOnly import MSAL_Private
 
 internal enum MSALNativeAuthMFADeviceToken {
     private static let maximumByteCount = 4096
@@ -37,6 +38,6 @@ internal enum MSALNativeAuthMFADeviceToken {
             throw MSALNativeAuthMFAError.Reason.invalidDeviceToken
         }
         let prefix = environment == .sandbox ? sandboxPrefix : productionPrefix
-        return prefix + data.map { String(format: "%02x", $0) }.joined()
+        return prefix + (data as NSData).msidHexString()
     }
 }

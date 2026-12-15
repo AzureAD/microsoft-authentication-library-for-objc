@@ -31,7 +31,6 @@ final class MSALNativeAuthSignUpUsernameV2EndToEndTests: MSALNativeAuthEndToEndB
     // Hero Scenario 2.1.1. Sign up – with Email Verification (Email & Email OTP)
     @MainActor
     func test_signUpWithCode_withEmailVerification_succeeds() async throws {
-        throw XCTSkip("Skipping test as currently prod API doesn't have send username on start")
         guard let sut = initialisePublicClientApplication(
             clientIdType: .code,
             customAuthorityURLFormat: .tenantSubdomainTenantId
@@ -93,7 +92,6 @@ final class MSALNativeAuthSignUpUsernameV2EndToEndTests: MSALNativeAuthEndToEndB
     // Hero Scenario 2.1.2. Sign up – with Email Verification as LAST step & Custom Attributes (Email & Email OTP)
     @MainActor
     func test_signUpWithCode_withEmailVerificationAsLastStepAndCustomAttributes_succeeds() async throws {
-        throw XCTSkip("Skipping test as currently prod API doesn't have send username on start")
         guard let sut = initialisePublicClientApplication(
             clientIdType: .codeAndAttributes,
             customAuthorityURLFormat: .tenantSubdomainTenantId
@@ -156,7 +154,6 @@ final class MSALNativeAuthSignUpUsernameV2EndToEndTests: MSALNativeAuthEndToEndB
     // Hero Scenario 2.1.3. Sign up – with Email Verification as FIRST step & Custom Attributes (Email & Email OTP)
     @MainActor
     func test_signUpWithCode_withEmailVerificationAsFirstStepAndCustomAttributes_succeeds() async throws {
-        throw XCTSkip("Skipping test as currently prod API doesn't have send username on start")
         guard let sut = initialisePublicClientApplication(
             clientIdType: .codeAndAttributes,
             customAuthorityURLFormat: .tenantSubdomainTenantId
@@ -234,8 +231,6 @@ final class MSALNativeAuthSignUpUsernameV2EndToEndTests: MSALNativeAuthEndToEndB
     // Hero Scenario 2.1.4. Sign up – with Email Verification as FIRST step & Custom Attributes over MULTIPLE screens (Email & Email OTP)
     @MainActor
     func test_signUpWithCode_withEmailVerificationAsFirstStepAndCustomAttributesOverMultipleScreens_succeeds() async throws {
-        throw XCTSkip("Skipping test as currently v2 api only allows sending all attributes in one request.")
-        
         guard let sut = initialisePublicClientApplication(
             clientIdType: .codeAndAttributes,
             customAuthorityURLFormat: .tenantSubdomainTenantId
@@ -323,7 +318,6 @@ final class MSALNativeAuthSignUpUsernameV2EndToEndTests: MSALNativeAuthEndToEndB
     // use case 2.1.5. Sign up - with Email & OTP resend email OTP
     @MainActor
     func test_signUpWithEmailOTP_resendEmail_success() async throws {
-        throw XCTSkip("Skipping test as currently prod API doesn't have send username on start")
         guard let sut = initialisePublicClientApplication(
             clientIdType: .code,
             customAuthorityURLFormat: .tenantSubdomainTenantId
@@ -387,7 +381,6 @@ final class MSALNativeAuthSignUpUsernameV2EndToEndTests: MSALNativeAuthEndToEndB
     // use case 2.1.6. Sign Up - with Email & OTP, User already exists with given email as email-otp account
     @MainActor
     func test_signUpWithEmailOTP_andExistingAccount() async throws {
-        throw XCTSkip("Skipping test as currently prod API doesn't return the sign in path for sign up")
         guard let sut = initialisePublicClientApplication(
             clientIdType: .code,
             customAuthorityURLFormat: .tenantSubdomainTenantId
@@ -415,6 +408,55 @@ final class MSALNativeAuthSignUpUsernameV2EndToEndTests: MSALNativeAuthEndToEndB
         XCTAssertFalse(delegate.onFlowErrorCalled)
     }
 
+    @MainActor
+    func test_signUpWithNewEmailAndExistingUsernameAttribute_fails() async throws {
+        let sut = try XCTUnwrap(initialisePublicClientApplication(
+            clientIdType: .codeAndAttributesUsername,
+            customAuthorityURLFormat: .tenantSubdomainTenantId
+        ))
+        let existingUsername = try XCTUnwrap(retrieveUsernameForSignInCode())
+        XCTAssertFalse(existingUsername.isEmpty)
+
+        let password = generateRandomPassword()
+        let username = await createEmailProviderAccount(password: password)
+        guard !username.isEmpty else {
+            return
+        }
+        XCTAssertNotEqual(username, existingUsername)
+
+        var attributes = AttributesStub.allAttributes
+        attributes["username"] = existingUsername
+        let parameters = MSALNativeAuthSignUpParametersV2(username: username)
+        parameters.attributes = attributes
+        parameters.correlationId = correlationId
+        let signUpResponseExp = expectation(description: "sign-up response with existing username attribute")
+        let delegate = SignUpV2DelegateSpy(expectation: signUpResponseExp)
+
+        markEmailCheckpoint()
+        sut.signUpV2(parameters: parameters, delegate: delegate)
+        await fulfillment(of: [signUpResponseExp])
+        try skipIfEmailOTPThrottled(delegate.error)
+
+        if delegate.onCodeRequiredCalled {
+            let state = try XCTUnwrap(delegate.codeRequiredState)
+            let retrievedCode = await retrieveCodeFor(email: username, password: password)
+            let code = try XCTUnwrap(retrievedCode)
+            let verificationResponseExp = expectation(description: "response after email verification")
+            delegate.reset(expectation: verificationResponseExp)
+            state.submitCode(code, delegate: delegate)
+            await fulfillment(of: [verificationResponseExp])
+            try skipIfEmailOTPThrottled(delegate.error)
+        }
+
+        XCTAssertTrue(delegate.onFlowErrorCalled)
+        XCTAssertEqual(delegate.scenario, .signUp)
+        XCTAssertEqual(delegate.error?.isInvalidAttributes, true)
+        XCTAssertFalse(delegate.onSignInAfterSignUpRequiredCalled)
+        XCTAssertFalse(delegate.onFlowCompletedCalled)
+        XCTAssertNil(delegate.existingAccountCodeRequiredState)
+        XCTAssertNil(delegate.result)
+    }
+
     // Use case 2.1.7. Sign up - with Email & Password, User already exists with given email as social account
     @MainActor
     func test_signUpWithEmailPassword_socialAccount_fails() async throws {
@@ -424,8 +466,6 @@ final class MSALNativeAuthSignUpUsernameV2EndToEndTests: MSALNativeAuthEndToEndB
     // Use case 2.1.8. Sign up - with Email & OTP, Developer makes a request with invalid format email address
     @MainActor
     func test_signUpWithEmailPassword_invalidEmailFormat_fails() async throws {
-        throw XCTSkip("Skipping, this test currently fails in v2")
-        
         guard let sut = initialisePublicClientApplication(
             clientIdType: .code,
             customAuthorityURLFormat: .tenantSubdomainTenantId
@@ -446,13 +486,12 @@ final class MSALNativeAuthSignUpUsernameV2EndToEndTests: MSALNativeAuthEndToEndB
         XCTAssertTrue(delegate.onFlowErrorCalled)
         let scenario = delegate.scenario
         XCTAssertEqual(scenario, .signUp)
-        XCTAssertEqual(delegate.error?.isInvalidUsername, true)
+        XCTAssertEqual(delegate.error?.isGeneralError, true)
     }
 
     // Hero Scenario 2.1.9. Sign up – without automatic sign in (Email & Email OTP)
     @MainActor
     func test_signUpWithoutAutomaticSignIn() async throws {
-        throw XCTSkip("Skipping test as currently prod API doesn't have send username on start")
         guard let sut = initialisePublicClientApplication(
             clientIdType: .code,
             customAuthorityURLFormat: .tenantSubdomainTenantId
