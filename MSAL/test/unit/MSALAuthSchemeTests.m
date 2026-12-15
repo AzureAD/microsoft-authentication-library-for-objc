@@ -52,6 +52,32 @@
 #import "MSALExternalKeyPair.h"
 #import "MSALExternalKeyPair+Internal.h"
 #import "NSString+MSIDExtensions.h"
+#import "MSALAuthenticationSchemeDPoP+Internal.h"
+#import "MSIDAuthenticationSchemeDPoP.h"
+#import "MSALError.h"
+
+@interface MSALDPoPUnexpectedPopManager : MSIDDevicePopManager
+@end
+
+@implementation MSALDPoPUnexpectedPopManager
+
+- (MSIDAssymetricKeyPair *)keyPair
+{
+    XCTFail(@"Caller-key DPoP must not read or generate a device key.");
+    return nil;
+}
+
+- (NSString *)createSignedAccessToken:(__unused NSString *)accessToken
+                           httpMethod:(__unused NSString *)httpMethod
+                           requestUrl:(__unused NSString *)requestUrl
+                                nonce:(__unused NSString *)nonce
+                                error:(__unused NSError **)error
+{
+    XCTFail(@"Caller-key DPoP must not sign the access token.");
+    return nil;
+}
+
+@end
 
 @interface MSALAuthSchemeTests : XCTestCase
 
@@ -267,6 +293,143 @@
     XCTAssertNil(authScheme);
     CFRelease(publicKey);
     CFRelease(privateKey);
+}
+
+- (void)testDPoPInit_whenConfirmationHasNoncanonicalJSON_shouldPreserveEncodingAndCopy
+{
+    NSString *json = @"{\n  \"xms_ksl\": \"sw\", \"kid\": \"Key-X\", \"optional\": null\n}";
+    NSString *encodedConfirmation = [NSString msidBase64UrlEncodedStringFromData:[json dataUsingEncoding:NSUTF8StringEncoding]];
+    NSMutableString *confirmation = [encodedConfirmation mutableCopy];
+    NSError *error = nil;
+    MSALAuthenticationSchemeDPoP *scheme = [[MSALAuthenticationSchemeDPoP alloc] initWithRequestConfirmation:confirmation error:&error];
+    [confirmation setString:@"changed-after-initialization"];
+
+    XCTAssertNotNil(scheme);
+    XCTAssertNil(error);
+    XCTAssertEqual(scheme.scheme, MSALAuthSchemeDPoP);
+    XCTAssertEqualObjects(scheme.authenticationScheme, MSID_OAUTH2_DPOP);
+    XCTAssertEqualObjects(scheme.requestConfirmation, encodedConfirmation);
+    NSDictionary *parameters = [scheme getSchemeParameters:nil];
+    XCTAssertEqualObjects(parameters, (@{
+        MSID_OAUTH2_TOKEN_TYPE: MSID_OAUTH2_DPOP,
+        MSID_OAUTH2_REQUEST_CONFIRMATION: encodedConfirmation
+    }));
+
+    MSIDAuthenticationScheme *nativeScheme = [scheme createMSIDAuthenticationSchemeWithParams:parameters];
+    XCTAssertTrue([nativeScheme isKindOfClass:MSIDAuthenticationSchemeDPoP.class]);
+    XCTAssertEqualObjects(nativeScheme.accessToken.kid, @"Key-X");
+    XCTAssertEqualObjects(nativeScheme.tokenEndpointParameters[MSID_OAUTH2_REQUEST_CONFIRMATION], encodedConfirmation);
+    XCTAssertEqualObjects([[nativeScheme copy] jsonDictionary], nativeScheme.jsonDictionary);
+}
+
+- (void)testDPoPInit_whenConfirmationIsMalformedOrBlank_shouldReturnSanitizedParameterError
+{
+    NSMutableArray<NSString *> *confirmations = [@[@"", @" \t\n", @"not-a-confirmation"] mutableCopy];
+    for (NSString *json in @[@"{}", @"[]", @"{\"kid\":null}", @"{\"kid\":1}", @"{\"kid\":\"\"}", @"{\"kid\":\" \\n \"}"])
+    {
+        [confirmations addObject:[NSString msidBase64UrlEncodedStringFromData:[json dataUsingEncoding:NSUTF8StringEncoding]]];
+    }
+
+    for (NSString *confirmation in confirmations)
+    {
+        NSError *error = nil;
+        MSALAuthenticationSchemeDPoP *scheme = [[MSALAuthenticationSchemeDPoP alloc] initWithRequestConfirmation:confirmation error:&error];
+
+        XCTAssertNil(scheme);
+        XCTAssertEqualObjects(error.domain, MSALErrorDomain);
+        XCTAssertEqual(error.code, MSALErrorInternal);
+        XCTAssertEqualObjects(error.userInfo[MSALInternalErrorCodeKey], @(MSALInternalErrorInvalidParameter));
+        XCTAssertEqualObjects(error.userInfo[MSALErrorDescriptionKey],
+                              @"DPoP requestConfirmation must encode a JSON object with a nonblank string kid.");
+        XCTAssertNil(error.userInfo[MSID_OAUTH2_REQUEST_CONFIRMATION]);
+    }
+}
+
+- (void)testDPoPInit_whenConfirmationIsNil_shouldRejectWithoutRequiringErrorOutput
+{
+    NSString *confirmation = nil;
+    XCTAssertNil([[MSALAuthenticationSchemeDPoP alloc] initWithRequestConfirmation:confirmation error:nil]);
+}
+
+- (void)testDPoP_whenPopManagerIsSupplied_shouldReturnRawTokenWithoutUsingKeysOrSigner
+{
+    MSALAuthenticationSchemeDPoP *scheme = [[MSALAuthenticationSchemeDPoP alloc] initWithRequestConfirmation:@"eyJraWQiOiJLZXktWCJ9" error:nil];
+    MSALDPoPUnexpectedPopManager *popManager = [MSALDPoPUnexpectedPopManager new];
+    MSIDAuthenticationScheme *nativeScheme = [scheme createMSIDAuthenticationSchemeWithParams:[scheme getSchemeParameters:popManager]];
+    MSIDAccessToken *accessToken = nativeScheme.accessToken;
+    accessToken.accessToken = @"opaque-bound-access-token";
+    accessToken.tokenType = @"dpop";
+    NSError *error = nil;
+
+    NSString *clientAccessToken = [scheme getClientAccessToken:accessToken popManager:popManager error:&error];
+
+    XCTAssertNil(error);
+    XCTAssertEqualObjects(clientAccessToken, accessToken.accessToken);
+    XCTAssertEqualObjects([scheme getAuthorizationHeader:clientAccessToken], @"DPoP opaque-bound-access-token");
+}
+
+- (void)testDPoP_whenTokenTypeOrExactKeyDiffers_shouldReject
+{
+    MSALAuthenticationSchemeDPoP *scheme = [[MSALAuthenticationSchemeDPoP alloc] initWithRequestConfirmation:@"eyJraWQiOiJLZXktWCJ9" error:nil];
+    MSIDAuthenticationScheme *nativeScheme = [scheme createMSIDAuthenticationSchemeWithParams:[scheme getSchemeParameters:nil]];
+    MSIDAccessToken *accessToken = nativeScheme.accessToken;
+    accessToken.accessToken = @"opaque-bound-access-token";
+
+    for (NSString *tokenType in @[@"", @"Bearer", @"Pop", @"DPoP-extra"])
+    {
+        accessToken.tokenType = tokenType;
+        NSError *error = nil;
+        XCTAssertNil([scheme getClientAccessToken:accessToken popManager:nil error:&error]);
+        XCTAssertEqual(error.code, MSIDErrorServerInvalidResponse);
+    }
+
+    accessToken.tokenType = MSID_OAUTH2_DPOP;
+    for (id key in @[@"", @"key-x", @"Key-Y", NSNull.null])
+    {
+        accessToken.kid = key == NSNull.null ? nil : key;
+        NSError *error = nil;
+        XCTAssertNil([scheme getClientAccessToken:accessToken popManager:nil error:&error]);
+        XCTAssertEqual(error.code, MSIDErrorServerInvalidResponse);
+    }
+}
+
+- (void)testDPoP_whenPreparingMissingOrBlankAccessToken_shouldRejectWithCorrelationId
+{
+    MSALAuthenticationSchemeDPoP *scheme = [[MSALAuthenticationSchemeDPoP alloc] initWithRequestConfirmation:@"eyJraWQiOiJLZXktWCJ9" error:nil];
+    NSUUID *correlationId = [NSUUID UUID];
+    for (id value in @[NSNull.null, @"", @" \t\n"])
+    {
+        MSIDAccessToken *accessToken = nil;
+        if (value != NSNull.null)
+        {
+            accessToken = [MSIDAccessToken new];
+            accessToken.accessToken = value;
+        }
+        NSString *clientAccessToken = @"must-be-cleared";
+        NSError *error = nil;
+
+        XCTAssertNil([scheme prepareForResultWithAccessToken:accessToken
+                                                  popManager:nil
+                                               correlationId:correlationId
+                                           clientAccessToken:&clientAccessToken
+                                                       error:&error]);
+
+        XCTAssertNil(clientAccessToken);
+        XCTAssertEqual(error.code, MSIDErrorServerInvalidResponse);
+        XCTAssertEqualObjects(error.userInfo[MSIDCorrelationIdKey], correlationId.UUIDString);
+        XCTAssertEqualObjects(error.userInfo[MSIDErrorDescriptionKey], @"DPoP result is missing an access token.");
+    }
+}
+
+- (void)testDPoP_whenNativeParametersAreInvalid_shouldRejectConstruction
+{
+    MSALAuthenticationSchemeDPoP *scheme = [[MSALAuthenticationSchemeDPoP alloc] initWithRequestConfirmation:@"eyJraWQiOiJLZXktWCJ9" error:nil];
+    NSDictionary *wrongTypeParameters = @{
+        MSID_OAUTH2_TOKEN_TYPE: @"Bearer",
+        MSID_OAUTH2_REQUEST_CONFIRMATION: scheme.requestConfirmation
+    };
+    XCTAssertNil([scheme createMSIDAuthenticationSchemeWithParams:wrongTypeParameters]);
+    XCTAssertNil([scheme createMSIDAuthenticationSchemeWithParams:@{MSID_OAUTH2_TOKEN_TYPE: MSID_OAUTH2_DPOP}]);
 }
 
 - (MSALAuthenticationSchemePop *) generateAuthSchemePopInstance
