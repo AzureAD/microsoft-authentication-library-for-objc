@@ -123,17 +123,14 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(sas).state.snapshot.calls.isEmpty)
     }
 
-    func testNotificationFields_whenOptionalMetadataPresent_shouldPreserveValuesWithoutInterpretingScenario() throws {
-        let payload: [String: String] = [
-            "type": "validate", "guid": guid,
-            "url": "https://sas.microsoft.com/pad", "oathCounter": "7",
-            "tenantId": "test-tenant", "deviceToken": token,
-            "validationScenario": "dEvIcEtOkEnChAnGe", "deviceTokenChangeVersion": "V2",
-            "replicationScope": "scope", "routingHint": "hint", "countryCode": "US"
-        ]
+    func testNotification_whenTopLevelTypePresent_shouldNotUseWrappedPayload() throws {
+        let wrapped = enhancedPushFields()
+        var payload = try legacyValidationPayload()
+        payload["data"] = wrapped
 
-        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(payload), payload)
-        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(["data": payload]), payload)
+        XCTAssertEqual(try legacyValidation(payload).scenario, .tokenChange)
+        XCTAssertNil(try MSALNativeAuthSASNotification.parse(["type": "other", "data": wrapped]))
+        XCTAssertThrowsError(try MSALNativeAuthSASNotification.parse(["type": NSNull(), "data": wrapped]))
     }
 
     func testGraphRequest_inheritsMSALHTTPSettingsAndEphemeralSessionTimeouts() throws {
@@ -357,59 +354,38 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         )
     }
 
-    func testNotificationFields_whenScenarioAndRoutingMissingOrEmpty_shouldNotInferScenario() throws {
-        let absent = try MSALNativeAuthMFANotification.fields(["type": "validate", "deviceTokenChangeVersion": "V2"])
-        XCTAssertEqual(absent, ["type": "validate", "deviceTokenChangeVersion": "V2"])
+    func testWrappedAuthNotification_shouldPreserveEnhancedFieldsAndIgnoreValidationOnlyFields() throws {
+        var expected = enhancedPushFields()
+        expected["authDetails"] = String(repeating: "a", count: 4097)
+        var payload: [AnyHashable: Any] = expected
+        payload["validationScenario"] = NSNull()
+        payload["deviceToken"] = 42
 
-        let empty: [String: String] = [
-            "type": "validate", "validationScenario": "", "replicationScope": "",
-            "routingHint": "", "countryCode": "", "deviceTokenChangeVersion": ""
-        ]
-        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(empty), empty)
-    }
+        let parsed = try XCTUnwrap(MSALNativeAuthSASNotification.parse(["data": payload]))
+        guard case .authentication(_, _, let fields) = parsed else { return XCTFail("Expected authentication") }
+        XCTAssertEqual(fields, expected)
 
-    func testNotificationFields_whenOptionalMetadataInvalid_shouldRejectNonStringsAndOversizedValues() throws {
-        let keys = ["validationScenario", "replicationScope", "routingHint", "countryCode", "deviceTokenChangeVersion"]
-        let limit = String(repeating: "a", count: 4096)
-        let invalidValues: [Any] = [7, true, NSNull(), ["nested": "value"], limit + "a",
-                                    String(repeating: "\u{00E9}", count: 2049)]
-
-        for key in keys {
-            XCTAssertEqual(
-                try MSALNativeAuthMFANotification.fields(["type": "validate", key: limit])[key],
-                limit
-            )
-            for value in invalidValues {
-                XCTAssertThrowsError(try MSALNativeAuthMFANotification.fields(["type": "validate", key: value])) {
-                    XCTAssertEqual($0 as? Failure, .unexpectedNotification)
-                }
-            }
+        payload["userCredentialPolicy"] = NSNull()
+        XCTAssertThrowsError(try MSALNativeAuthSASNotification.parse(payload)) {
+            XCTAssertEqual($0 as? Failure, .unexpectedNotification)
         }
     }
 
-    func testNotificationFields_whenRequiredFieldEmptyOrInvalid_shouldStillReject() {
-        let invalidValues: [Any] = ["", 7, NSNull(), String(repeating: "a", count: 4097)]
-        for key in ["guid", "url", "oathCounter", "tenantId", "deviceToken"] {
-            for value in invalidValues {
-                XCTAssertThrowsError(try MSALNativeAuthMFANotification.fields(["type": "validate", key: value])) {
-                    XCTAssertEqual($0 as? Failure, .unexpectedNotification)
-                }
-            }
-        }
-    }
+    func testValidationNotification_shouldReadOnlyValidationFieldsAndUseVersionOnlyAsFallback() throws {
+        var payload = try legacyValidationPayload()
+        payload["validationScenario"] = "QrRegistration"
+        payload["deviceTokenChangeVersion"] = NSNull()
+        payload["userCredentialPolicy"] = NSNull()
+        XCTAssertEqual(try legacyValidation(payload).scenario, .enrollment)
 
-    func testNotificationFields_whenEnhanced_shouldRetainContextAndIgnoreEnhancedFieldsOnValidation() throws {
-        let payload = enhancedPushFields()
-        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(payload), payload)
-        XCTAssertEqual(try MSALNativeAuthMFANotification.fields(["data": payload]), payload)
-        let invalidValues: [Any] = [NSNull(), 7, String(repeating: "a", count: 4097)]
-        for key in ["userObjectId", "expiration", "mode", "firstEntropyChallenge", "sasSessionId", "userCredentialPolicy"] {
-            for invalid in invalidValues {
-                let auth: [AnyHashable: Any] = ["type": "auth", key: invalid]
-                XCTAssertThrowsError(try MSALNativeAuthMFANotification.fields(auth))
-                let validation: [AnyHashable: Any] = ["type": "validate", key: invalid]
-                XCTAssertEqual(try MSALNativeAuthMFANotification.fields(validation), ["type": "validate"])
-            }
+        payload["validationScenario"] = ""
+        XCTAssertThrowsError(try legacyValidation(payload))
+        payload["deviceTokenChangeVersion"] = "v2"
+        XCTAssertEqual(try legacyValidation(payload).scenario, .tokenChange)
+
+        payload["routingHint"] = NSNull()
+        XCTAssertThrowsError(try legacyValidation(payload)) {
+            XCTAssertEqual($0 as? Failure, .unexpectedNotification)
         }
     }
 
@@ -5029,7 +5005,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     }
 
     private func legacyValidation(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASValidationNotification {
-        let parsed = try XCTUnwrap(MSALNativeAuthMFANotification.parse(payload, validateEndpoint: MSALNativeAuthMFASASEndpoint.notification))
+        let parsed = try XCTUnwrap(MSALNativeAuthSASNotification.parse(payload))
         guard case .validation(let notification) = parsed else {
             throw Failure.unexpectedNotification
         }

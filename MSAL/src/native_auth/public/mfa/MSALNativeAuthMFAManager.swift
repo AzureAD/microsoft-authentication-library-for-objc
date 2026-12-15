@@ -418,6 +418,7 @@ public actor MSALNativeAuthMFAManager {
     /// Pass `notification.request.content.userInfo`, `response.notification.request.content.userInfo`,
     /// or the remote-notification callback's `userInfo`. Never log the payload.
     /// Extracts and validates supported MFA fields and ignores unrelated fields, including nested `aps` content.
+    /// A top-level `type` takes precedence; a `data` wrapper is consulted only when the top-level type is absent.
     /// Arbitrary values are never stringified. Malformed recognized MFA payloads or mismatched context throw.
     /// Leave `isolation` at its default to process the raw payload on the caller's actor.
     /// Authentication notifications retrieve validated sessions associated with stored registrations.
@@ -442,7 +443,7 @@ public actor MSALNativeAuthMFAManager {
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> [MSALNativeAuthMFAAuthSession] {
         let parsedNotification = Result {
-            try MSALNativeAuthMFANotification.parse(payload, validateEndpoint: MSALNativeAuthMFASASEndpoint.notification)
+            try MSALNativeAuthSASNotification.parse(payload)
         }
 
         return try await withErrorMapping { manager in

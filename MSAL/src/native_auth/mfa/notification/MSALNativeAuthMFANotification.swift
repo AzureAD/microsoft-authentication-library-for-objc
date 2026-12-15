@@ -27,8 +27,34 @@
 
 import Foundation
 
-internal enum MSALNativeAuthMFANotification {
+/// Normalized SAS push content that can cross actor boundaries. Receipt alone never approves a sign-in.
+internal enum MSALNativeAuthSASNotification: Sendable {
+    /// Complete enhanced fields can supply a bound challenge; incomplete data falls back to SAS retrieval.
+    case authentication(guid: String, endpoint: URL, fields: [String: String] = [:])
+
+    /// The manager matches callback fields against its pending enrollment or token-change operation.
+    case validation(MSALNativeAuthSASValidationNotification)
+
+    private enum Kind: String {
+        case auth, validate
+    }
+
+    private enum Key {
+        static let type = "type"
+        static let data = "data"
+        static let guid = "guid"
+        static let url = "url"
+        static let counter = "oathCounter"
+        static let tenant = "tenantId"
+        static let scope = "replicationScope"
+        static let hint = "routingHint"
+        static let country = "countryCode"
+        static let scenario = "validationScenario"
+        static let version = "deviceTokenChangeVersion"
+    }
+
     private static let enhancedKeys = [
+        Key.scope, Key.hint, Key.country,
         "userObjectId", "phoneAppDetailId", "groupKey", "expiration", "mode",
         "pinChangeRequired", "userCanChangePin", "pinRetries", "fraudAllowed", "fraudBlock", "oathTokenEnabled",
         "firstEntropyChallenge", "secondEntropyChallenge", "thirdEntropyChallenge",
@@ -36,74 +62,45 @@ internal enum MSALNativeAuthMFANotification {
         "authDetails", "endpointMapVersion", "dosPreventer"
     ]
 
-    static func parse(
-        _ payload: [AnyHashable: Any], validateEndpoint: (String) throws -> URL
-    ) throws -> MSALNativeAuthSASNotification? {
-        let fields = try Self.fields(payload)
-        guard let type = fields["type"] else { return nil }
-        guard let guid = fields["guid"], UUID(uuidString: guid) != nil, let url = fields["url"] else {
-            throw MSALNativeAuthMFAError.Reason.unexpectedNotification
-        }
-        let endpoint = try validateEndpoint(url)
-        if type == "auth" { return .authentication(guid: guid, endpoint: endpoint, fields: fields) }
-        let scenario: MSALNativeAuthSASValidationScenario?
-        switch fields["validationScenario"]?.lowercased() {
-        case nil, "":
-            scenario = fields["deviceTokenChangeVersion"]?.lowercased() == "v2" ? .tokenChange : nil
-        case "qrregistration": scenario = .enrollment
-        case "devicetokenchangev2": scenario = .tokenChange
-        default: throw MSALNativeAuthMFAError.Reason.unexpectedNotification
-        }
-        return .validation(MSALNativeAuthSASValidationNotification(
-            guid: guid, endpoint: endpoint, scenario: scenario,
-            counter: fields["oathCounter"].flatMap { UInt64($0) }, tenantId: fields["tenantId"],
-            replicationScope: fields["replicationScope"], routingHint: fields["routingHint"], countryCode: fields["countryCode"]
-        ))
-    }
-
-    static func fields(_ payload: [AnyHashable: Any]) throws -> [String: String] {
-        let source = payload["data"] as? [AnyHashable: Any] ?? payload
-        guard let type = source["type"] else {
-            return [:]
-        }
-        guard let type = type as? String else {
-            throw MSALNativeAuthMFAError.Reason.unexpectedNotification
-        }
-        guard ["auth", "validate"].contains(type) else {
-            return [:]
+    static func parse(_ payload: [AnyHashable: Any]) throws -> Self? {
+        let source = payload[Key.type] == nil ? (payload[Key.data] as? [AnyHashable: Any] ?? payload) : payload
+        let invalid = MSALNativeAuthMFAError.Reason.unexpectedNotification
+        func string(_ key: String, allowsEmpty: Bool = true) throws -> String? {
+            guard let value = source[key] else { return nil }
+            guard let text = value as? String, allowsEmpty || !text.isEmpty else { throw invalid }
+            return text
         }
 
-        var fields = ["type": type]
-        for key in ["guid", "url", "oathCounter", "tenantId", "deviceToken"] {
-            if let value = source[key] {
-                guard let text = value as? String, !text.isEmpty, text.utf8.count <= 4096 else {
-                    throw MSALNativeAuthMFAError.Reason.unexpectedNotification
-                }
-                fields[key] = text
-            }
-        }
+        guard let type = try string(Key.type), let kind = Kind(rawValue: type) else { return nil }
+        guard let guid = try string(Key.guid), UUID(uuidString: guid) != nil,
+              let url = try string(Key.url, allowsEmpty: false) else { throw invalid }
+        let endpoint = try MSALNativeAuthMFASASEndpoint.notification(url)
+        let counter = try string(Key.counter, allowsEmpty: false)
+        let tenant = try string(Key.tenant, allowsEmpty: false)
 
-        for key in ["validationScenario", "replicationScope", "routingHint", "countryCode", "deviceTokenChangeVersion"] {
-            if let value = source[key] {
-                guard let text = value as? String, text.utf8.count <= 4096 else {
-                    throw MSALNativeAuthMFAError.Reason.unexpectedNotification
-                }
-                fields[key] = text
-            }
-        }
-
-        if type == "auth" {
+        switch kind {
+        case .auth:
+            var fields = [Key.type: type, Key.guid: guid, Key.url: url]
+            fields[Key.counter] = counter
+            fields[Key.tenant] = tenant
             for key in enhancedKeys {
-                if let value = source[key] {
-                    guard let text = value as? String, text.utf8.count <= 4096 else {
-                        throw MSALNativeAuthMFAError.Reason.unexpectedNotification
-                    }
-                    fields[key] = text
-                }
+                fields[key] = try string(key)
             }
+            return .authentication(guid: guid, endpoint: endpoint, fields: fields)
+        case .validate:
+            let scenario: MSALNativeAuthSASValidationScenario?
+            switch try string(Key.scenario)?.lowercased() {
+            case nil, "":
+                scenario = try string(Key.version)?.lowercased() == "v2" ? .tokenChange : nil
+            case "qrregistration": scenario = .enrollment
+            case "devicetokenchangev2": scenario = .tokenChange
+            default: throw invalid
+            }
+            return try .validation(MSALNativeAuthSASValidationNotification(
+                guid: guid, endpoint: endpoint, scenario: scenario, counter: counter.flatMap { UInt64($0) }, tenantId: tenant,
+                replicationScope: string(Key.scope), routingHint: string(Key.hint), countryCode: string(Key.country)
+            ))
         }
-
-        return fields
     }
 }
 
@@ -115,18 +112,4 @@ internal enum MSALNativeAuthSASValidationScenario: Equatable, Sendable {
 
     /// Validates a replacement APNs token for an existing registration without reenrolling the account.
     case tokenChange
-}
-
-/// Normalized SAS push content returned by the shared notification parser.
-///
-/// Unlike the raw Apple payload, this value can cross actor boundaries. It tells the manager which SAS operation
-/// to perform; parsing or receiving it does not complete enrollment, validate a token, or approve a sign-in.
-internal enum MSALNativeAuthSASNotification: Sendable {
-    /// Signals a sign-in challenge. Complete enhanced fields can avoid the initial SAS details request.
-    /// The client validates policy and local account binding; incomplete data falls back to SAS retrieval.
-    case authentication(guid: String, endpoint: URL, fields: [String: String] = [:])
-
-    /// Carries callback fields for enrollment or device-token change validation.
-    /// The manager checks them against its pending context before performing the corresponding SAS validation request.
-    case validation(MSALNativeAuthSASValidationNotification)
 }
