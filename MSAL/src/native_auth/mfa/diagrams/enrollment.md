@@ -147,6 +147,6 @@ sequenceDiagram
 ## Source references
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `enrollAccount`, `processNotification`, `waitForValidation`.
-- [Validation metadata](../network/sas/MSALNativeAuthSASValidationResult.swift): `username`, `accountName`, `groupKey`, `dosPreventer`.
+- [Validation metadata](../network/sas/response/MSALNativeAuthSASValidationResult.swift): `username`, `accountName`, `groupKey`, `dosPreventer`.
 - [SAS operations](../network/sas/client/MSALNativeAuthSASClient.swift): `activate`, `validateDeviceToken`, `confirmActivation`.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): validation timing, fresh enrollment after failure/restart, final-save failure, cancellation, and preservation of confirmed accounts and global token history.
