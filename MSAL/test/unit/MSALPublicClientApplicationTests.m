@@ -4908,10 +4908,13 @@
     application.requestControllerFactory = controllerFactory;
 
     MSALTokenParameters *parameters = nil;
+    MSALInteractiveTokenParameters *interactiveParameters = nil;
+    MSALSilentTokenParameters *silentParameters = nil;
     if (interactive)
     {
         MSALWebviewParameters *webviewParameters = [[MSALWebviewParameters alloc] initWithAuthPresentationViewController:[self.class sharedViewControllerStub]];
-        parameters = [[MSALInteractiveTokenParameters alloc] initWithScopes:@[@"User.Read"] webviewParameters:webviewParameters];
+        interactiveParameters = [[MSALInteractiveTokenParameters alloc] initWithScopes:@[@"User.Read"] webviewParameters:webviewParameters];
+        parameters = interactiveParameters;
     }
     else
     {
@@ -4920,7 +4923,8 @@
                                                     homeAccountId:accountId
                                                       environment:@"login.microsoftonline.com"
                                                    tenantProfiles:nil];
-        parameters = [[MSALSilentTokenParameters alloc] initWithScopes:@[@"User.Read"] account:account];
+        silentParameters = [[MSALSilentTokenParameters alloc] initWithScopes:@[@"User.Read"] account:account];
+        parameters = silentParameters;
     }
 
     MSALFailedNativeAuthenticationScheme *scheme = [MSALFailedNativeAuthenticationScheme new];
@@ -4932,6 +4936,7 @@
     parameters.completionBlockQueue = queue;
 
     XCTestExpectation *expectation = [self expectationWithDescription:@"Invalid native scheme completes once on the requested queue"];
+    expectation.expectedFulfillmentCount = 1;
     expectation.assertForOverFulfill = YES;
     __block NSUInteger completionCount = 0;
     MSALCompletionBlock completion = ^(MSALResult *result, NSError *completionError)
@@ -4947,11 +4952,11 @@
 
     if (interactive)
     {
-        [application acquireTokenWithParameters:(MSALInteractiveTokenParameters *)parameters completionBlock:completion];
+        [application acquireTokenWithParameters:interactiveParameters completionBlock:completion];
     }
     else
     {
-        [application acquireTokenSilentWithParameters:(MSALSilentTokenParameters *)parameters completionBlock:completion];
+        [application acquireTokenSilentWithParameters:silentParameters completionBlock:completion];
     }
 
     [self waitForExpectations:@[expectation] timeout:5];

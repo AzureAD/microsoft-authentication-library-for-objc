@@ -1,13 +1,10 @@
 #TBD
 
-* Support caller-key DPoP on eligible, explicitly selected macOS XPC Broker routes through the updated IdentityCore dependency, preserving token binding and excluding local refresh-token fallback.
-* Use one internal result-preparation contract for all authentication schemes while keeping DPoP proof state isolated to each result.
-* Observe DPoP test-resource headers without buffering response bodies, retaining bounded retry and redirect handling.
-* Keep pending DPoP resource-validation results from appending to replaced test-app output.
+* Consume the default-off caller-key DPoP acquisition-parity flight for local interactive acquisition, caller-selected refresh-token policy and configured fallback while preserving token/key validation.
+* Support caller-key DPoP on eligible, explicitly selected macOS XPC Broker routes through the updated IdentityCore dependency, preserving token binding and the configured acquisition policy.
+* Use one internal result-preparation contract for all authentication schemes, allowing caller-key DPoP results to retain the raw access token without SDK-managed signing.
 * Reject authentication-scheme construction failures consistently in silent and interactive token acquisition.
 * Update IdentityCore to preserve caller-key DPoP Broker cache isolation and return interaction-required when silent acquisition needs an interactive Broker route.
-* Add caller-key DPoP scheme projection and validation in the existing iOS/macOS test apps, including optional Broker-only acquisition without a resource API call, without exposing a public proof-generation API.
-* Add an opt-in test-app DPoP binding-acceptance harness with bounded resource nonce retries and safe per-case results, and remove its SSO-only acquisition preflight.
 * Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.
 * Submit experimental MFA Graph deletions through MSIDHttpRequest. Check cancellation before sending; once submitted, await the response so confirmed deletions are reconciled even if the caller cancels.
 * Implement experimental MFA Keychain state storage using the isolated `com.microsoft.msal.mfa.v1` service, independent of network clients.

@@ -44,8 +44,11 @@
 #import "MSALAuthenticationSchemePop+Internal.h"
 #import "MSALDevicePopManagerUtil.h"
 #import "NSString+MSIDExtensions.h"
+#import "MSIDAuthenticationSchemeDPoP.h"
+#import "MSIDOAuth2Constants.h"
 
 @interface MSALResultPreparingBearerScheme : MSALAuthenticationSchemeBearer
+@property (nonatomic) MSALResultPreparingBearerScheme *preparedScheme;
 @end
 
 @implementation MSALResultPreparingBearerScheme
@@ -57,9 +60,20 @@
                                           error:(NSError * _Nullable * _Nullable)error
 {
     *clientAccessToken = accessToken ? [self getClientAccessToken:accessToken popManager:popManager error:error] : @"";
-    return [self.class new];
+    self.preparedScheme = [self.class new];
+    return self.preparedScheme;
 }
 
+@end
+
+@interface MSALRawDPoPResultTestScheme : MSALAuthenticationSchemeBearer
+@end
+
+@implementation MSALRawDPoPResultTestScheme
+- (MSALAuthScheme)scheme
+{
+    return MSALAuthSchemeDPoP;
+}
 @end
 
 @interface MSALResultTests : MSALTestCase
@@ -296,9 +310,37 @@
 
     XCTAssertNotNil(result);
     XCTAssertNil(error);
-    XCTAssertTrue([result.authScheme isKindOfClass:MSALResultPreparingBearerScheme.class]);
+    XCTAssertEqual(result.authScheme, requestScheme.preparedScheme);
     XCTAssertNotEqual(result.authScheme, requestScheme);
     XCTAssertEqualObjects(result.authorizationHeader, @"Bearer opaque-test-token");
+}
+
+- (void)testMSALResultWithTokenResult_whenCallerKeyDPoPIsProjected_shouldReturnRawTokenWithoutSigner
+{
+    MSALAADAuthority *authority = [[MSALAADAuthority alloc] initWithURL:[NSURL URLWithString:@"https://login.microsoftonline.com/tenant_id"] error:nil];
+    MSIDAuthenticationSchemeDPoP *nativeScheme = [[MSIDAuthenticationSchemeDPoP alloc] initWithSchemeParameters:@{
+        MSID_OAUTH2_TOKEN_TYPE: MSID_OAUTH2_DPOP,
+        MSID_OAUTH2_REQUEST_CONFIRMATION: @"eyJraWQiOiJLZXktWCJ9"
+    }];
+    MSIDTokenResult *tokenResult = [MSIDTokenResult new];
+    tokenResult.rawIdToken = @"eyJhbGciOiJub25lIn0.eyJ0aWQiOiJ0ZW5hbnRfaWQifQ.";
+    tokenResult.accessToken = nativeScheme.accessToken;
+    tokenResult.accessToken.accessToken = @"opaque-dpop-test-value";
+    MSALRawDPoPResultTestScheme *requestScheme = [MSALRawDPoPResultTestScheme new];
+    NSError *error = nil;
+
+    MSALResult *result = [MSALResult resultWithMSIDTokenResult:tokenResult
+                                                  authority:authority
+                                                 authScheme:requestScheme
+                                                 popManager:nil
+                                                      error:&error];
+
+    XCTAssertNotNil(result);
+    XCTAssertNil(error);
+    XCTAssertEqual(result.authScheme, requestScheme);
+    XCTAssertEqualObjects(result.accessToken, tokenResult.accessToken.accessToken);
+    XCTAssertEqualObjects(result.authenticationScheme, MSID_OAUTH2_DPOP);
+    XCTAssertEqualObjects(result.authorizationHeader, @"DPoP opaque-dpop-test-value");
 }
 
 - (void)testMSALResultWithTokenResult_whenPopSigningFails_shouldPreserveResultMetadataAndError
