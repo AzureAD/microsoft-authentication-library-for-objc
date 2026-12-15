@@ -3786,13 +3786,13 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let provider = try XCTUnwrap(self.provider)
         let account = try XCTUnwrap(self.account)
         let endpoint = try XCTUnwrap(self.endpoint)
-        let parameters = MSALNativeAuthMFARegistrationParameters(activationCode: "activation", activationURL: endpoint.absoluteString)
-        let parameters = graph.state.snapshot.parameters
+        let registrationParameters = MSALNativeAuthMFARegistrationParameters(activationCode: "activation", activationURL: endpoint.absoluteString)
+        let graphParameters = graph.state.snapshot.parameters
         provider.state.withValue {
             $0.result = .success(MSALTokenProviderResult(
                 accessToken: "unit-test-access-token", expiresOn: Date(timeIntervalSince1970: 4_000_000_000),
-                scopes: parameters.scopes, tenantId: account.tenantId, objectId: account.objectId,
-                authorityURL: parameters.authorityURL, authenticationScheme: "Bearer"
+                scopes: graphParameters.scopes, tenantId: account.tenantId, objectId: account.objectId,
+                authorityURL: graphParameters.authorityURL, authenticationScheme: "Bearer"
             ))
         }
         graph.state.withValue { $0.result = .success(()) }
@@ -3810,10 +3810,10 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertNil(storage.state.snapshot.stored.previousToken)
         let restarted = try makeManager()
         let restartError = await captureMFAOperationError {
-            try await restarted.registerAuthMethod(registrationParameters: parameters)
+            try await restarted.registerAuthMethod(registrationParameters: registrationParameters)
         }
         let sameManagerError = await captureMFAOperationError {
-            try await sut.registerAuthMethod(registrationParameters: parameters)
+            try await sut.registerAuthMethod(registrationParameters: registrationParameters)
         }
         XCTAssertEqual((restartError as? MSALNativeAuthMFAError)?.reason, .missingPushRegistration)
         XCTAssertEqual((sameManagerError as? MSALNativeAuthMFAError)?.reason, .invalidResponse)
