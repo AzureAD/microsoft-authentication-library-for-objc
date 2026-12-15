@@ -1646,19 +1646,30 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }, ["apns2-02", expectedToken])
     }
 
-    func testRegistrationParameters_whenManualOrQR_shouldExposeSameCodeAndURL() {
+    func testRegistration_whenManualOrQR_shouldSendSameCodeAndURLToSAS() async throws {
+        let manager = try makeManager()
+        let sas = try XCTUnwrap(self.sas)
+        sas.state.withValue { $0.activation = .failure(Failure.invalidResponse) }
         let url = "https://sas.microsoft.com/activation"
         let manual = MSALNativeAuthMFARegistrationParameters(activationCode: " A+B ", activationURL: " \(url) ")
-        XCTAssertEqual(manual.activationCode, "A+B")
-        XCTAssertEqual(manual.activationURL?.absoluteString, url)
         let links = [
             "custom://activate_account?code=A%2BB&url=\(url)",
-            "https://login.microsoftonline.com/authenticatorApp/activateAccount?accountType=mfa&code=A%2BB&url=\(url)"
+            "https://login.microsoftonline.com/authenticatorApp/activateAccount?accountType=mfa&code=A%2BB&url=\(url)",
+            "https://login.microsoftonline.us/authenticatorapp/activateaccount?accountType=MFA&code=A%2BB&url=\(url)",
+            "https://login.chinacloudapi.cn/authenticatorApp/activateAccount?accountType=mfa&code=A%2BB&url=\(url)"
         ]
-        for link in links {
-            let qr = MSALNativeAuthMFARegistrationParameters(qrCode: link)
-            XCTAssertEqual(qr.activationCode, manual.activationCode)
-            XCTAssertEqual(qr.activationURL, manual.activationURL)
+        let inputs = [manual] + links.map { MSALNativeAuthMFARegistrationParameters(qrCode: $0) }
+
+        for input in inputs {
+            let error = await captureMFAOperationError { try await manager.registerAuthMethod(registrationParameters: input) }
+            XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .invalidResponse)
+        }
+
+        XCTAssertEqual(sas.state.snapshot.calls.count, inputs.count)
+        for call in sas.state.snapshot.calls {
+            guard case .activate(let code, let endpoint, _, _) = call else { return XCTFail("Expected activation") }
+            XCTAssertEqual(code, "A+B")
+            XCTAssertEqual(endpoint.absoluteString, url)
         }
     }
 
@@ -1669,12 +1680,13 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let url = "https://sas.microsoft.com/activation"
         for parameters in [
             MSALNativeAuthMFARegistrationParameters(qrCode: "custom://activate_account?code=a&code=b&url=\(url)"),
+            MSALNativeAuthMFARegistrationParameters(qrCode: "custom://activate_account?code=a&url=\(url)&url=\(url)"),
+            MSALNativeAuthMFARegistrationParameters(qrCode:
+                "https://login.microsoftonline.com/authenticatorApp/activateAccount?accountType=mfa&accountType=msa&code=a&url=\(url)"),
             MSALNativeAuthMFARegistrationParameters(qrCode: "https://example.test/activateAccount?code=a&url=\(url)"),
             MSALNativeAuthMFARegistrationParameters(activationCode: "  ", activationURL: url),
             MSALNativeAuthMFARegistrationParameters(activationCode: "a", activationURL: "relative")
         ] {
-            XCTAssertNil(parameters.activationCode)
-            XCTAssertNil(parameters.activationURL)
             let error = await captureMFAOperationError { try await manager.registerAuthMethod(registrationParameters: parameters) }
             XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .invalidActivationInput)
         }
