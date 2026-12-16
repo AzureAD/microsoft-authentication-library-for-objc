@@ -41,6 +41,7 @@ private struct AuthCapabilitiesResponse: Content {
     let methods: [String]
     let clients: [String]
     let workosClientID: String?
+    let workosRedirectURI: String?
     let microsoftSpaClientID: String?
 }
 
@@ -525,9 +526,14 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
             methods.append("openai-oidc")
         }
 
-        let workosClientID = isConfigured("WORKOS_CLIENT_ID") && isConfigured("WORKOS_API_KEY")
+        // The client ID and callback are public configuration and can be
+        // returned independently. Only advertise the method when the API key
+        // needed by the server-side token/profile verifier is also present.
+        let workosRedirectURI = isConfigured("WORKOS_WEB_REDIRECT_URI")
+            ? Environment.get("WORKOS_WEB_REDIRECT_URI") : nil
+        let workosClientID = isConfigured("WORKOS_CLIENT_ID") && workosRedirectURI != nil
             ? Environment.get("WORKOS_CLIENT_ID") : nil
-        if workosClientID != nil {
+        if workosClientID != nil && isConfigured("WORKOS_API_KEY") {
             methods.append("workos-authkit")
         }
 
@@ -541,6 +547,7 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
             clients: ["ios", "web"],
             // These are public OAuth client identifiers; never expose provider secrets.
             workosClientID: workosClientID,
+            workosRedirectURI: workosClientID == nil ? nil : workosRedirectURI,
             microsoftSpaClientID: microsoftSpaClientID
         )
     }

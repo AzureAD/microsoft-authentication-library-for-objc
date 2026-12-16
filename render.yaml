@@ -56,6 +56,8 @@ services:
         sync: false
       - key: WORKOS_API_KEY
         sync: false
+      - key: WORKOS_WEB_REDIRECT_URI
+        value: https://authplatform-web.onrender.com/
       - key: WORKOS_ISSUER
         value: https://api.workos.com/
       - key: WORKOS_JWKS_URL

@@ -110,6 +110,9 @@ test("WorkOS AuthKit uses the public client ID and exchanges only verified acces
   assert.ok(js.includes("workosClientID"));
   assert.ok(routes.includes('Environment.get("WORKOS_CLIENT_ID")'));
   assert.ok(routes.includes('workosClientID: workosClientID'));
+  assert.ok(routes.includes('WORKOS_WEB_REDIRECT_URI'));
+  assert.ok(routes.includes('workosRedirectURI: workosClientID == nil ? nil : workosRedirectURI'));
+  assert.ok(routes.includes('if workosClientID != nil && isConfigured(\"WORKOS_API_KEY\")'));
   assert.ok(routes.includes('"workos-authkit"'));
   assert.ok(routes.includes('"v1", "auth", "workos", "exchange"'));
   assert.ok(!entry.includes("WORKOS_API_KEY"));
