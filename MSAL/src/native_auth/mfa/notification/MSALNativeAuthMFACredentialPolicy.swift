@@ -28,6 +28,10 @@
 import Foundation
 
 internal struct MSALNativeAuthMFACredentialPolicy {
+    private static let wireTypeBitCount = 3
+    private static let wireTypeMask: UInt64 = (1 << wireTypeBitCount) - 1
+    private static let maximumFieldNumber = UInt64(UInt32.max) >> wireTypeBitCount
+
     let requiresNumberMatching: Bool
 
     init(encoded: String, allowsDeviceBasedPush: Bool = false) throws {
@@ -120,15 +124,16 @@ internal struct MSALNativeAuthMFACredentialPolicy {
         var fields: [Int: Field] = [:]
         while offset < bytes.count {
             let tag = try varint(bytes, offset: &offset)
-            guard tag >> 3 > 0, tag >> 3 <= 536_870_911 else {
+            let fieldNumber = tag >> wireTypeBitCount
+            guard fieldNumber > 0, fieldNumber <= maximumFieldNumber else {
                 throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
             }
-            let number = Int(tag >> 3)
+            let number = Int(fieldNumber)
             guard fields[number] == nil, fields.count < 16 else {
                 throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
             }
 
-            switch tag & 7 {
+            switch tag & wireTypeMask {
             case 0:
                 fields[number] = .scalar(try varint(bytes, offset: &offset))
             case 2:
