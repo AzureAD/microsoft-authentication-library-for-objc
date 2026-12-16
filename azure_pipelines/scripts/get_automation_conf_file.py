@@ -2,6 +2,54 @@ import subprocess
 import base64
 import os
 import json
+import secrets
+
+
+def protect_pipeline_certificate(certificate):
+    """Re-export passwordless LabAuth for conf.json using Apple-compatible PKCS12.
+
+    Keep the certificate chain and private key in memory, and pass the generated
+    password through the environment rather than command arguments or files.
+    """
+    password = secrets.token_urlsafe(32)
+    export_environment = {
+        **os.environ,
+        "AUTOMATION_CERTIFICATE_PASSWORD": password,
+    }
+    certificate_bytes = base64.b64decode(certificate, validate=True)
+    private_key = subprocess.run(
+        ["openssl", "pkcs12", "-passin", "pass:", "-nodes", "-nocerts"],
+        input=certificate_bytes,
+        capture_output=True,
+    )
+    if private_key.returncode != 0 or not private_key.stdout:
+        raise RuntimeError("Could not decode the pipeline PKCS12 private key.")
+
+    certificates = subprocess.run(
+        ["openssl", "pkcs12", "-passin", "pass:", "-nokeys"],
+        input=certificate_bytes,
+        capture_output=True,
+    )
+    if certificates.returncode != 0 or not certificates.stdout:
+        raise RuntimeError("Could not decode the pipeline PKCS12 certificate chain.")
+
+    exported = subprocess.run(
+        [
+            "openssl", "pkcs12", "-export",
+            "-passout", "env:AUTOMATION_CERTIFICATE_PASSWORD",
+            "-keypbe", "PBE-SHA1-3DES",
+            "-certpbe", "PBE-SHA1-3DES",
+            "-macalg", "sha1",
+        ],
+        # OpenSSL reads the key before certificates on a non-seekable input.
+        input=private_key.stdout + certificates.stdout,
+        capture_output=True,
+        env=export_environment,
+    )
+    if exported.returncode != 0 or not exported.stdout:
+        raise RuntimeError("Could not password-protect the pipeline PKCS12 certificate.")
+
+    return base64.b64encode(exported.stdout).decode("ascii"), password
 
 def run_az_command(command):
     try:
@@ -34,9 +82,9 @@ decoded_string = decoded_bytes.decode('utf-8')  # Assuming the decoded data is i
 pipeline_certificate = os.environ.get("KEYVAULT_CERTIFICATE_DATA")
 if pipeline_certificate:
     configuration = json.loads(decoded_string)
-    configuration["certificate_data"] = pipeline_certificate
-    # LabAuth is passwordless; do not retain the old JSON certificate's password.
-    configuration["certificate_password"] = ""
+    certificate_data, certificate_password = protect_pipeline_certificate(pipeline_certificate)
+    configuration["certificate_data"] = certificate_data
+    configuration["certificate_password"] = certificate_password
     decoded_string = json.dumps(configuration)
 # 3.3 Write into local conf.json file
 print("Generating conf.json file...")
