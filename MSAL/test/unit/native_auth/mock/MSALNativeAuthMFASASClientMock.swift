@@ -57,7 +57,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         var enhancedChallenge: Result<MSALNativeAuthSASAuthenticationResult?, Error> = .success(nil)
         var pin: Result<MSALNativeAuthMFADecision, Error>?
         var decision: Result<Void, Error>?
-        var endpoints: Result<MSALNativeAuthSASEndpoints, Error>?
+        var endpoints: Result<MSALNativeAuthSASGetEndpointsResponse, Error>?
         var pendingQueryAccounts: [MSALNativeAuthMFAAccountRecord] = []
         var authenticationAccounts: [MSALNativeAuthMFAAccountRecord] = []
         var onResolveEndpoint: (@Sendable (MSALNativeAuthMFAAccountRecord) async throws -> Void)?
@@ -231,7 +231,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         try mfaMockResult(snapshot.decision, operation: "authenticationResult")
     }
 
-    func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASEndpoints {
+    func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASGetEndpointsResponse {
         let result = state.withValue { value in
             value.calls.append(.endpoints(endpoint))
             return value.endpoints

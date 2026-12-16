@@ -1440,7 +1440,7 @@ public actor MSALNativeAuthMFAManager {
         try ensureRegistrationAvailable(matchingAccount.phoneAppDetailId)
 
         let originalAccount = matchingAccount
-        if let name = challenge.accountName, !name.isEmpty {
+        if let name = challenge.accountName, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             matchingAccount.name = name
         }
         if !challenge.replicationScope.isEmpty {

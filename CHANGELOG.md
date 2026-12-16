@@ -1,7 +1,9 @@
 #TBD
-* Update experimental MFA registration, push parsing, and pending-query orchestration. Legacy SAS networking remains a fail-closed placeholder.
+* Implement the concrete legacy SAS client for experimental MFA enrollment, V2 push-token validation, pending-request discovery, enhanced-push challenges, and approval/denial. Validate service endpoints and XML responses, cache endpoint discovery in memory, and use global activated/previous tokens for legacy polling.
+* Share SAS activation/validation XML parsing across clients. Require activation identity, a valid Base32 secret, and a nonempty validation account name. Reject unexpected SOAP and PhoneApp roots, preserve optional activation routing metadata, and accept absent or empty deprecated group keys in legacy enrollment and discovery.
 * Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.
-* Submit experimental MFA Graph deletions through shared HTTP execution. Check cancellation before sending and reconcile confirmed deletions even if the caller cancels.
+* Check cancellation before sending experimental MFA Graph and SAS requests. Once submitted, await the response even if the caller cancels, so confirmed Graph deletions and validated SAS results are reconciled.
+* Implement shared experimental MFA networking through MSIDHttpRequest: Graph deletion, endpoint validation, and SAS wire helpers; concrete SAS clients remain separate.
 * Implement experimental MFA Keychain state storage using the isolated `com.microsoft.msal.mfa.v1` service, independent of network clients.
 * Use the registered lowercase `pop` JOSE `typ` for signed proof-of-possession access-token wrappers; the `Pop` authorization-scheme name remains unchanged.
 - Preserve sanitized experimental MFA validation failure causes and link callback diagnostics to initiating operation correlation IDs without changing public error classifiers.
