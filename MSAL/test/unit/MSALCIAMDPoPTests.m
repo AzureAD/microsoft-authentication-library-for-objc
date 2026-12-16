@@ -78,6 +78,7 @@ static NSString * const MSALCIAMDPoPRefreshToken = @"ciam-test-refresh-token";
 static NSString * const MSALCIAMDPoPKeyId = @"Key-X";
 static NSString * const MSALCIAMDPoPConfirmation = @"eyJraWQiOiJLZXktWCJ9";
 static NSString * const MSALCIAMDPoPCallerProofErrorDescription = @"Synthetic unsupported caller-proof requirement.";
+static char MSALCIAMDPoPCompletionQueueKey;
 
 @interface MSALCIAMDPoPFlightProvider : NSObject <MSIDFlightManagerInterface>
 @property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *flights;
@@ -108,6 +109,7 @@ static NSString * const MSALCIAMDPoPCallerProofErrorDescription = @"Synthetic un
 @property (nonatomic) MSALBrokeredAvailability previousBrokerAvailability;
 @property (nonatomic) NSUInteger browserRequestCount;
 @property (nonatomic, nullable) MSIDTestURLResponse *authorizationCodeResponse;
+@property (nonatomic, nullable) dispatch_queue_t requestedCompletionQueue;
 
 @end
 
@@ -180,6 +182,12 @@ static NSString * const MSALCIAMDPoPCallerProofErrorDescription = @"Synthetic un
 
 - (void)testCIAMInteractive_whenParityEnabled_shouldBindCodeAndReturnRawTokenFromReopenedCache
 {
+    self.requestedCompletionQueue = dispatch_queue_create("com.microsoft.msal.ciam-dpop.completion", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_set_specific(self.requestedCompletionQueue,
+                                &MSALCIAMDPoPCompletionQueueKey,
+                                (__bridge void *)self.requestedCompletionQueue,
+                                NULL);
+
     [self prepareAuthorizationCodeResponseWithJSON:[self tokenJSONWithAccessToken:@"interactive-dpop-token"
                                                                         tokenType:MSID_OAUTH2_DPOP
                                                                      confirmation:MSALCIAMDPoPKeyId]];
@@ -613,6 +621,7 @@ static NSString * const MSALCIAMDPoPCallerProofErrorDescription = @"Synthetic un
     MSALInteractiveTokenParameters *parameters = [[MSALInteractiveTokenParameters alloc] initWithScopes:@[@"scope.one"] webviewParameters:webview];
     parameters.authenticationScheme = self.scheme;
     parameters.promptType = MSALPromptTypeLogin;
+    parameters.completionBlockQueue = self.requestedCompletionQueue;
     return [self acquireWithBlock:^(MSALCompletionBlock completionBlock)
     {
         [self.application acquireTokenWithParameters:parameters completionBlock:completionBlock];
@@ -624,6 +633,7 @@ static NSString * const MSALCIAMDPoPCallerProofErrorDescription = @"Synthetic un
     MSALSilentTokenParameters *parameters = [[MSALSilentTokenParameters alloc] initWithScopes:@[@"scope.one"] account:account];
     parameters.authenticationScheme = self.scheme;
     parameters.forceRefresh = forceRefresh;
+    parameters.completionBlockQueue = self.requestedCompletionQueue;
     return [self acquireWithBlock:^(MSALCompletionBlock completionBlock)
     {
         [self.application acquireTokenSilentWithParameters:parameters completionBlock:completionBlock];
@@ -637,9 +647,14 @@ static NSString * const MSALCIAMDPoPCallerProofErrorDescription = @"Synthetic un
     __block NSUInteger completionCount = 0;
     __block MSALResult *returnedResult = nil;
     __block NSError *returnedError = nil;
+    dispatch_queue_t requestedCompletionQueue = self.requestedCompletionQueue;
     acquisition(^(MSALResult *result, NSError *acquireError)
     {
         completionCount += 1;
+        if (requestedCompletionQueue)
+        {
+            XCTAssertEqual(dispatch_get_specific(&MSALCIAMDPoPCompletionQueueKey), (__bridge void *)requestedCompletionQueue);
+        }
         returnedResult = result;
         returnedError = acquireError;
         [completion fulfill];
