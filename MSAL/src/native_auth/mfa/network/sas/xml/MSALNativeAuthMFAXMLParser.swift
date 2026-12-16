@@ -27,11 +27,32 @@
 
 import Foundation
 
-internal final class MSALNativeAuthMFAXmlParser: NSObject, XMLParserDelegate {
-    var stack: [MSALNativeAuthMFAXml] = []
-    var root: MSALNativeAuthMFAXml?
-    var invalid = false
-    private var count = 0
+internal final class MSALNativeAuthMFAXMLParser: NSObject, XMLParserDelegate {
+    private var stack: [MSALNativeAuthMFAXMLElement] = []
+    private var root: MSALNativeAuthMFAXMLElement?
+    private var invalid = false
+
+    static func parse(_ data: Data) throws -> MSALNativeAuthMFAXMLElement {
+        guard let text = String(data: data, encoding: .utf8),
+              !text.localizedCaseInsensitiveContains("<!DOCTYPE"),
+              !text.localizedCaseInsensitiveContains("<!ENTITY") else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
+
+        let delegate = Self()
+        let parser = XMLParser(data: data)
+        parser.shouldProcessNamespaces = true
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = delegate
+
+        guard parser.parse(),
+              !delegate.invalid,
+              delegate.stack.isEmpty,
+              let root = delegate.root else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
+        return root
+    }
 
     func parser(
         _ parser: XMLParser,
@@ -40,13 +61,12 @@ internal final class MSALNativeAuthMFAXmlParser: NSObject, XMLParserDelegate {
         qualifiedName qName: String?,
         attributes attributeDict: [String: String]
     ) {
-        count += 1
-        guard count <= 4096, stack.count < 32, root == nil else {
+        guard root == nil else {
             invalid = true
             parser.abortParsing()
             return
         }
-        stack.append(MSALNativeAuthMFAXml(name: elementName, attributes: attributeDict))
+        stack.append(MSALNativeAuthMFAXMLElement(name: elementName, attributes: attributeDict))
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {

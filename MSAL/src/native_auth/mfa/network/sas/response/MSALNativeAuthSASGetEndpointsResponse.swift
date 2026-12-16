@@ -38,7 +38,7 @@ internal struct MSALNativeAuthSASGetEndpointsResponse: Sendable {
 }
 
 internal extension MSALNativeAuthSASGetEndpointsResponse {
-    init(xml: MSALNativeAuthMFAXml) throws {
+    init(xml: MSALNativeAuthMFAXMLElement) throws {
         _ = try xml.value("version")
         let defaultURL = try xml.value("defaultUrl")
         guard !defaultURL.isEmpty else { throw MSALNativeAuthMFAError.Reason.invalidResponse }

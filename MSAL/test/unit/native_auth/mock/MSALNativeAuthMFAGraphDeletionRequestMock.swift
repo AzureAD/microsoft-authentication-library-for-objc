@@ -91,7 +91,7 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
         }
     }
 
-    func sendSAS(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFAXml {
+    func sendSAS(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFAXMLElement {
         guard let url = URL(string: "https://sas.microsoft.com/pad") else {
             throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
@@ -126,7 +126,7 @@ private final class MSALNativeAuthMFASerializedSASRequestMock: MSALNativeAuthMFA
         self.completion = completion
         try super.init(
             endpoint: endpoint,
-            envelope: MSALNativeAuthMFAXml(name: "request"),
+            envelope: MSALNativeAuthMFAXMLElement(name: "request"),
             headers: [:],
             route: MSALNativeAuthSASLegacyRoute.phoneApp,
             correlationId: UUID()

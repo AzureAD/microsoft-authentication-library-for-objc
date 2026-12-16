@@ -51,7 +51,7 @@ internal extension MSALNativeAuthMFASASResponse {
         }
     }
 
-    private func enrollmentRejectionCode(in response: MSALNativeAuthMFAXml) throws -> String {
+    private func enrollmentRejectionCode(in response: MSALNativeAuthMFAXMLElement) throws -> String {
         guard response.children.contains(where: { $0.name == Self.errorElement }),
               let value = try response.child(Self.errorElement).optionalValue("Code") else {
             return Self.rejectedCode

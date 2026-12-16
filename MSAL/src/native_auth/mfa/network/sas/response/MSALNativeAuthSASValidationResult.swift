@@ -43,7 +43,7 @@ internal struct MSALNativeAuthSASValidationResult: Codable, Sendable {
 }
 
 internal extension MSALNativeAuthSASValidationResult {
-    init(xml: MSALNativeAuthMFAXml) throws {
+    init(xml: MSALNativeAuthMFAXMLElement) throws {
         let accountName = try xml.value("accountName")
         guard !accountName.isEmpty else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
         self.init(

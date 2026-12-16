@@ -62,7 +62,7 @@ internal enum MSALNativeAuthSASLegacyRoute: MSALNativeAuthMFASASRoute {
 }
 
 internal class MSALNativeAuthMFASASRequest: MSALNativeAuthMFAHttpRequest {
-    typealias XML = MSALNativeAuthMFAXml
+    typealias XML = MSALNativeAuthMFAXMLElement
     typealias SessionFactory = () throws -> MSIDURLSessionManager
     fileprivate static let postMethod = "POST"
 

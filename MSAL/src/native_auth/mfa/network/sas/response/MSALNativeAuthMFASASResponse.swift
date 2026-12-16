@@ -30,9 +30,9 @@ import Foundation
 /// Core logs the parsed object. Never interpolate XML, response bytes or credentials here.
 internal final class MSALNativeAuthMFASASResponse: NSObject, Sendable {
     static let rejectedCode = "Rejected"
-    let xml: MSALNativeAuthMFAXml
+    let xml: MSALNativeAuthMFAXMLElement
 
-    init(_ xml: MSALNativeAuthMFAXml) {
+    init(_ xml: MSALNativeAuthMFAXMLElement) {
         self.xml = xml
     }
 

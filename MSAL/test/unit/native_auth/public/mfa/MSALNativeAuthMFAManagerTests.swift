@@ -231,7 +231,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     @MainActor
     func testSASRequest_whenSerializedByCore_shouldPreserveXMLAndActionHeader() async throws {
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
-        let envelope = MSALNativeAuthMFAXml(name: "request", text: "A&B")
+        let envelope = MSALNativeAuthMFAXMLElement(name: "request", text: "A&B")
         let correlationId = UUID()
         let request = try MSALNativeAuthMFASASRequest(
             endpoint: endpoint,
@@ -270,8 +270,10 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
         let namespace = "http://www.phonefactor.com/PfPaWs"
         let soap = "http://schemas.xmlsoap.org/soap/envelope/"
-        let envelope = MSALNativeAuthMFAXml(name: "soap:Envelope", attributes: ["xmlns:soap": soap], children: [
-            MSALNativeAuthMFAXml(name: "soap:Body", children: [MSALNativeAuthMFAXml(name: "ActivateNew", attributes: ["xmlns": namespace])])
+        let envelope = MSALNativeAuthMFAXMLElement(name: "soap:Envelope", attributes: ["xmlns:soap": soap], children: [
+            MSALNativeAuthMFAXMLElement(name: "soap:Body", children: [
+                MSALNativeAuthMFAXMLElement(name: "ActivateNew", attributes: ["xmlns": namespace])
+            ])
         ])
         let request = try MSALNativeAuthMFASASRequest(
             endpoint: endpoint,
@@ -307,7 +309,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             XCTAssertEqual(request.url, endpoint)
             XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppStartDeviceTokenChangeV2Request")
             XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-client-tenant-id"), account.tenantId)
-            let envelope = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let envelope = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
             let fields = try envelope.child("request").child("phoneAppStartDeviceTokenChangeV2Request")
             XCTAssertEqual(try fields.value("newDeviceToken"), replacementToken)
             XCTAssertEqual(try fields.value("notificationType"), "APNS_SANDBOX")
@@ -328,7 +330,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             XCTAssertEqual(request.url, endpoint)
             XCTAssertEqual(request.value(forHTTPHeaderField: "SOAPAction"), namespace + "/ConfirmActivation")
             XCTAssertNil(request.value(forHTTPHeaderField: "x-ms-mac-action"))
-            let envelope = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let envelope = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
             let method = try envelope.child("Body").child("ConfirmActivation")
             XCTAssertEqual(try method.value("confirmationCode"), confirmationCode)
             return Data("""
@@ -402,22 +404,34 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
-    func testSASSerializer_whenLengthUnknown_shouldBoundActualXMLAndRedactDescription() throws {
+    func testSASSerializer_whenLengthUnknown_shouldRedactDescription() throws {
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
         let response = try XCTUnwrap(HTTPURLResponse(url: endpoint, statusCode: 200, httpVersion: nil, headerFields: nil))
         let serializer = MSALNativeAuthMFASASResponseSerializer(MSALNativeAuthSASLegacyRoute.phoneApp)
         let marker = "private-xml-marker"
         let xml = Data("<result>\(marker)</result>".utf8)
+
         let serialized = try serializer.responseObject(for: response, data: xml, context: nil)
+
         let result = try XCTUnwrap(serialized as? MSALNativeAuthMFASASResponse)
         XCTAssertEqual(result.xml.text, marker)
         XCTAssertFalse(result.description.contains(marker))
+    }
 
-        var oversized = xml
-        oversized.append(Data(repeating: 0x20, count: MSALNativeAuthMFAXml.maximumResponseBytes + 1 - xml.count))
-        XCTAssertThrowsError(try serializer.responseObject(for: response, data: oversized, context: nil)) {
-            XCTAssertEqual($0 as? Failure, .invalidResponse)
-        }
+    func testSASSerializer_whenValidXMLExceedsOneMiB_shouldParseResponse() throws {
+        let oneMiB = 1_048_576
+        let payload = String(repeating: "x", count: oneMiB)
+        let xml = Data("<result>\(payload)</result>".utf8)
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let response = try XCTUnwrap(HTTPURLResponse(
+            url: endpoint, statusCode: 200, httpVersion: nil, headerFields: ["Content-Length": String(xml.count)]
+        ))
+        let serializer = MSALNativeAuthMFASASResponseSerializer(MSALNativeAuthSASLegacyRoute.phoneApp)
+
+        let serialized = try serializer.responseObject(for: response, data: xml, context: nil)
+
+        let result = try XCTUnwrap(serialized as? MSALNativeAuthMFASASResponse)
+        XCTAssertEqual(result.xml.text.utf8.count, payload.utf8.count)
     }
 
     func testLegacyConfirmation_whenHTTPFailsOrXMLIsMalformed_shouldDistinguishErrors() async throws {
@@ -662,7 +676,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         <s:Envelope xmlns:s="urn:soap"><s:Body><Response><result>Success</result>\
         <detail><![CDATA[<challenge>&value]]></detail></Response></s:Body></s:Envelope>
         """
-        let root = try MSALNativeAuthMFAXml.parse(Data(xml.utf8))
+        let root = try MSALNativeAuthMFAXMLParser.parse(Data(xml.utf8))
         let response = try root.child("Body").child("Response")
         XCTAssertEqual(root.name, "Envelope")
         XCTAssertEqual(try response.value("result"), "Success")
@@ -672,11 +686,14 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
     func testXmlCodec_whenEncodingReservedCharacters_shouldRoundTripTextAndAttributes() throws {
         let value = "quotes \"' <tag> & value"
-        let node = MSALNativeAuthMFAXml(
-            name: "response", attributes: ["id": value], children: [MSALNativeAuthMFAXml(name: "value", text: value)]
+        let node = MSALNativeAuthMFAXMLElement(
+            name: "response", attributes: ["id": value], children: [MSALNativeAuthMFAXMLElement(name: "value", text: value)]
         )
-        XCTAssertTrue(node.encoded.contains("&quot;&apos; &lt;tag&gt; &amp; value"))
-        let decoded = try MSALNativeAuthMFAXml.parse(Data(node.encoded.utf8))
+
+        let encoded = node.encoded
+        let decoded = try MSALNativeAuthMFAXMLParser.parse(Data(encoded.utf8))
+
+        XCTAssertTrue(encoded.contains("&quot;&apos; &lt;tag&gt; &amp; value"))
         XCTAssertEqual(decoded.attributes["id"], value)
         XCTAssertEqual(try decoded.value("value"), value)
     }
@@ -689,14 +706,14 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             "<!ENTITY x 'expanded'><r/>"
         ].map { Data($0.utf8) } + [Data([0xFF, 0xFE, 0x00])]
         for data in invalid {
-            XCTAssertThrowsError(try MSALNativeAuthMFAXml.parse(data)) {
+            XCTAssertThrowsError(try MSALNativeAuthMFAXMLParser.parse(data)) {
                 XCTAssertEqual($0 as? Failure, .invalidResponse)
             }
         }
     }
 
     func testXmlCodec_whenChildDuplicatedOrNotScalar_shouldRejectLookup() throws {
-        let root = try MSALNativeAuthMFAXml.parse(Data("<r><v>one</v><v>two</v><nested><v/></nested></r>".utf8))
+        let root = try MSALNativeAuthMFAXMLParser.parse(Data("<r><v>one</v><v>two</v><nested><v/></nested></r>".utf8))
         XCTAssertThrowsError(try root.child("v")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
         XCTAssertThrowsError(try root.value("v")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
         XCTAssertThrowsError(try root.optionalValue("v")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
@@ -704,32 +721,25 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertThrowsError(try root.child("absent")) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
     }
 
-    func testXmlCodec_whenSizeDepthOrElementCountAtBoundary_shouldEnforceLimits() throws {
-        for size in [1_048_575, 1_048_576, 1_048_577] {
-            let data = Data(("<r>" + String(repeating: "x", count: size - 7) + "</r>").utf8)
-            XCTAssertEqual(data.count, size)
-            if size <= 1_048_576 {
-                XCTAssertEqual(try MSALNativeAuthMFAXml.parse(data).text.utf8.count, size - 7)
-            } else {
-                XCTAssertThrowsError(try MSALNativeAuthMFAXml.parse(data)) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
-            }
+    func testXmlCodec_whenDeeplyNested_shouldParseAllLevels() throws {
+        let depth = 33
+        let xml = String(repeating: "<n>", count: depth) + "leaf" + String(repeating: "</n>", count: depth)
+
+        var node = try MSALNativeAuthMFAXMLParser.parse(Data(xml.utf8))
+
+        for _ in 1..<depth {
+            node = try node.child("n")
         }
-        for depth in [31, 32, 33] {
-            let data = Data((String(repeating: "<n>", count: depth) + String(repeating: "</n>", count: depth)).utf8)
-            if depth <= 32 {
-                XCTAssertNoThrow(try MSALNativeAuthMFAXml.parse(data))
-            } else {
-                XCTAssertThrowsError(try MSALNativeAuthMFAXml.parse(data)) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
-            }
-        }
-        for count in [4095, 4096, 4097] {
-            let data = Data(("<r>" + String(repeating: "<n/>", count: count - 1) + "</r>").utf8)
-            if count <= 4096 {
-                XCTAssertEqual(try MSALNativeAuthMFAXml.parse(data).children.count, count - 1)
-            } else {
-                XCTAssertThrowsError(try MSALNativeAuthMFAXml.parse(data)) { XCTAssertEqual($0 as? Failure, .invalidResponse) }
-            }
-        }
+        XCTAssertEqual(node.text, "leaf")
+    }
+
+    func testXmlCodec_whenManyElements_shouldPreserveAllChildren() throws {
+        let childCount = 4_096
+        let xml = "<r>" + String(repeating: "<n/>", count: childCount) + "</r>"
+
+        let root = try MSALNativeAuthMFAXMLParser.parse(Data(xml.utf8))
+
+        XCTAssertEqual(root.children.count, childCount)
     }
 
     func testWrappedAuthNotification_shouldPreserveEnhancedFieldsAndIgnoreValidationOnlyFields() throws {
@@ -6018,7 +6028,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         )
 
         // Assert
-        let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(session.state.snapshot.requests.first?.httpBody))
+        let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(session.state.snapshot.requests.first?.httpBody))
         let context = try xml.child("request").child("phoneAppAuthenticationRequest").child("phoneAppContext")
         XCTAssertEqual(try context.value("oathCode"), ProofFixture.digest)
     }
@@ -6042,7 +6052,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         )
 
         // Assert
-        let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(session.state.snapshot.requests.first?.httpBody))
+        let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(session.state.snapshot.requests.first?.httpBody))
         let request = try xml.child("request").child("phoneAppCompleteDeviceTokenChangeV2Request")
         let sentAccount = try request.child("accounts").child("account")
         XCTAssertEqual(try sentAccount.value("phoneAppDetailId"), account.phoneAppDetailId)
@@ -6116,7 +6126,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(try encoder.encode(query), try encoder.encode(expected))
         let request = try XCTUnwrap(requests.snapshot.first)
         XCTAssertEqual(requests.snapshot.count, 1)
-        let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+        let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
         let fields = try xml.child("request").child("phoneAppCheckForAuthenticationRequest")
         XCTAssertEqual(try fields.value("deviceToken"), "global-activated-token")
         XCTAssertEqual(try fields.value("previousDeviceToken"), "global-previous-token")
@@ -6213,7 +6223,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             XCTAssertEqual(requests.snapshot.count, 1)
             let request = try XCTUnwrap(requests.snapshot.first)
             XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppAuthentication")
-            let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
             let context = try xml.child("request").child("phoneAppAuthenticationRequest").child("phoneAppContext")
             XCTAssertEqual(try context.value("guid"), requestGuid)
         }
@@ -6527,7 +6537,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             $0.value(forHTTPHeaderField: "x-ms-mac-action") == "PhoneAppCheckForAuthentication"
         })
         for request in requests.snapshot {
-            let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
             let fields = try xml.child("request").child("phoneAppCheckForAuthenticationRequest")
             XCTAssertEqual(try fields.value("deviceToken"), token)
             XCTAssertEqual(try fields.value("previousDeviceToken"), "global-previous")
@@ -6597,7 +6607,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let request = try XCTUnwrap(requests.snapshot.first)
         XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppPinValidation")
         XCTAssertEqual(request.url?.absoluteString, "https://sas.microsoft.com/pad")
-        let body = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+        let body = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
         let operation = try body.child("request").child("phoneAppPinValidationRequest")
         XCTAssertEqual(try operation.value("authenticate"), "yes")
         XCTAssertEqual(try operation.value("selectedEntropyNumber"), "42")
@@ -6743,7 +6753,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             XCTAssertEqual(request.url, endpoint)
             XCTAssertEqual(request.httpMethod, "POST")
             XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppPinValidation")
-            let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
             let operation = try xml.child("request").child("phoneAppPinValidationRequest")
             XCTAssertEqual(try xml.child("request").children.count, 1)
             XCTAssertEqual(try operation.value("authenticate"), "yes")
@@ -7063,7 +7073,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         for routing in ["", "<ReplicationScope/><RoutingHint/><CountryCode/>",
                         "<ReplicationScope>scope</ReplicationScope><RoutingHint>hint</RoutingHint><CountryCode>US</CountryCode>"] {
             // Arrange
-            let xml = try MSALNativeAuthMFAXml.parse(Data("""
+            let xml = try MSALNativeAuthMFAXMLParser.parse(Data("""
             <ActivateNewResponse>
             <activationInfo><Username>user@example.test</Username><OathTokenSecretKey>test-secret</OathTokenSecretKey>
             <ConfirmationCode>confirmation</ConfirmationCode><TenantId>tenant</TenantId><AzureObjectId>object</AzureObjectId>
@@ -7089,13 +7099,13 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
     func testLegacyActivationXML_whenActivationInfoMissingOrDuplicated_shouldRejectResponse() throws {
         // Arrange
-        let info = try MSALNativeAuthMFAXml.parse(Data("""
+        let info = try MSALNativeAuthMFAXMLParser.parse(Data("""
         <activationInfo><Username>user@example.test</Username><OathTokenSecretKey>test-secret</OathTokenSecretKey>
         <ConfirmationCode>confirmation</ConfirmationCode><TenantId>tenant</TenantId><AzureObjectId>object</AzureObjectId></activationInfo>
         """.utf8))
-        let cases: [[MSALNativeAuthMFAXml]] = [[], [info, info]]
+        let cases: [[MSALNativeAuthMFAXMLElement]] = [[], [info, info]]
         for children in cases {
-            let xml = MSALNativeAuthMFAXml(name: "ActivateNewResponse", children: children)
+            let xml = MSALNativeAuthMFAXMLElement(name: "ActivateNewResponse", children: children)
 
             // Act
             let result = Result { try MSALNativeAuthSASActivationResult(xml: xml) }
@@ -7112,12 +7122,12 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let fields = ["Username", "OathTokenSecretKey", "ConfirmationCode", "TenantId", "AzureObjectId"]
         for missing in fields {
             for omit in [false, true] {
-                let children = fields.compactMap { field -> MSALNativeAuthMFAXml? in
+                let children = fields.compactMap { field -> MSALNativeAuthMFAXMLElement? in
                     if field == missing && omit { return nil }
-                    return MSALNativeAuthMFAXml(name: field, text: field == missing ? "" : "value")
+                    return MSALNativeAuthMFAXMLElement(name: field, text: field == missing ? "" : "value")
                 }
-                let info = MSALNativeAuthMFAXml(name: "activationInfo", children: children)
-                let xml = MSALNativeAuthMFAXml(name: "ActivateNewResponse", children: [info])
+                let info = MSALNativeAuthMFAXMLElement(name: "activationInfo", children: children)
+                let xml = MSALNativeAuthMFAXMLElement(name: "ActivateNewResponse", children: [info])
 
                 // Act
                 let result = Result { try MSALNativeAuthSASActivationResult(xml: xml) }
@@ -7138,7 +7148,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let account = try XCTUnwrap(self.account)
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
         let activation = MSALNativeAuthMFARegistrationParameters(activationCode: "test-activation", activationURL: endpoint.absoluteString)
-        let activationXML = try MSALNativeAuthMFAXml.parse(Data("""
+        let activationXML = try MSALNativeAuthMFAXMLParser.parse(Data("""
         <ActivateNewResponse>
         <activationInfo><Username>\(account.username)</Username><OathTokenSecretKey>\(account.secret)</OathTokenSecretKey>
         <ConfirmationCode>confirmation</ConfirmationCode><TenantId>\(account.tenantId)</TenantId>
@@ -7194,7 +7204,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             XCTAssertEqual(requests.snapshot.map { $0.value(forHTTPHeaderField: "x-ms-mac-action") },
                            ["PhoneAppValidateDeviceToken", "PhoneAppCheckForAuthentication"])
             let request = try XCTUnwrap(requests.snapshot.last)
-            let xml = try MSALNativeAuthMFAXml.parse(XCTUnwrap(request.httpBody))
+            let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
             let fields = try xml.child("request").child("phoneAppCheckForAuthenticationRequest")
             XCTAssertEqual(try fields.value("dosPreventer"), stored.dosPreventer)
             XCTAssertEqual(try fields.value("deviceToken"), stored.activatedToken)

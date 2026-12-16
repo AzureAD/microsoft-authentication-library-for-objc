@@ -65,7 +65,7 @@ internal extension MSALNativeAuthSASAuthenticationResult {
     private static let standardMode = "standard"
     private static let disabled = "no"
 
-    init(xml: MSALNativeAuthMFAXml, expectedGuid: String) throws {
+    init(xml: MSALNativeAuthMFAXMLElement, expectedGuid: String) throws {
         let guid = try xml.value("guid")
         guard let responseID = UUID(uuidString: guid),
               expectedGuid.isEmpty || UUID(uuidString: expectedGuid) == responseID else {

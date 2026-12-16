@@ -39,10 +39,7 @@ internal final class MSALNativeAuthMFASASResponseSerializer: NSObject, MSIDRespo
         guard let response else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
         try route.validateSASResponse(response)
 
-        // Core has already buffered the response. The XML parser also checks the actual byte count.
-        guard response.expectedContentLength <= MSALNativeAuthMFAXml.maximumResponseBytes, let data else {
-            throw MSALNativeAuthMFAError.Reason.invalidResponse
-        }
-        return try MSALNativeAuthMFASASResponse(MSALNativeAuthMFAXml.parse(data))
+        guard let data else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+        return try MSALNativeAuthMFASASResponse(MSALNativeAuthMFAXMLParser.parse(data))
     }
 }

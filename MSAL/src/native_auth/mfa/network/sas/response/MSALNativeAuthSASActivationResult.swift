@@ -63,7 +63,7 @@ internal struct MSALNativeAuthSASActivationResult: Codable, Sendable {
 }
 
 internal extension MSALNativeAuthSASActivationResult {
-    init(xml: MSALNativeAuthMFAXml) throws {
+    init(xml: MSALNativeAuthMFAXMLElement) throws {
         let info = try xml.child("activationInfo")
         let username = try info.value("Username")
         let secret = try info.value("OathTokenSecretKey")
