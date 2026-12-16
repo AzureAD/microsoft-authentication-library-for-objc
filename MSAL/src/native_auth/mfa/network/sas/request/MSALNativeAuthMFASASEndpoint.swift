@@ -28,94 +28,84 @@
 import Foundation
 
 internal enum MSALNativeAuthMFASASEndpoint {
+    private typealias Failure = MSALNativeAuthMFAError.Reason
     private static let maximumURLBytes = 4096
+    private static let httpsScheme = "https"
+    private static let httpsPort = 443
+    private static let microsoftDomains = ["microsoft.com", "microsoft.us", "microsoft.cn"]
+    private static let padDomains = microsoftDomains + ["phonefactor.net"]
     private static let padPath = "/pad"
     private static let communicatorPath = "/mac/MobileAppCommunicator.svc"
-    enum Route: MSALNativeAuthMFASASRoute {
-        case activation, phoneApp
+    private static let communicatorQueryNames: Set<String> = ["su", "ignored"]
+    private static let forbiddenCharacters = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
 
-        func validate(_ request: URLRequest) throws {
-            guard let url = request.url, request.httpMethod == "POST", request.httpBody != nil else {
-                throw MSALNativeAuthMFAError.Reason.invalidResponse
-            }
-
-            switch self {
-            case .activation:
-                _ = try MSALNativeAuthMFASASEndpoint.validate(url.absoluteString)
-            case .phoneApp:
-                _ = try MSALNativeAuthMFASASEndpoint.phoneApp(url.absoluteString)
-            }
-        }
-
-        func validateSASResponse(_ response: HTTPURLResponse) throws {
-            guard response.statusCode == 200 else {
-                throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: response.statusCode)
-            }
-        }
-    }
-
-    static func validate(_ value: String, allowsLegacyService: Bool = false) throws -> URL {
-        try validate(value, allowsLegacyService: allowsLegacyService, allowsQuery: false)
-    }
-
-    private static func validate(_ value: String, allowsLegacyService: Bool, allowsQuery: Bool) throws -> URL {
-        let trustedDomains = ["microsoft.com", "microsoft.us", "microsoft.cn"] + (allowsLegacyService ? ["phonefactor.net"] : [])
+    static func activation(_ value: String) throws -> URL {
         guard value.utf8.count <= maximumURLBytes,
-              let parts = URLComponents(string: value),
-              parts.scheme?.lowercased() == "https",
-              parts.user == nil,
-              parts.password == nil,
-              parts.fragment == nil,
-              (allowsQuery || parts.query == nil),
-              parts.port == nil || parts.port == 443,
-              let host = parts.host?.lowercased(),
-              trustedDomains.contains(where: { domain in host == domain || host.hasSuffix("." + domain) }),
-              let url = parts.url else {
-            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
+              let parts = URLComponents(string: value), parts.query == nil else {
+            throw Failure.untrustedEndpoint
         }
-        return url
+        return try trustedURL(parts, domains: microsoftDomains)
     }
 
     static func notification(_ value: String) throws -> URL {
-        guard value.utf8.count <= maximumURLBytes else {
-            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
-        }
-
-        let absolute = value.contains("://") ? value : "https://" + value
-        guard let parts = URLComponents(string: absolute) else {
-            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
-        }
-
-        if parts.percentEncodedPath.isEmpty, parts.query == nil, parts.fragment == nil {
-            return try phoneApp(absolute + padPath)
-        }
-        return try phoneApp(absolute)
+        guard value.utf8.count <= maximumURLBytes else { throw Failure.untrustedEndpoint }
+        let absolute = value.contains("://") ? value : httpsScheme + "://" + value
+        return try phoneApp(absolute, defaultToPad: true)
     }
 
     static func phoneApp(_ value: String) throws -> URL {
+        try phoneApp(value, defaultToPad: false)
+    }
+
+    private static func phoneApp(_ value: String, defaultToPad: Bool) throws -> URL {
         guard value.utf8.count <= maximumURLBytes, !value.contains("\\"),
-              !value.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains($0) }),
-              let parts = URLComponents(string: value),
+              !value.unicodeScalars.contains(where: forbiddenCharacters.contains),
+              var parts = URLComponents(string: value),
               parts.url?.absoluteString == value,
-              let hostRange = parts.rangeOfHost, !value[hostRange].contains("%"),
-              [padPath, communicatorPath, communicatorPath + "/"].contains(parts.percentEncodedPath) else {
-            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
+              let hostRange = parts.rangeOfHost, !value[hostRange].contains("%") else {
+            throw Failure.untrustedEndpoint
         }
 
-        let isMAC = parts.percentEncodedPath != padPath
-        if let items = parts.queryItems {
-            guard isMAC, !items.isEmpty,
-                  Set(items.map(\.name)).count == items.count,
-                  items.allSatisfy({ item in
-                      guard ["su", "ignored"].contains(item.name), let value = item.value, !value.isEmpty else {
-                          return false
-                      }
-                      return !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
-                  }) else {
-                throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
+        if defaultToPad, parts.percentEncodedPath.isEmpty, parts.query == nil, parts.fragment == nil {
+            guard value.utf8.count + padPath.utf8.count <= maximumURLBytes else { throw Failure.untrustedEndpoint }
+            parts.percentEncodedPath = padPath
+        }
+
+        switch parts.percentEncodedPath {
+        case padPath:
+            guard parts.query == nil else { throw Failure.untrustedEndpoint }
+            return try trustedURL(parts, domains: padDomains)
+        case communicatorPath, communicatorPath + "/":
+            if let items = parts.queryItems {
+                try validateCommunicatorQuery(items)
+            }
+            return try trustedURL(parts, domains: microsoftDomains)
+        default:
+            throw Failure.untrustedEndpoint
+        }
+    }
+
+    private static func validateCommunicatorQuery(_ items: [URLQueryItem]) throws {
+        guard !items.isEmpty else { throw Failure.untrustedEndpoint }
+        var seen = Set<String>()
+        for item in items {
+            guard communicatorQueryNames.contains(item.name), seen.insert(item.name).inserted,
+                  let value = item.value, !value.isEmpty,
+                  !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+                throw Failure.untrustedEndpoint
             }
         }
+    }
 
-        return try validate(value, allowsLegacyService: !isMAC, allowsQuery: isMAC)
+    private static func trustedURL(_ parts: URLComponents, domains: [String]) throws -> URL {
+        guard parts.scheme?.lowercased() == httpsScheme,
+              parts.user == nil, parts.password == nil, parts.fragment == nil,
+              parts.port == nil || parts.port == httpsPort,
+              let host = parts.host?.lowercased(),
+              domains.contains(where: { host == $0 || host.hasSuffix("." + $0) }),
+              let url = parts.url else {
+            throw Failure.untrustedEndpoint
+        }
+        return url
     }
 }

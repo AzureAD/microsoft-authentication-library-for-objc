@@ -33,7 +33,7 @@ internal class MSALNativeAuthSASLegacyActivationRequest: MSALNativeAuthMFASASReq
     private static let activationService = "PfPaWs.asmx"
 
     init(operation: String, endpoint registrationURL: URL, fields: [XML], makeSessionManager: SessionFactory) throws {
-        let base = try MSALNativeAuthMFASASEndpoint.validate(registrationURL.absoluteString)
+        let base = try MSALNativeAuthMFASASEndpoint.activation(registrationURL.absoluteString)
         let endpoint = base.lastPathComponent.caseInsensitiveCompare(Self.activationService) == .orderedSame
             ? base : base.appendingPathComponent(Self.activationService)
         let method = XML(name: operation, attributes: ["xmlns": Self.namespace], children: fields)
@@ -43,7 +43,7 @@ internal class MSALNativeAuthSASLegacyActivationRequest: MSALNativeAuthMFASASReq
         )
         try super.init(
             endpoint: endpoint, envelope: envelope, headers: [Self.soapActionHeader: Self.namespace + "/" + operation],
-            route: MSALNativeAuthMFASASEndpoint.Route.activation, correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
+            route: MSALNativeAuthSASLegacyRoute.activation, correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
             responseEnvelope: .activation(operation: operation), makeSessionManager: makeSessionManager
         )
     }

@@ -129,6 +129,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let cases = [
             ("sas.phonefactor.net", legacy),
             ("https://sas.phonefactor.net", legacy),
+            ("sas.microsoft.us:443", government),
             (legacy, legacy),
             (government, government),
             (china, china),
@@ -156,6 +157,9 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             "https://user:password@\(host)/pad",
             "\(service)/pad#fragment",
             "https://%73as.microsoft.com/pad",
+            "%73as.microsoft.com",
+            "\(service)?su=test",
+            "\(service)/",
             "https://sas.microsoft.com.example.invalid/pad",
             "\(service)/other",
             "\(service)/pad?su=test",
@@ -176,6 +180,35 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                 XCTAssertEqual(error as? Failure, .untrustedEndpoint, input)
             }
         }
+    }
+
+    func testPhoneAppEndpoint_whenHostHasNoPath_shouldDefaultToPadOnlyForNotifications() throws {
+        // Arrange
+        let host = "https://sas.microsoft.com"
+
+        // Act
+        let notification = try MSALNativeAuthMFASASEndpoint.notification(host)
+        let direct = Result { try MSALNativeAuthMFASASEndpoint.phoneApp(host) }
+
+        // Assert
+        XCTAssertEqual(notification.absoluteString, host + "/pad")
+        XCTAssertThrowsError(try direct.get()) { XCTAssertEqual($0 as? Failure, .untrustedEndpoint) }
+    }
+
+    func testLegacyRoutes_whenActivationURLHasServicePath_shouldRejectItForPhoneApp() throws {
+        // Arrange
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.httpBody = Data("<request/>".utf8)
+
+        // Act
+        let activation = Result { try MSALNativeAuthSASLegacyRoute.activation.validate(request) }
+        let phoneApp = Result { try MSALNativeAuthSASLegacyRoute.phoneApp.validate(request) }
+
+        // Assert
+        XCTAssertNoThrow(try activation.get())
+        XCTAssertThrowsError(try phoneApp.get()) { XCTAssertEqual($0 as? Failure, .untrustedEndpoint) }
     }
 
     func testNotification_whenTopLevelTypePresent_shouldNotUseWrappedPayload() throws {
@@ -204,7 +237,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             endpoint: endpoint,
             envelope: envelope,
             headers: ["x-ms-mac-action": "GetDetails"],
-            route: MSALNativeAuthMFASASEndpoint.Route.phoneApp,
+            route: MSALNativeAuthSASLegacyRoute.phoneApp,
             correlationId: correlationId
         )
 
@@ -244,7 +277,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             endpoint: endpoint,
             envelope: envelope,
             headers: ["SOAPAction": namespace + "/ActivateNew"],
-            route: MSALNativeAuthMFASASEndpoint.Route.activation,
+            route: MSALNativeAuthSASLegacyRoute.activation,
             correlationId: UUID()
         )
 
@@ -312,7 +345,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     func testSASSerializer_whenLengthUnknown_shouldBoundActualXMLAndRedactDescription() throws {
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
         let response = try XCTUnwrap(HTTPURLResponse(url: endpoint, statusCode: 200, httpVersion: nil, headerFields: nil))
-        let serializer = MSALNativeAuthMFASASResponseSerializer(MSALNativeAuthMFASASEndpoint.Route.phoneApp)
+        let serializer = MSALNativeAuthMFASASResponseSerializer(MSALNativeAuthSASLegacyRoute.phoneApp)
         let marker = "private-xml-marker"
         let xml = Data("<result>\(marker)</result>".utf8)
         let serialized = try serializer.responseObject(for: response, data: xml, context: nil)

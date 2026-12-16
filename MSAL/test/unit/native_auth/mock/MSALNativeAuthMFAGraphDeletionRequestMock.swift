@@ -128,7 +128,7 @@ private final class MSALNativeAuthMFASerializedSASRequestMock: MSALNativeAuthMFA
             endpoint: endpoint,
             envelope: MSALNativeAuthMFAXml(name: "request"),
             headers: [:],
-            route: MSALNativeAuthMFASASEndpoint.Route.phoneApp,
+            route: MSALNativeAuthSASLegacyRoute.phoneApp,
             correlationId: UUID()
         )
     }

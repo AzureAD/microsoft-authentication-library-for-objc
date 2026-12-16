@@ -80,7 +80,7 @@ internal class MSALNativeAuthSASLegacyPhoneAppRequest: MSALNativeAuthMFASASReque
             endpoint: endpoint,
             envelope: Self.makeEnvelope(for: request),
             headers: requestHeaders,
-            route: MSALNativeAuthMFASASEndpoint.Route.phoneApp,
+            route: MSALNativeAuthSASLegacyRoute.phoneApp,
             correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
             responseEnvelope: .phoneApp(operation: operation.rawValue, responseTag: tags.response),
             makeSessionManager: makeSessionManager

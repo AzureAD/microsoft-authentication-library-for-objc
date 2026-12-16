@@ -33,9 +33,38 @@ internal protocol MSALNativeAuthMFASASRoute: Sendable {
     func validateSASResponse(_ response: HTTPURLResponse) throws
 }
 
+internal enum MSALNativeAuthSASLegacyRoute: MSALNativeAuthMFASASRoute {
+    case activation
+    case phoneApp
+
+    private static let httpOK = 200
+
+    func validate(_ request: URLRequest) throws {
+        guard let url = request.url,
+              request.httpMethod == MSALNativeAuthMFASASRequest.postMethod,
+              request.httpBody != nil else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
+
+        switch self {
+        case .activation:
+            _ = try MSALNativeAuthMFASASEndpoint.activation(url.absoluteString)
+        case .phoneApp:
+            _ = try MSALNativeAuthMFASASEndpoint.phoneApp(url.absoluteString)
+        }
+    }
+
+    func validateSASResponse(_ response: HTTPURLResponse) throws {
+        guard response.statusCode == Self.httpOK else {
+            throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: response.statusCode)
+        }
+    }
+}
+
 internal class MSALNativeAuthMFASASRequest: MSALNativeAuthMFAHttpRequest {
     typealias XML = MSALNativeAuthMFAXml
     typealias SessionFactory = () throws -> MSIDURLSessionManager
+    fileprivate static let postMethod = "POST"
 
     init(
         endpoint: URL,
@@ -47,7 +76,7 @@ internal class MSALNativeAuthMFASASRequest: MSALNativeAuthMFAHttpRequest {
         makeSessionManager: SessionFactory = MSALNativeAuthMFARequestConfigurator.makeSessionManager
     ) throws {
         var urlRequest = URLRequest(url: endpoint)
-        urlRequest.httpMethod = "POST"
+        urlRequest.httpMethod = Self.postMethod
         urlRequest.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
         for (name, value) in headers {
             urlRequest.setValue(value, forHTTPHeaderField: name)
