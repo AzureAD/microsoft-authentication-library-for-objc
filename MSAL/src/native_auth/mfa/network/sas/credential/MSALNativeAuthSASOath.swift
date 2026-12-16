@@ -27,29 +27,28 @@
 
 import Foundation
 import CryptoKit
+@_implementationOnly import MSAL_Private
 
-internal enum MSALNativeAuthSASProof {
-    static func validation(secret: String, counter: UInt64) throws -> String {
+internal enum MSALNativeAuthSASOath {
+    private static let base32Alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".utf8)
+    private static let base32Padding = UInt8(ascii: "=")
+
+    static func getValidationCode(secret: String, counter: UInt64) throws -> String {
         guard !secret.isEmpty else {
             throw MSALNativeAuthMFAError.Reason.missingSecretKey
         }
 
-        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".utf8)
-        let input = Array(secret.uppercased().utf8)
-        guard !input.isEmpty, input.count <= 1024 else {
-            throw MSALNativeAuthMFAError.Reason.invalidResponse
-        }
-
+        let input = secret.components(separatedBy: .whitespacesAndNewlines).joined().uppercased()
         var key = Data()
         var buffer: UInt32 = 0
         var bits = 0
         var padding = false
-        for character in input {
-            if character == 61 {
+        for character in input.utf8 {
+            if character == base32Padding {
                 padding = true
                 continue
             }
-            guard !padding, let index = alphabet.firstIndex(of: character) else {
+            guard !padding, let index = base32Alphabet.firstIndex(of: character) else {
                 throw MSALNativeAuthMFAError.Reason.invalidResponse
             }
 
@@ -68,6 +67,6 @@ internal enum MSALNativeAuthSASProof {
 
         let message = Data((0..<8).reversed().map { UInt8((counter >> ($0 * 8)) & 255) })
         let digest = HMAC<Insecure.SHA1>.authenticationCode(for: message, using: SymmetricKey(data: key))
-        return digest.map { String(format: "%02X", $0) }.joined()
+        return (Data(digest) as NSData).msidHexString().uppercased()
     }
 }

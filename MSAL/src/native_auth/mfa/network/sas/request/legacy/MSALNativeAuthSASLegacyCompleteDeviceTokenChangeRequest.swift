@@ -41,7 +41,7 @@ internal final class MSALNativeAuthSASLegacyCompleteDeviceTokenChangeRequest: MS
                     XML(name: "azureObjectId", text: account.objectId),
                     XML(name: "azureTenantId", text: account.tenantId),
                     XML(name: "phoneAppDetailId", text: account.phoneAppDetailId),
-                    XML(name: "oathCode", text: try MSALNativeAuthSASProof.validation(secret: account.secret, counter: counter))
+                    XML(name: "oathCode", text: try MSALNativeAuthSASOath.getValidationCode(secret: account.secret, counter: counter))
                 ])
             ])
         ], headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)

@@ -5862,30 +5862,44 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         // Arrange
         let cases: [(String, UInt64, String)] = [
             (ProofFixture.base32, 0, "CC93CF18508D94934C64B65D8BA7667FB7CDE4B0"),
-            (ProofFixture.base32.lowercased(), ProofFixture.counter, ProofFixture.digest)
+            (ProofFixture.base32.lowercased(), ProofFixture.counter, ProofFixture.digest),
+            (" GEZDGNBV\tGY3TQOJQ\r\nGEZDGNBV GY3TQOJQ ", ProofFixture.counter, ProofFixture.digest)
         ]
         for (secret, counter, expected) in cases {
             // Act
-            let proof = try MSALNativeAuthSASProof.validation(secret: secret, counter: counter)
+            let proof = try MSALNativeAuthSASOath.getValidationCode(secret: secret, counter: counter)
 
             // Assert
             XCTAssertEqual(proof, expected, "Counter \(counter)")
         }
     }
 
+    func testValidationProof_whenBase32SecretExceedsFormerLimit_shouldAcceptSecret() {
+        // Arrange
+        let formerLimit = 1024
+        let repetitions = formerLimit / ProofFixture.base32.utf8.count + 1
+        let secret = String(repeating: ProofFixture.base32, count: repetitions)
+
+        // Act
+        let result = Result { try MSALNativeAuthSASOath.getValidationCode(secret: secret, counter: ProofFixture.counter) }
+
+        // Assert
+        XCTAssertNoThrow(try result.get())
+    }
+
     func testValidationProof_whenSecretMalformed_shouldRejectBeforeSigning() {
         // Arrange
         let cases: [(String, Failure)] = [
             ("", .missingSecretKey),
+            (" \t\r\n", .invalidResponse),
             ("====", .invalidResponse),
             ("M0", .invalidResponse),
             ("MY=A", .invalidResponse),
-            ("MZ", .invalidResponse),
-            (String(repeating: "A", count: 1025), .invalidResponse)
+            ("MZ", .invalidResponse)
         ]
         for (secret, expected) in cases {
             // Act
-            let result = Result { try MSALNativeAuthSASProof.validation(secret: secret, counter: ProofFixture.counter) }
+            let result = Result { try MSALNativeAuthSASOath.getValidationCode(secret: secret, counter: ProofFixture.counter) }
 
             // Assert
             XCTAssertThrowsError(try result.get()) { error in

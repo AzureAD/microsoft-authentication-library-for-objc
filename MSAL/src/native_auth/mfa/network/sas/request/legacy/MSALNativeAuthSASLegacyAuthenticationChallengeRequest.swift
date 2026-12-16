@@ -34,7 +34,7 @@ internal final class MSALNativeAuthSASLegacyAuthenticationChallengeRequest: MSAL
     ) throws {
         let proof: String
         if let account, let counter {
-            proof = try MSALNativeAuthSASProof.validation(secret: account.secret, counter: counter)
+            proof = try MSALNativeAuthSASOath.getValidationCode(secret: account.secret, counter: counter)
         } else {
             proof = ""
         }

@@ -27,6 +27,7 @@
 
 import Foundation
 import CryptoKit
+@_implementationOnly import MSAL_Private
 
 /// Normalized SAS push content that can cross actor boundaries. Receipt alone never approves a sign-in.
 internal enum MSALNativeAuthSASNotification: Sendable {
@@ -224,8 +225,8 @@ internal enum MSALNativeAuthMFANotification {
                 return false
             }
             // Authenticator hashes the stored object ID's exact UTF-8 bytes, not a lowercased UUID.
-            let digest = SHA256.hash(data: Data(account.objectId.utf8)).map { String(format: "%02x", $0) }.joined()
-            return hash.caseInsensitiveCompare(digest) == .orderedSame
+            let digest = SHA256.hash(data: Data(account.objectId.utf8))
+            return hash.caseInsensitiveCompare((Data(digest) as NSData).msidHexString()) == .orderedSame
         }
         guard matches.count <= 1 else {
             throw MSALNativeAuthMFAError.Reason.unknownAccount
