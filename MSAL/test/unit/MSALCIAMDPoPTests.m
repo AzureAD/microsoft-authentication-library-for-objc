@@ -77,6 +77,7 @@ static NSString * const MSALCIAMDPoPAuthorizationCode = @"ciam-test-code";
 static NSString * const MSALCIAMDPoPRefreshToken = @"ciam-test-refresh-token";
 static NSString * const MSALCIAMDPoPKeyId = @"Key-X";
 static NSString * const MSALCIAMDPoPConfirmation = @"eyJraWQiOiJLZXktWCJ9";
+static NSString * const MSALCIAMDPoPCallerProofErrorDescription = @"Synthetic unsupported caller-proof requirement.";
 
 @interface MSALCIAMDPoPFlightProvider : NSObject <MSIDFlightManagerInterface>
 @property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *flights;
@@ -400,68 +401,63 @@ static NSString * const MSALCIAMDPoPConfirmation = @"eyJraWQiOiJLZXktWCJ9";
     }
 }
 
-- (void)testCIAMSilent_whenIssuerRequiresCallerProof_shouldReturnTerminalErrorWithoutDowngradeOrBrowser
+- (void)testCIAMSilent_whenNonceIsRequired_shouldReturnTerminalErrorWithoutDowngradeOrBrowser
 {
-    for (NSString *challenge in @[@"use_dpop_nonce", @"invalid_dpop_proof"])
-    {
-        [self resetApplicationAndTransport];
-        [self seedTokenForScheme:[MSIDAuthenticationScheme new] accessToken:@"cached-bearer-token"];
-        MSIDTestURLResponse *response = [self refreshResponseWithJSON:@{
-            @"error": challenge,
-            @"error_description": @"Synthetic unsupported caller-proof requirement."
-        }];
-        [response setResponseURL:response->_requestURL.absoluteString code:400 headerFields:@{@"DPoP-Nonce": @"synthetic-nonce"}];
-        [self enqueueResponses:@[[MSIDTestURLResponse oidcResponseForAuthority:MSALCIAMDPoPAuthorityURL], response]];
-        NSError *error = nil;
-
-        MSALResult *result = [self acquireSilentForAccount:self.account forceRefresh:YES error:&error];
-
-        XCTAssertNil(result);
-        XCTAssertEqualObjects(error.domain, MSALErrorDomain);
-        XCTAssertEqual(error.code, MSALErrorInternal);
-        XCTAssertEqualObjects(error.userInfo[MSALOAuthErrorKey], challenge);
-        XCTAssertEqualObjects(error.userInfo[MSALErrorDescriptionKey], @"Caller-key DPoP token-endpoint proofs are not supported.");
-        XCTAssertNotNil(error.userInfo[NSUnderlyingErrorKey]);
-        XCTAssertNil([self cachedTokenForScheme:self.nativeScheme]);
-        XCTAssertTrue([MSIDTestURLSession noResponsesLeft]);
-        XCTAssertEqual(self.browserRequestCount, 0U);
-    }
+    [self assertCallerProofChallenge:MSID_OAUTH2_ERROR_USE_DPOP_NONCE interactive:NO];
 }
 
-- (void)testCIAMInteractive_whenCachedRefreshTokenRequiresCallerProof_shouldNotFallBackToBrowser
+- (void)testCIAMSilent_whenProofIsInvalid_shouldReturnTerminalErrorWithoutDowngradeOrBrowser
 {
-    for (NSString *challenge in @[@"use_dpop_nonce", @"invalid_dpop_proof"])
+    [self assertCallerProofChallenge:MSID_OAUTH2_ERROR_INVALID_DPOP_PROOF interactive:NO];
+}
+
+- (void)testCIAMInteractive_whenCodeRedemptionRequiresNonce_shouldReturnTerminalErrorWithoutAdditionalBrowser
+{
+    [self assertCallerProofChallenge:MSID_OAUTH2_ERROR_USE_DPOP_NONCE interactive:YES];
+}
+
+- (void)testCIAMInteractive_whenCodeRedemptionRejectsProof_shouldReturnTerminalErrorWithoutAdditionalBrowser
+{
+    [self assertCallerProofChallenge:MSID_OAUTH2_ERROR_INVALID_DPOP_PROOF interactive:YES];
+}
+
+- (void)assertCallerProofChallenge:(NSString *)challenge interactive:(BOOL)interactive
+{
+    NSDictionary *responseJSON = @{
+        @"error": challenge,
+        @"error_description": MSALCIAMDPoPCallerProofErrorDescription
+    };
+    MSIDTestURLResponse *response = nil;
+    if (interactive)
     {
-        [self resetApplicationAndTransport];
-        [self seedTokenForScheme:[MSIDAuthenticationScheme new] accessToken:@"cached-bearer-token"];
-        MSIDTestURLResponse *response = [self refreshResponseWithJSON:@{
-            @"error": challenge,
-            @"error_description": @"Synthetic unsupported caller-proof requirement."
-        }];
-        [response setResponseURL:response->_requestURL.absoluteString code:400 headerFields:@{@"DPoP-Nonce": @"synthetic-nonce"}];
-        [self enqueueResponses:@[[MSIDTestURLResponse oidcResponseForAuthority:MSALCIAMDPoPAuthorityURL], response]];
-
-        MSALWebviewParameters *webview = [[MSALWebviewParameters alloc] initWithAuthPresentationViewController:[self.class sharedViewControllerStub]];
-        webview.webviewType = MSALWebviewTypeWKWebView;
-        MSALInteractiveTokenParameters *parameters = [[MSALInteractiveTokenParameters alloc] initWithScopes:@[@"scope.one"]
-                                                                                         webviewParameters:webview];
-        parameters.authenticationScheme = self.scheme;
-        parameters.account = self.account;
-        NSError *error = nil;
-
-        MSALResult *result = [self acquireWithBlock:^(MSALCompletionBlock completionBlock)
-        {
-            [self.application acquireTokenWithParameters:parameters completionBlock:completionBlock];
-        } error:&error];
-
-        XCTAssertNil(result);
-        XCTAssertEqualObjects(error.domain, MSALErrorDomain);
-        XCTAssertEqual(error.code, MSALErrorInternal);
-        XCTAssertEqualObjects(error.userInfo[MSALOAuthErrorKey], challenge);
-        XCTAssertEqualObjects(error.userInfo[MSALErrorDescriptionKey], @"Caller-key DPoP token-endpoint proofs are not supported.");
-        XCTAssertEqual(self.browserRequestCount, 0U);
-        XCTAssertTrue([MSIDTestURLSession noResponsesLeft]);
+        [self prepareAuthorizationCodeResponseWithJSON:responseJSON];
+        response = self.authorizationCodeResponse;
     }
+    else
+    {
+        [self seedTokenForScheme:[MSIDAuthenticationScheme new] accessToken:@"cached-bearer-token"];
+        response = [self refreshResponseWithJSON:responseJSON];
+    }
+    [response setResponseURL:response->_requestURL.absoluteString code:400 headerFields:@{@"DPoP-Nonce": @"synthetic-nonce"}];
+    [self enqueueResponses:@[[MSIDTestURLResponse oidcResponseForAuthority:MSALCIAMDPoPAuthorityURL], response]];
+    NSError *error = nil;
+
+    MSALResult *result = interactive ? [self acquireInteractiveWithError:&error]
+                                    : [self acquireSilentForAccount:self.account forceRefresh:YES error:&error];
+
+    XCTAssertNil(result);
+    XCTAssertEqualObjects(error.domain, MSALErrorDomain);
+    XCTAssertEqual(error.code, MSALErrorInternal);
+    XCTAssertEqualObjects(error.userInfo[MSALOAuthErrorKey], challenge);
+    XCTAssertEqualObjects(error.userInfo[MSALErrorDescriptionKey], MSALCIAMDPoPCallerProofErrorDescription);
+    NSError *underlyingError = error.userInfo[NSUnderlyingErrorKey];
+    XCTAssertNotNil(underlyingError);
+    XCTAssertEqualObjects(underlyingError.userInfo[MSALOAuthErrorKey], challenge);
+    XCTAssertEqualObjects(underlyingError.userInfo[MSALErrorDescriptionKey], MSALCIAMDPoPCallerProofErrorDescription);
+    XCTAssertNil([self cachedTokenForScheme:self.nativeScheme]);
+    XCTAssertTrue([MSIDTestURLSession noResponsesLeft]);
+    XCTAssertEqual(self.browserRequestCount, interactive ? 1U : 0U);
+    XCTAssertNil([self.application valueForKey:@"popManager"]);
 }
 
 - (void)resetApplicationAndTransport
