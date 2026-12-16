@@ -27,17 +27,29 @@
 
 import Foundation
 
-/// Registration metadata returned after validating delivery of an enrollment push.
-///
-/// The manager reconciles this response with the activation identity before confirming enrollment.
-/// Retained only for the current flow; a later enrollment must validate again.
-internal struct MSALNativeAuthSASValidationResult: Codable, Sendable {
-    /// Username to compare with activation; an empty value leaves activation as the identity source.
-    let username: String
-    /// Account display name used in the registration result.
-    let accountName: String
-    /// Server-provided grouping value retained with the registration for discovery identity matching.
-    let groupKey: String
-    /// Opaque SAS anti-abuse value retained for subsequent requests.
-    let dosPreventer: String
+internal final class MSALNativeAuthSASEndpointCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var endpoints: [String: MSALNativeAuthSASGetEndpointsResponse] = [:]
+    private var generations: [String: UUID] = [:]
+
+    func snapshot(for key: String) -> (endpoints: MSALNativeAuthSASGetEndpointsResponse?, generation: UUID?) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (endpoints[key], generations[key])
+    }
+
+    func store(_ value: MSALNativeAuthSASGetEndpointsResponse, for key: String, generation: UUID?) {
+        lock.lock()
+        defer { lock.unlock() }
+        // An invalidated request may finish, but must not repopulate the cache.
+        guard generations[key] == generation else { return }
+        endpoints[key] = value
+    }
+
+    func invalidate(_ key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        endpoints.removeValue(forKey: key)
+        generations[key] = UUID()
+    }
 }

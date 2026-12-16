@@ -155,7 +155,7 @@ The latest observation is memory-only. The shared `currentDeviceToken` helper la
 
 The persisted predecessor is meaningful only alongside a nonempty global activated token.
 
-The manager keeps encoded tokens distinct, including environment-qualified values (`sb-apns2-` versus `apns2-`), and uses singleton process ownership, sequential single-account V2 and no automatic retries. Keychain snapshot storage is implemented; the legacy SAS client is a fail-closed placeholder. Legacy pending discovery uses the global activated/previous pair through its query-account projection; concrete EEID support remains outside this layer.
+The manager keeps encoded tokens distinct, including environment-qualified values (`sb-apns2-` versus `apns2-`), and uses singleton process ownership, sequential single-account V2 and no automatic retries. Keychain snapshot storage and the concrete legacy SAS client are implemented in this layer. Legacy pending discovery uses the global activated/previous pair through its query-account projection; concrete EEID support remains outside this layer.
 
 ## Source references
 

@@ -153,7 +153,7 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// - Parameter endpoint: The account's existing destination used for discovery.
     /// - Returns: A server-provided routing map.
     /// - Throws: Unsupported discovery, invalid routing data, or an operation error.
-    func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASEndpoints
+    func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASGetEndpointsResponse
 
     /// Resolves the validated destination for a new operation, using this protocol's discovery/cache policy.
     /// Legacy may contact SAS on a cache miss; resolution does not always send a request.

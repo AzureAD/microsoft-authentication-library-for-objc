@@ -27,12 +27,14 @@
 
 import Foundation
 
-/// Server-provided SAS destinations indexed by replication scope.
-///
-/// Values remain strings until the SAS client selects and validates a destination for an operation.
-internal struct MSALNativeAuthSASEndpoints: Sendable {
-    /// Default destination supplied by discovery; its use depends on the client's routing rules.
-    let defaultURL: String
-    /// Mapping from replication-scope identifiers to destination strings.
-    let endpoints: [String: String]
+internal final class MSALNativeAuthSASLegacyValidateDeviceTokenRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
+    init(
+        guid: String, token: String, endpoint: URL,
+        makeSessionManager: SessionFactory
+    ) throws {
+        try super.init(operation: .validateDeviceToken, endpoint: endpoint, fields: [
+            Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: true),
+            XML(name: "validationResult", text: "yes"), XML(name: "accounts")
+        ], makeSessionManager: makeSessionManager)
+    }
 }
