@@ -29,16 +29,16 @@ import Foundation
 
 internal final class MSALNativeAuthSASEndpointCache: @unchecked Sendable {
     private let lock = NSLock()
-    private var endpoints: [String: MSALNativeAuthSASEndpoints] = [:]
+    private var endpoints: [String: MSALNativeAuthSASGetEndpointsResponse] = [:]
     private var generations: [String: UUID] = [:]
 
-    func snapshot(for key: String) -> (endpoints: MSALNativeAuthSASEndpoints?, generation: UUID?) {
+    func snapshot(for key: String) -> (endpoints: MSALNativeAuthSASGetEndpointsResponse?, generation: UUID?) {
         lock.lock()
         defer { lock.unlock() }
         return (endpoints[key], generations[key])
     }
 
-    func store(_ value: MSALNativeAuthSASEndpoints, for key: String, generation: UUID?) {
+    func store(_ value: MSALNativeAuthSASGetEndpointsResponse, for key: String, generation: UUID?) {
         lock.lock()
         defer { lock.unlock() }
         // An invalidated request may finish, but must not repopulate the cache.

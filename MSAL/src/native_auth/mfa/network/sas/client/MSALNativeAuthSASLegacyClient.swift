@@ -155,7 +155,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         from fields: [String: String], guid: String,
         accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
     ) throws -> MSALNativeAuthSASAuthenticationResult? {
-        _ = try MSALNativeAuthMFASASEndpoint.phoneApp(endpoint.absoluteString)
+        _ = try MSALNativeAuthSASEndpointValidator.phoneApp(endpoint.absoluteString)
         guard let enhanced = try MSALNativeAuthMFANotification.enhancedChallenge(
             from: fields, guid: guid, accounts: accounts, allowsDeviceBasedPush: false
         ) else { return nil }
@@ -200,14 +200,14 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
 
     // MARK: - Endpoint resolution
 
-    func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASEndpoints {
+    func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASGetEndpointsResponse {
         let request = try MSALNativeAuthSASLegacyGetEndpointsRequest(
             endpoint: endpoint,
             makeSessionManager: makeSessionManager
         )
 
         let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self)
-        return try MSALNativeAuthSASEndpoints(xml: response.xml)
+        return try MSALNativeAuthSASGetEndpointsResponse(xml: response.xml)
     }
 
     func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
@@ -227,7 +227,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         endpointCache.invalidate(account.endpoint.absoluteString)
     }
 
-    private func endpoint(for scope: String, in endpoints: MSALNativeAuthSASEndpoints) throws -> URL {
-        try MSALNativeAuthMFASASEndpoint.phoneApp(endpoints.endpoints[scope] ?? endpoints.defaultURL)
+    private func endpoint(for scope: String, in endpoints: MSALNativeAuthSASGetEndpointsResponse) throws -> URL {
+        try MSALNativeAuthSASEndpointValidator.phoneApp(endpoints.urlsByReplicationScope[scope] ?? endpoints.defaultURL)
     }
 }

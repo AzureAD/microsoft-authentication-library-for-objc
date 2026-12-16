@@ -30,29 +30,29 @@ import Foundation
 /// Server-provided SAS destinations indexed by replication scope.
 ///
 /// Values remain strings until the SAS client selects and validates a destination for an operation.
-internal struct MSALNativeAuthSASEndpoints: Sendable {
+internal struct MSALNativeAuthSASGetEndpointsResponse: Sendable {
     /// Default destination supplied by discovery; its use depends on the client's routing rules.
     let defaultURL: String
     /// Mapping from replication-scope identifiers to destination strings.
-    let endpoints: [String: String]
+    let urlsByReplicationScope: [String: String]
 }
 
-internal extension MSALNativeAuthSASEndpoints {
+internal extension MSALNativeAuthSASGetEndpointsResponse {
     init(xml: MSALNativeAuthMFAXml) throws {
         _ = try xml.value("version")
         let defaultURL = try xml.value("defaultUrl")
         guard !defaultURL.isEmpty else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
 
-        var endpoints: [String: String] = [:]
+        var urlsByReplicationScope: [String: String] = [:]
         for item in try xml.child("endpoints").children {
             let url = try item.value("url")
             let scopes = try item.value("replicationScopes").split(separator: ",", omittingEmptySubsequences: false)
             for scope in scopes {
                 let scope = scope.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !scope.isEmpty, endpoints[scope] == nil else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
-                endpoints[scope] = url
+                guard !scope.isEmpty, urlsByReplicationScope[scope] == nil else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+                urlsByReplicationScope[scope] = url
             }
         }
-        self.init(defaultURL: defaultURL, endpoints: endpoints)
+        self.init(defaultURL: defaultURL, urlsByReplicationScope: urlsByReplicationScope)
     }
 }

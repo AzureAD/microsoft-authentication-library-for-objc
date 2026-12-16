@@ -76,7 +76,7 @@ internal enum MSALNativeAuthSASNotification: Sendable {
         guard let type = try string(Key.type), let kind = Kind(rawValue: type) else { return nil }
         guard let guid = try string(Key.guid), UUID(uuidString: guid) != nil,
               let url = try string(Key.url, allowsEmpty: false) else { throw invalid }
-        let endpoint = try MSALNativeAuthMFASASEndpoint.notification(url)
+        let endpoint = try MSALNativeAuthSASEndpointValidator.notification(url)
         let counter = try string(Key.counter, allowsEmpty: false)
         let tenant = try string(Key.tenant, allowsEmpty: false)
 

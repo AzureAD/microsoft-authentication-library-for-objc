@@ -48,9 +48,9 @@ internal enum MSALNativeAuthSASLegacyRoute: MSALNativeAuthMFASASRoute {
 
         switch self {
         case .activation:
-            _ = try MSALNativeAuthMFASASEndpoint.activation(url.absoluteString)
+            _ = try MSALNativeAuthSASEndpointValidator.activation(url.absoluteString)
         case .phoneApp:
-            _ = try MSALNativeAuthMFASASEndpoint.phoneApp(url.absoluteString)
+            _ = try MSALNativeAuthSASEndpointValidator.phoneApp(url.absoluteString)
         }
     }
 

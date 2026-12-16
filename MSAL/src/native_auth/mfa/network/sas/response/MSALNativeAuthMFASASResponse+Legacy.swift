@@ -121,7 +121,7 @@ internal extension MSALNativeAuthSASPendingAuthentication {
             guid: "",
             registrationId: registrationId,
             groupKey: xml.optionalValue("groupKey") ?? "",
-            endpoint: MSALNativeAuthMFASASEndpoint.notification(host),
+            endpoint: MSALNativeAuthSASEndpointValidator.notification(host),
             username: xml.value("username"),
             counter: counter
         )

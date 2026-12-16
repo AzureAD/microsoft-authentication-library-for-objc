@@ -27,7 +27,7 @@
 
 import Foundation
 
-internal enum MSALNativeAuthMFASASEndpoint {
+internal enum MSALNativeAuthSASEndpointValidator {
     private typealias Failure = MSALNativeAuthMFAError.Reason
     private static let maximumURLBytes = 4096
     private static let httpsScheme = "https"

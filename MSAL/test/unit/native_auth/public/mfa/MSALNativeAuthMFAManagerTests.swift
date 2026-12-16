@@ -139,7 +139,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
         for (input, expected) in cases {
             // Act
-            let endpoint = try MSALNativeAuthMFASASEndpoint.notification(input)
+            let endpoint = try MSALNativeAuthSASEndpointValidator.notification(input)
 
             // Assert
             XCTAssertEqual(endpoint.absoluteString, expected, input)
@@ -173,7 +173,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
         for input in invalidURLs {
             // Act
-            let result = Result { try MSALNativeAuthMFASASEndpoint.notification(input) }
+            let result = Result { try MSALNativeAuthSASEndpointValidator.notification(input) }
 
             // Assert
             XCTAssertThrowsError(try result.get(), input) { error in
@@ -187,8 +187,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let host = "https://sas.microsoft.com"
 
         // Act
-        let notification = try MSALNativeAuthMFASASEndpoint.notification(host)
-        let direct = Result { try MSALNativeAuthMFASASEndpoint.phoneApp(host) }
+        let notification = try MSALNativeAuthSASEndpointValidator.notification(host)
+        let direct = Result { try MSALNativeAuthSASEndpointValidator.phoneApp(host) }
 
         // Assert
         XCTAssertEqual(notification.absoluteString, host + "/pad")
