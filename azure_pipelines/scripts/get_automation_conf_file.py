@@ -31,6 +31,13 @@ base64_encoded_conf_file = output_1 + "" + output_2
 # 3.2 Decode the back to text
 decoded_bytes = base64.b64decode(base64_encoded_conf_file)
 decoded_string = decoded_bytes.decode('utf-8')  # Assuming the decoded data is in UTF-8 encoding
+pipeline_certificate = os.environ.get("KEYVAULT_CERTIFICATE_DATA")
+if pipeline_certificate:
+    configuration = json.loads(decoded_string)
+    configuration["certificate_data"] = pipeline_certificate
+    # LabAuth is passwordless; do not retain the old JSON certificate's password.
+    configuration["certificate_password"] = ""
+    decoded_string = json.dumps(configuration)
 # 3.3 Write into local conf.json file
 print("Generating conf.json file...")
 file_path = "conf.json"

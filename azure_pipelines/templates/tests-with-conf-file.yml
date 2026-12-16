@@ -33,6 +33,14 @@ steps:
       gem install xcodeproj -N -v 1.27.0
     displayName: 'Install xcpretty v0.3.0 and xcodeproj'
 
+  # Bundle the current LabAuth certificate for consumers that read conf.json directly.
+  - task: AzureKeyVault@2
+    displayName: 'Fetch LabAuth from Key Vault'
+    inputs:
+      azureSubscription: 'AuthSdkResourceManager'
+      KeyVaultName: 'msidlabs'
+      SecretsFilter: 'LabAuth'
+
   - task: AzureCLI@2
     displayName: 'Read configuration from KeyVault'
     inputs:
@@ -41,13 +49,8 @@ steps:
       scriptLocation: 'inlineScript'
       inlineScript: 'python3 get_automation_conf_file.py'
       workingDirectory: azure_pipelines/scripts/
-
-  - task: AzureKeyVault@2
-    displayName: 'Fetch LabAuth from Key Vault'
-    inputs:
-      azureSubscription: 'AuthSdkResourceManager'
-      KeyVaultName: 'msidlabs'
-      SecretsFilter: 'LabAuth'
+    env:
+      KEYVAULT_CERTIFICATE_DATA: $(LabAuth)
 
   - task: Bash@3
     displayName: Build for testing
