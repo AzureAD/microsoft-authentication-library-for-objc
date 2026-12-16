@@ -342,6 +342,66 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    func testLegacyConfirmation_whenSOAPFails_shouldDistinguishFaultRejectionAndMalformedResult() async throws {
+        // Arrange
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
+        let cases: [(String, Failure)] = [
+            ("<Fault/>", .serviceFailure(operation: "ConfirmActivation", code: "SOAPFault")),
+            ("""
+            <ConfirmActivationResponse>
+                <ConfirmActivationResult> FALSE </ConfirmActivationResult><error><Code> 0012 </Code></error>
+            </ConfirmActivationResponse>
+            """, .enrollmentRejected(code: "0012")),
+            ("""
+            <ConfirmActivationResponse>
+                <ConfirmActivationResult>0</ConfirmActivationResult><error><Code>service text</Code></error>
+            </ConfirmActivationResponse>
+            """, .enrollmentRejected(code: "Rejected")),
+            ("""
+            <ConfirmActivationResponse>
+                <ConfirmActivationResult>yes</ConfirmActivationResult><phoneAppDetailId>unexpected</phoneAppDetailId>
+            </ConfirmActivationResponse>
+            """, .invalidResponse)
+        ]
+        for (body, expected) in cases {
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in
+                Data("<Envelope><Body>\(body)</Body></Envelope>".utf8)
+            })
+
+            // Act
+            let error = await captureMFAOperationError {
+                try await client.confirmActivation(code: "test-confirmation", endpoint: endpoint)
+            }
+
+            // Assert
+            XCTAssertEqual(error as? Failure, expected)
+        }
+    }
+
+    func testLegacyGetEndpoints_whenPhoneAppResponseIsRejectedOrMismatched_shouldFailBeforeReadingFields() async throws {
+        // Arrange
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
+        let fields = "<version>1</version><defaultUrl>\(endpoint.absoluteString)</defaultUrl><endpoints/>"
+        let cases: [(String, String, Failure)] = [
+            ("failure", "phoneAppGetEndpointsResponse", .serviceFailure(operation: "PhoneAppGetEndpoints", code: "Rejected")),
+            ("success", "phoneAppAuthenticationResponse", .invalidResponse)
+        ]
+        for (disposition, tag, expected) in cases {
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in
+                Data("""
+                <pfpMessage><response><status disposition="\(disposition)"/>
+                <\(tag)>\(fields)</\(tag)></response></pfpMessage>
+                """.utf8)
+            })
+
+            // Act
+            let error = await captureMFAOperationError { try await client.getEndpoints(endpoint: endpoint) }
+
+            // Assert
+            XCTAssertEqual(error as? Failure, expected)
+        }
+    }
+
     func testSASSerializer_whenLengthUnknown_shouldBoundActualXMLAndRedactDescription() throws {
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
         let response = try XCTUnwrap(HTTPURLResponse(url: endpoint, statusCode: 200, httpVersion: nil, headerFields: nil))

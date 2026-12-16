@@ -53,7 +53,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             makeSessionManager: makeSessionManager
         )
 
-        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self)
+        let response = try await request.sendSASRequest()
         return try MSALNativeAuthSASActivationResult(xml: response.xml)
     }
 
@@ -64,7 +64,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             makeSessionManager: makeSessionManager
         )
 
-        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self)
+        let response = try await request.sendSASRequest()
         return try response.registrationId()
     }
 
@@ -76,7 +76,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             makeSessionManager: makeSessionManager
         )
 
-        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self)
+        let response = try await request.sendSASRequest()
         return try MSALNativeAuthSASValidationResult(xml: response.xml)
     }
 
@@ -93,7 +93,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             makeSessionManager: makeSessionManager
         )
 
-        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self)
+        let response = try await request.sendSASRequest()
         try response.validateTokenChangeStart()
     }
 
@@ -108,7 +108,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             makeSessionManager: makeSessionManager
         )
 
-        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self)
+        let response = try await request.sendSASRequest()
         try response.validateTokenChangeCompletion(registrationId: account.phoneAppDetailId)
     }
 
@@ -124,7 +124,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             makeSessionManager: makeSessionManager
         )
 
-        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self)
+        let response = try await request.sendSASRequest()
         return try MSALNativeAuthSASPendingAuthentication(response: response)
     }
 
@@ -147,7 +147,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             makeSessionManager: makeSessionManager
         )
 
-        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self)
+        let response = try await request.sendSASRequest()
         return try MSALNativeAuthSASAuthenticationResult(xml: response.xml, expectedGuid: guid)
     }
 
@@ -177,7 +177,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             makeSessionManager: makeSessionManager
         )
 
-        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self)
+        let response = try await request.sendSASRequest()
         return try response.numberMatchingDecision()
     }
 
@@ -194,7 +194,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             makeSessionManager: makeSessionManager
         )
 
-        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self)
+        let response = try await request.sendSASRequest()
         try response.validateAuthenticationResult()
     }
 
@@ -206,7 +206,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
             makeSessionManager: makeSessionManager
         )
 
-        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self)
+        let response = try await request.sendSASRequest()
         return try MSALNativeAuthSASGetEndpointsResponse(xml: response.xml)
     }
 

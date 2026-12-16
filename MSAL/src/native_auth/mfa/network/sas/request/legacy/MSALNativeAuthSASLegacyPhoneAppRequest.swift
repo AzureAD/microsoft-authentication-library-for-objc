@@ -63,6 +63,7 @@ internal enum MSALNativeAuthSASLegacyPhoneAppOperation: String {
 internal class MSALNativeAuthSASLegacyPhoneAppRequest: MSALNativeAuthMFASASRequest {
     private static let phoneAppActionHeader = "x-ms-mac-action"
     private static let protocolVersion = "1.6"
+    private let operation: MSALNativeAuthSASLegacyPhoneAppOperation
 
     init(
         operation: MSALNativeAuthSASLegacyPhoneAppOperation,
@@ -71,8 +72,8 @@ internal class MSALNativeAuthSASLegacyPhoneAppRequest: MSALNativeAuthMFASASReque
         headers: [String: String] = [:],
         makeSessionManager: SessionFactory
     ) throws {
-        let tags = operation.xmlTags
-        let request = XML(name: tags.request, children: fields)
+        self.operation = operation
+        let request = XML(name: operation.xmlTags.request, children: fields)
         var requestHeaders = headers
         requestHeaders[Self.phoneAppActionHeader] = operation.rawValue
 
@@ -82,9 +83,13 @@ internal class MSALNativeAuthSASLegacyPhoneAppRequest: MSALNativeAuthMFASASReque
             headers: requestHeaders,
             route: MSALNativeAuthSASLegacyRoute.phoneApp,
             correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
-            responseEnvelope: .phoneApp(operation: operation.rawValue, responseTag: tags.response),
             makeSessionManager: makeSessionManager
         )
+    }
+
+    func sendSASRequest(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFASASResponse {
+        let response = try await sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self, isolation: isolation)
+        return try response.phoneAppResponse(for: operation)
     }
 
     private static func makeEnvelope(for request: XML) -> XML {

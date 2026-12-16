@@ -32,7 +32,7 @@ internal final class MSALNativeAuthSASLegacyConfirmActivationRequest: MSALNative
         code: String, endpoint: URL,
         makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: "ConfirmActivation", endpoint: endpoint, fields: [
+        try super.init(operation: .confirmActivation, endpoint: endpoint, fields: [
             XML(name: "confirmationCode", text: code)
         ], makeSessionManager: makeSessionManager)
     }

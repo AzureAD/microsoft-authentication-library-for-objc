@@ -32,7 +32,7 @@ internal final class MSALNativeAuthSASLegacyActivateRequest: MSALNativeAuthSASLe
         code: String, token: String, deviceName: String, endpoint: URL,
         makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: "ActivateNew", endpoint: endpoint, fields: [
+        try super.init(operation: .activateNew, endpoint: endpoint, fields: [
             XML(name: "activationParams", children: [
                 XML(name: "ActivationCode", text: code),
                 XML(name: "DeviceToken", text: token),

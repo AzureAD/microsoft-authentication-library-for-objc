@@ -72,7 +72,6 @@ internal class MSALNativeAuthMFASASRequest: MSALNativeAuthMFAHttpRequest {
         headers: [String: String],
         route: any MSALNativeAuthMFASASRoute,
         correlationId: UUID,
-        responseEnvelope: MSALNativeAuthMFASASResponseSerializer.Envelope = .raw,
         makeSessionManager: SessionFactory = MSALNativeAuthMFARequestConfigurator.makeSessionManager
     ) throws {
         var urlRequest = URLRequest(url: endpoint)
@@ -90,7 +89,7 @@ internal class MSALNativeAuthMFASASRequest: MSALNativeAuthMFAHttpRequest {
             self,
             urlRequest: urlRequest,
             correlationId: correlationId,
-            responseSerializer: MSALNativeAuthMFASASResponseSerializer(route, envelope: responseEnvelope),
+            responseSerializer: MSALNativeAuthMFASASResponseSerializer(route),
             makeSessionManager: makeSessionManager
         )
     }
