@@ -211,6 +211,29 @@ We enthusiastically welcome contributions and feedback. You can clone the repo a
 
 This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/). For more information see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/) or contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additional questions or comments.
 
+### DPoP testing branch
+
+`fidelianawar/dpop-testing` combines the MSAL and browser-based CIAM feature code with its published Common dependency. The existing iOS and Mac test apps offer **Bearer**, **PoP** and **DPoP**; their ordinary token-result display is preserved.
+
+| Built-in profile | Behavior |
+| --- | --- |
+| **DPoP Broker (iOS)** / **DPoP Broker (Mac)** | Acquisition only, using the existing platform-specific test-app registration and redirect. No resource request. |
+| **DPoP Graph (iOS binding check)** / **DPoP Graph (Mac binding check)** | Opt-in `GET https://graph.microsoft.com/v1.0/me` with matching-key, wrong-key and missing-proof observations. Select `User.Read`. |
+
+These public test profiles are included in the repository; no personal settings header, account or tenant is required to build them. Select your approved authority and test account in the existing UI. The UI's **DPoP** selection supplies `token_type=DPoP` and an encoded `req_cnf` using an RSA-2048 key owned by the test client. That key is ephemeral, remains in memory, and is reused for interactive and silent requests while the same DPoP profile remains selected. Switching to another DPoP profile or restarting the caller creates a new key. The helper uses the synchronized branch's existing `MSALAuthenticationSchemeDPoP` confirmation API and result validation; the key and resource signer belong only to the test client.
+
+1. In Xcode, use `MSAL.xcworkspace` for standalone client tests. For the complete Broker checkout, use only its `ADAuthenticationBroker.xcworkspace`, which already includes MSAL. Run **ADBTestApp**, then **MSAL Test App (iOS)** on the approved device. On Mac, use **ADBMacOSTestApp** and **MSAL Test App (Mac)** with the intended receiver configured.
+2. Select the matching platform profile, authority, scopes and **DPoP**, then acquire interactively. Select the returned account to exercise silent acquisition. A silent result can come from cache; fresh issuance and Broker-cache provenance need separate observation.
+3. Use the existing Mac **XPC Mode** control for explicitly selected XPC routes. Its default does not automatically qualify XPC. An SSO test requires an effective managed SSO configuration selecting the intended installed receiver; an installed app alone is insufficient.
+
+The test client uses normal SDK routing. It does not force any flight, capability, Broker route or test slice. Shipping rollout gates and service eligibility still apply. The synchronized source includes browser CIAM and JS bridge support, but those routes require their own approved authority or browser host; the DPoP selector alone does not establish an end-to-end pass for them.
+
+For resource-enabled profiles the caller keeps the access token raw in `Authorization: DPoP <AT>` and signs a separate fresh RS256 proof. The helper observes HTTP headers only, refuses redirects, disables cookies, credential storage and response caching, and can retry a resource `use_dpop_nonce` challenge once with a fresh proof. A nonce never changes the original acquisition confirmation.
+
+Resource output is bounded and appended only to its corresponding result. The generic binding harness reports a pass only for explicit DPoP `invalid_dpop_proof` rejections. Graph may instead return `invalid_token` for a wrong key or `invalid_request` for a missing proof; those remain **inconclusive** under this conservative criterion. These observations do not verify the issuer signature or JWT `cnf.jkt`; no token or proof is exported to a decoder.
+
+The restored `MSALTestAppDPoPSchemeTests` run in the existing iOS and Mac unit-test targets and use ephemeral keys, an in-memory cache data source and fake HTTP transport. They cover result isolation, binding/type rejection, proof signatures, nonce retry and transport failure completion. They do not prove native Keychain persistence or live service enforcement. **This branch was checked statically only; build and run the test schemes in Xcode before relying on it.**
+
 ## Security library
 
 This library controls how users sign-in and access services. We recommend you always take the latest version of our library in your app when possible. We use [semantic versioning](http://semver.org), so you can control the risk associated with updating your app. As an example, always downloading the latest minor version number (e.g. x.*y*.x) ensures you get the latest security and feature enhancements, but our API surface remains the same. You can always see the latest version and release notes under the Releases tab of GitHub.

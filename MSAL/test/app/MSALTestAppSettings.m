@@ -118,6 +118,20 @@ static NSDictionary *s_currentProfile = nil;
                                    @"redirectUri" :@"msauth.com.microsoft.MSALAutomationApp://auth"};
     
     s_profiles = [[NSMutableDictionary alloc] initWithObjectsAndKeys:defaultValue, defaultKey, defaultMacValue, defaultMacKey, defaultAutomationValue, defaultAutomationKey, nil];
+    for (NSString *platform in @[@"iOS", @"Mac"])
+    {
+        NSDictionary *registration = [platform isEqualToString:@"iOS"] ? defaultValue : defaultMacValue;
+        NSMutableDictionary *brokerProfile = [registration mutableCopy];
+        brokerProfile[@"dpopValidateResource"] = @NO;
+        s_profiles[[NSString stringWithFormat:@"DPoP Broker (%@)", platform]] = [brokerProfile copy];
+
+        NSMutableDictionary *resourceProfile = [registration mutableCopy];
+        resourceProfile[@"dpopValidateResource"] = @YES;
+        resourceProfile[@"dpopValidateBinding"] = @YES;
+        resourceProfile[@"dpopRequestUrl"] = @"https://graph.microsoft.com/v1.0/me";
+        resourceProfile[@"dpopHttpMethod"] = @"GET";
+        s_profiles[[NSString stringWithFormat:@"DPoP Graph (%@ binding check)", platform]] = [resourceProfile copy];
+    }
     s_additionalProfiles = _additionalProfiles();
     [s_profiles addEntriesFromDictionary:s_additionalProfiles];
     
