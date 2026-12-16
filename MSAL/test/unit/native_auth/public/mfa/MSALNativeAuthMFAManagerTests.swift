@@ -6611,7 +6611,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         guard case .authentication(let guid, let endpoint, let fields) = parsed else {
             throw Failure.unexpectedNotification
         }
-        return try client.authenticationChallenge(from: fields, guid: guid, token: token, accounts: accounts, endpoint: endpoint)
+        return try client.authenticationChallenge(from: fields, guid: guid, accounts: accounts, endpoint: endpoint)
     }
 
     func testLegacyNumberMatching_whenRecognizedResult_shouldReturnDecisionWithOneRequest() async throws {
@@ -6955,25 +6955,53 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     func testLegacyActivationXML_whenRoutingAbsentEmptyOrPresent_shouldPreserveOptionalMetadata() throws {
         for routing in ["", "<ReplicationScope/><RoutingHint/><CountryCode/>",
                         "<ReplicationScope>scope</ReplicationScope><RoutingHint>hint</RoutingHint><CountryCode>US</CountryCode>"] {
+            // Arrange
             let xml = try MSALNativeAuthMFAXml.parse(Data("""
+            <ActivateNewResponse>
             <activationInfo><Username>user@example.test</Username><OathTokenSecretKey>test-secret</OathTokenSecretKey>
             <ConfirmationCode>confirmation</ConfirmationCode><TenantId>tenant</TenantId><AzureObjectId>object</AzureObjectId>
             \(routing)</activationInfo>
+            </ActivateNewResponse>
             """.utf8))
+            let hasRouting = routing.contains(">scope<")
+
+            // Act
             let result = try MSALNativeAuthSASActivationResult(xml: xml)
+
+            // Assert
             XCTAssertEqual(result.username, "user@example.test")
             XCTAssertEqual(result.secret, "test-secret")
             XCTAssertEqual(result.confirmationCode, "confirmation")
             XCTAssertEqual(result.tenantId, "tenant")
             XCTAssertEqual(result.objectId, "object")
-            let hasRouting = routing.contains(">scope<")
             XCTAssertEqual(result.replicationScope, hasRouting ? "scope" : nil)
             XCTAssertEqual(result.routingHint, hasRouting ? "hint" : nil)
             XCTAssertEqual(result.countryCode, hasRouting ? "US" : nil)
         }
     }
 
-    func testLegacyActivationXML_whenRequiredFieldMissingOrEmpty_shouldRejectResponse() throws {
+    func testLegacyActivationXML_whenActivationInfoMissingOrDuplicated_shouldRejectResponse() throws {
+        // Arrange
+        let info = try MSALNativeAuthMFAXml.parse(Data("""
+        <activationInfo><Username>user@example.test</Username><OathTokenSecretKey>test-secret</OathTokenSecretKey>
+        <ConfirmationCode>confirmation</ConfirmationCode><TenantId>tenant</TenantId><AzureObjectId>object</AzureObjectId></activationInfo>
+        """.utf8))
+        let cases: [[MSALNativeAuthMFAXml]] = [[], [info, info]]
+        for children in cases {
+            let xml = MSALNativeAuthMFAXml(name: "ActivateNewResponse", children: children)
+
+            // Act
+            let result = Result { try MSALNativeAuthSASActivationResult(xml: xml) }
+
+            // Assert
+            XCTAssertThrowsError(try result.get()) {
+                XCTAssertEqual($0 as? Failure, .invalidResponse)
+            }
+        }
+    }
+
+    func testLegacyActivationXML_whenRequiredFieldMissingOrEmpty_shouldRejectResponse() {
+        // Arrange
         let fields = ["Username", "OathTokenSecretKey", "ConfirmationCode", "TenantId", "AzureObjectId"]
         for missing in fields {
             for omit in [false, true] {
@@ -6981,8 +7009,14 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                     if field == missing && omit { return nil }
                     return MSALNativeAuthMFAXml(name: field, text: field == missing ? "" : "value")
                 }
-                let xml = MSALNativeAuthMFAXml(name: "activationInfo", children: children)
-                XCTAssertThrowsError(try MSALNativeAuthSASActivationResult(xml: xml)) {
+                let info = MSALNativeAuthMFAXml(name: "activationInfo", children: children)
+                let xml = MSALNativeAuthMFAXml(name: "ActivateNewResponse", children: [info])
+
+                // Act
+                let result = Result { try MSALNativeAuthSASActivationResult(xml: xml) }
+
+                // Assert
+                XCTAssertThrowsError(try result.get()) {
                     XCTAssertEqual($0 as? Failure, .invalidResponse)
                 }
             }
@@ -6991,15 +7025,18 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
     // swiftlint:disable:next function_body_length
     func testLegacyEnrollment_whenGroupKeyMissingOrEmpty_shouldPersistAndAllowPendingDiscovery() async throws {
+        // Arrange
         let sas = try XCTUnwrap(self.sas)
         let storage = try XCTUnwrap(self.storage)
         let account = try XCTUnwrap(self.account)
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
         let activation = MSALNativeAuthMFARegistrationParameters(activationCode: "test-activation", activationURL: endpoint.absoluteString)
         let activationXML = try MSALNativeAuthMFAXml.parse(Data("""
+        <ActivateNewResponse>
         <activationInfo><Username>\(account.username)</Username><OathTokenSecretKey>\(account.secret)</OathTokenSecretKey>
         <ConfirmationCode>confirmation</ConfirmationCode><TenantId>\(account.tenantId)</TenantId>
         <AzureObjectId>\(account.objectId)</AzureObjectId></activationInfo>
+        </ActivateNewResponse>
         """.utf8))
         let activationResult = try MSALNativeAuthSASActivationResult(xml: activationXML)
         let notification = MSALNativeAuthSASNotification.validation(MSALNativeAuthSASValidationNotification(
@@ -7033,13 +7070,17 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                 $0.notification = .success(notification)
                 $0.onActivate = { _ = try await sut.handlePushNotification(payload: sas.notificationPayload()) }
             }
+
+            // Act
             _ = try await sut.registerAuthMethod(registrationParameters: activation)
             let stored = try XCTUnwrap(storage.state.snapshot.stored.accounts.first)
+            let pending = try await client.checkForAuthentication(account: stored, previousToken: nil, endpoint: endpoint)
+
+            // Assert
             XCTAssertEqual(stored.groupKey, "")
             XCTAssertEqual(stored.username, account.username)
             XCTAssertEqual(stored.name, "Server account")
             XCTAssertEqual(stored.dosPreventer, "server-dos")
-            let pending = try await client.checkForAuthentication(account: stored, previousToken: nil, endpoint: endpoint)
             XCTAssertEqual(pending?.groupKey, stored.groupKey)
             XCTAssertEqual(pending?.registrationId, stored.phoneAppDetailId)
             XCTAssertEqual(pending?.username, stored.username)

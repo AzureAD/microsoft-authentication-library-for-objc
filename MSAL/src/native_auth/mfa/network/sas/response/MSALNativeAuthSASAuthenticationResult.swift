@@ -59,3 +59,69 @@ internal struct MSALNativeAuthSASAuthenticationResult: Sendable {
     /// Optional display-name refresh; absent or blank values preserve the stored name.
     var accountName: String? = nil
 }
+
+internal extension MSALNativeAuthSASAuthenticationResult {
+    private typealias Failure = MSALNativeAuthMFAError.Reason
+    private static let standardMode = "standard"
+    private static let disabled = "no"
+
+    init(xml: MSALNativeAuthMFAXml, expectedGuid: String) throws {
+        let guid = try xml.value("guid")
+        guard let responseID = UUID(uuidString: guid),
+              expectedGuid.isEmpty || UUID(uuidString: expectedGuid) == responseID else {
+            throw Failure.invalidResponse
+        }
+
+        let info = try xml.child("phoneAppInfo")
+        var requiresNumber = !(try info.value("firstEntropyChallenge")).isEmpty
+        let policy = try info.optionalValue("userCredentialPolicy") ?? ""
+        var policySupported = try info.attributes["mode"] == Self.standardMode
+            && info.value("returnLocationData") == Self.disabled
+            && info.value("isSilent") == Self.disabled
+            && (info.optionalValue("isAppLockRequired") ?? Self.disabled) == Self.disabled
+        do {
+            let credentialPolicy = try MSALNativeAuthMFACredentialPolicy(encoded: policy)
+            requiresNumber = requiresNumber || credentialPolicy.requiresNumberMatching
+        } catch Failure.unsupportedPolicy {
+            policySupported = false
+        }
+
+        try self.init(
+            guid: guid,
+            registrationId: info.value("phoneAppDetailId"),
+            tenantId: info.value("tenantId"),
+            objectId: info.value("azureObjectId"),
+            replicationScope: info.value("replicationScope"),
+            routingHint: info.optionalValue("routingHint") ?? "",
+            countryCode: info.optionalValue("countryCode") ?? "",
+            dosPreventer: xml.value("dosPreventer"),
+            requiresNumberMatching: requiresNumber,
+            policySupported: policySupported,
+            serverContext: nil,
+            accountName: info.optionalValue("phoneAppAccountName")
+        )
+
+        if try info.optionalValue("username") == "",
+           try registrationId.isEmpty || info.optionalValue("groupKey") == "" {
+            throw Failure.expiredAuthenticationChallenge
+        }
+    }
+
+    init(enhanced: MSALNativeAuthMFANotification.EnhancedChallenge, guid: String) {
+        let account = enhanced.account
+        self.init(
+            guid: guid,
+            registrationId: account.phoneAppDetailId,
+            tenantId: account.tenantId,
+            objectId: account.objectId,
+            replicationScope: enhanced.replicationScope,
+            routingHint: enhanced.routingHint,
+            countryCode: enhanced.countryCode,
+            dosPreventer: enhanced.dosPreventer,
+            requiresNumberMatching: enhanced.requiresNumberMatching,
+            policySupported: true,
+            serverContext: nil,
+            expiresAt: enhanced.expiresAt
+        )
+    }
+}

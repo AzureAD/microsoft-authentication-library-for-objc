@@ -36,3 +36,23 @@ internal struct MSALNativeAuthSASEndpoints: Sendable {
     /// Mapping from replication-scope identifiers to destination strings.
     let endpoints: [String: String]
 }
+
+internal extension MSALNativeAuthSASEndpoints {
+    init(xml: MSALNativeAuthMFAXml) throws {
+        _ = try xml.value("version")
+        let defaultURL = try xml.value("defaultUrl")
+        guard !defaultURL.isEmpty else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+
+        var endpoints: [String: String] = [:]
+        for item in try xml.child("endpoints").children {
+            let url = try item.value("url")
+            let scopes = try item.value("replicationScopes").split(separator: ",", omittingEmptySubsequences: false)
+            for scope in scopes {
+                let scope = scope.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !scope.isEmpty, endpoints[scope] == nil else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+                endpoints[scope] = url
+            }
+        }
+        self.init(defaultURL: defaultURL, endpoints: endpoints)
+    }
+}
