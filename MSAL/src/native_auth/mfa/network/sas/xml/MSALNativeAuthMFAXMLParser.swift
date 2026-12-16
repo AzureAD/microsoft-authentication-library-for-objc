@@ -33,7 +33,9 @@ internal final class MSALNativeAuthMFAXMLParser: NSObject, XMLParserDelegate {
     private var invalid = false
 
     static func parse(_ data: Data) throws -> MSALNativeAuthMFAXMLElement {
-        guard let text = String(data: data, encoding: .utf8),
+        // XMLParser detects encodings independently. Reject NULs before checking declarations as UTF-8.
+        guard !data.contains(0),
+              let text = String(data: data, encoding: .utf8),
               !text.localizedCaseInsensitiveContains("<!DOCTYPE"),
               !text.localizedCaseInsensitiveContains("<!ENTITY") else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
