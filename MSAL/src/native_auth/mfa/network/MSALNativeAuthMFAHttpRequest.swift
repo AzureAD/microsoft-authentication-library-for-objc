@@ -26,24 +26,18 @@
 // ------------------------------------------------------------------------------
 
 import Foundation
+@_implementationOnly import MSAL_Private
 
-/// Activation input passed from the SAS client's registration-parameter conversion to its enrollment request.
-///
-/// This immutable value carries the activation code and destination; it does not parse registration parameters,
-/// validate either value, or perform network requests. Those responsibilities belong to the SAS client.
-internal struct MSALNativeAuthMFAActivation: Equatable, Sendable {
-    /// Sensitive activation material used to initiate enrollment. Do not include it in logs or diagnostics.
-    let code: String
+internal class MSALNativeAuthMFAHttpRequest: MSIDHttpRequest {
+    func sendMFARequest<Response: Sendable>(expecting _: Response.Type, isolation: isolated (any Actor)? = #isolation) async throws -> Response {
+        defer { sessionManager.session.finishTasksAndInvalidate() }
 
-    /// The SAS destination for the activation request.
-    let endpoint: URL
-
-    /// Creates activation input without modifying or validating the supplied values.
-    /// - Parameters:
-    ///   - code: Activation code obtained from the registration input.
-    ///   - endpoint: Activation destination whose routing and trust requirements must be checked by the SAS client.
-    init(code: String, endpoint: URL) {
-        self.code = code
-        self.endpoint = endpoint
+        try Task.checkCancellation()
+        let result = await sendAsync(isolation: isolation)
+        let serialized = try result.mapError(MSALNativeAuthMFAHttpErrorHandler.callbackError).get()
+        guard let response = serialized as? Response else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
+        return response
     }
 }

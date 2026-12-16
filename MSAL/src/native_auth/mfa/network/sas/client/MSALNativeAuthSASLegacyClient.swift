@@ -27,76 +27,52 @@
 
 import Foundation
 
-/// Placeholder only: SAS operations require the separate legacy-client implementation.
+/// Legacy SAS networking is supplied by the concrete client layer.
 internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
-    private typealias Failure = MSALNativeAuthMFAError.Reason
-
-    func activationInput(_ parameters: MSALNativeAuthMFARegistrationParameters) throws -> MSALNativeAuthMFAActivation {
-        throw Failure.sasClientUnavailable
-    }
-
-    func deviceToken(_ data: Data, environment: MSALNativeAuthMFAAPNsEnvironment) throws -> String {
-        throw Failure.sasClientUnavailable
-    }
-
-    func notification(_ payload: [AnyHashable: Any]) throws -> MSALNativeAuthSASNotification? {
-        throw Failure.sasClientUnavailable
-    }
-
-    func endpoint(for scope: String, in endpoints: MSALNativeAuthSASEndpoints) throws -> URL {
-        throw Failure.sasClientUnavailable
-    }
-
-    func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
+    func activate(
+        code: String, endpoint: URL, token: String, deviceName: String
+    ) async throws -> MSALNativeAuthSASActivationResult {
         try Task.checkCancellation()
-        throw Failure.sasClientUnavailable
-    }
-
-    func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord) {
-        // This unavailable placeholder has no routing state.
-    }
-
-    func activate(input: MSALNativeAuthMFAActivation, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
-        try Task.checkCancellation()
-        throw Failure.sasClientUnavailable
+        throw MSALNativeAuthMFAError.Reason.sasClientUnavailable
     }
 
     func confirmActivation(code: String, endpoint: URL) async throws -> String {
         try Task.checkCancellation()
-        throw Failure.sasClientUnavailable
+        throw MSALNativeAuthMFAError.Reason.sasClientUnavailable
     }
 
     func validateDeviceToken(guid: String, token: String, endpoint: URL) async throws -> MSALNativeAuthSASValidationResult {
         try Task.checkCancellation()
-        throw Failure.sasClientUnavailable
+        throw MSALNativeAuthMFAError.Reason.sasClientUnavailable
     }
 
     func startDeviceTokenChange(
         account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL
     ) async throws {
         try Task.checkCancellation()
-        throw Failure.sasClientUnavailable
+        throw MSALNativeAuthMFAError.Reason.sasClientUnavailable
     }
 
     func completeDeviceTokenChange(
         account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL
     ) async throws {
         try Task.checkCancellation()
-        throw Failure.sasClientUnavailable
+        throw MSALNativeAuthMFAError.Reason.sasClientUnavailable
     }
 
     func checkForAuthentication(
         account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL
     ) async throws -> MSALNativeAuthSASPendingAuthentication? {
         try Task.checkCancellation()
-        throw Failure.sasClientUnavailable
+        throw MSALNativeAuthMFAError.Reason.sasClientUnavailable
     }
 
-    func fetchAuthenticationChallenge(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL
+    func resolveAuthenticationChallenge(
+        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
+        pushFields: [String: String], accounts: [MSALNativeAuthMFAAccountRecord]
     ) async throws -> MSALNativeAuthSASAuthenticationResult {
         try Task.checkCancellation()
-        throw Failure.sasClientUnavailable
+        throw MSALNativeAuthMFAError.Reason.sasClientUnavailable
     }
 
     func submitNumberMatchingResponse(
@@ -104,7 +80,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
     ) async throws -> MSALNativeAuthMFADecision {
         try Task.checkCancellation()
-        throw Failure.sasClientUnavailable
+        throw MSALNativeAuthMFAError.Reason.sasClientUnavailable
     }
 
     func authenticationResult(
@@ -112,11 +88,20 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL
     ) async throws {
         try Task.checkCancellation()
-        throw Failure.sasClientUnavailable
+        throw MSALNativeAuthMFAError.Reason.sasClientUnavailable
     }
 
     func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASEndpoints {
         try Task.checkCancellation()
-        throw Failure.sasClientUnavailable
+        throw MSALNativeAuthMFAError.Reason.sasClientUnavailable
+    }
+
+    func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
+        try Task.checkCancellation()
+        throw MSALNativeAuthMFAError.Reason.sasClientUnavailable
+    }
+
+    func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord) {
+        // The placeholder has no endpoint cache.
     }
 }

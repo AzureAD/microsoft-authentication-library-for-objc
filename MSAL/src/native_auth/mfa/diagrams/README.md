@@ -56,9 +56,9 @@ Keep these documents synchronized with the [manager implementation](../../public
 
 ## Pending-notification polling
 
-An on-demand polling pass checks equivalent wire queries once and finishes after the first positive discovery. It returns at most one session; it does not continue checking other accounts after finding that result. The SAS client determines request equivalence, and the manager also requires exact destination equality.
+An on-demand polling pass shares queries only at the same resolved destination with equivalent routing headers, effective activated token and DOS preventer. The previous token is common to the pass. Polling stops at the first positive discovery.
 
-Before grouping or discovery, `pendingAuthenticationAccount(_:activatedToken:)` projects protocol-specific token inputs using the persisted global activated token. The default projection leaves the account unchanged; the concrete legacy override belongs to a later layer. Discovery receives the global predecessor. The original stored account remains authoritative for identity, credentials, and details retrieval; polling never writes the projection back.
+Polling uses the persisted global activated token when nonempty and otherwise keeps the registration token. This affects only the query; challenge binding uses the original stored registration.
 
 Recognized no-work discovery results continue to the next query. A positive discovery whose details are protocol-classified as expired or use unsupported policy ends the pass with no session. This does not mean every account has no pending request. Other service errors, transport failures, cancellation, malformed responses, account/endpoint mismatches and storage failures remain errors. These polling-only rules do not suppress push or decision failures, add retries, or migrate usernames.
 
@@ -70,13 +70,13 @@ Challenge metadata refresh follows Authenticator: nonempty changed display/routi
 
 The manager asks its SAS client to resolve a destination for each new polling query or token-change start. Discovery, selection and derived routing caches belong to that client, not the manager. Local removal notifies the client to invalidate associated routing state. Active authentication sessions and token-change attempts retain their captured destinations independently.
 
-Concrete SAS clients and routing remain fail-closed placeholders in this layer; shared HTTP execution is implemented. The legacy placeholder has no routing state to invalidate; the manager still invokes the contract on local removal. Snapshot persistence uses concrete Keychain storage.
+The placeholder has no endpoint cache. The manager still calls invalidation on removal.
 
 ## Enhanced authentication pushes
 
 Complete Authenticator-shaped enhanced pushes can provide challenge details without an initial SAS `PhoneAppAuthentication` request. The SAS client validates the route, matches a local registration, checks supported policy and constructs any protocol-specific decision context. Incomplete data or an unmatched account falls back to the existing SAS lookup; unsupported policy does not silently become a weaker challenge. Polling still retrieves details from SAS.
 
-Nonempty enhanced-push fields always attempt projection. Clients without enhanced-push support return no projection and use the same SAS retrieval fallback as incomplete data or absent fields.
+The legacy SAS client resolves a new challenge from a complete, supported enhanced push or retrieves details from SAS.
 
 New challenge retrieval uses the current APNs observation, with a lazy global activated fallback when no observation exists. A restarted manager has no prior in-memory observation and falls back to persisted global history.
 
@@ -100,7 +100,7 @@ Each cache entry records its registration ID. Confirmed re-enrollment clears onl
 
 See [approval and denial](decision.md) for successful and failed submission sequences.
 
-The injected number-matching client returns `.approved` or `.denied` only for a confirmed result; other failures throw. A wrong number never causes a second explicit denial request. Concrete SAS result-code mapping remains in later client layers.
+The legacy number-matching client returns `.approved` for result `6` and `.denied` for result `7`, preserving `authenticate=yes`. Result `5` reports a completed session; other rejections, malformed responses and transport failures throw. A wrong number never causes a second explicit denial request.
 
 This intentionally broadens the experimental `.denied` result: it now includes a rejected number-matching approval, not only an acknowledged explicit denial. Hosts must not treat it as proof that the user tapped Deny. The sample shows an incorrect-number denial message and does not reopen that prompt. Local format errors still permit correction before submission.
 
@@ -124,12 +124,24 @@ Decision history is never written to Keychain. A new manager starts with an empt
 
 The five-entry limit applies to duplicate metadata, not active session contexts. Existing object-identity and in-flight guards remain separate, so eviction never permits concurrent submission of a live session. Use one shared manager; this cache is not a cross-manager or cross-process lock. Host UI presentation deduplication remains the host's responsibility.
 
+## Legacy pending-discovery interpretation
+
+Legacy authentication details project the optional `phoneAppAccountName` scalar as display metadata only. Missing or blank values do not request identity migration; username remains unchanged. Enhanced pushes do not infer an account name from unverified fields.
+
+For pending lookup only, legacy SAS substitutes a nonempty global activated token into a copy of the account used for query comparison and transmission. Missing or empty global values retain the account token. The existing previous-token field carries the global previous token; identity and authentication-detail processing retain the original account.
+
+Legacy queries can share a result only when their actual routing headers, activated token and DOS preventer match; the manager also requires identical resolved endpoints. CheckForAuthentication results `100` and `101` mean continue searching, with a nonsecret diagnostic for invalid DOS (`100`). Other result codes still fail. Only a successfully parsed auth-details response with explicit empty identity fields is classified as expired for polling suppression; transport, malformed response and account-binding failures are not suppressed. Push handling still reports that expiry.
+
 ## Remote-first Graph deletion and cancellation
+
+The legacy client owns its endpoint map in memory, keyed by the account endpoint's exact URL string. It preserves cached selection, the no-scope bypass, and existing discovery/default selection. Invalidation removes only that key and prevents an older in-flight discovery from filling it again. No cache lock spans a request, and no endpoint map is persisted or refreshed by version.
 
 Transport diagnostics retain only bounded internal categories: recognized URL-loading timeouts, whitelisted DNS/offline/connection failures, or an unknown transport failure. All remain general public errors. Raw descriptions, URLs and underlying error metadata are discarded; URL-loading cancellation alone does not imply that the calling task was cancelled. No automatic retry follows these categories.
 
 Deletion accepts only Graph HTTP 204 or 404 after response validation. The manager records confirmed remote deletion, invalidates sessions and attempts local cleanup without a further cancellation check.
 
 The MFA deletion operation is single-use even when cancelled before token acquisition; a later attempt starts a new operation.
+
+SAS also processes the callback for a submitted request, including HTTP failures. Receiving bytes does not establish success: protocol, identity, endpoint and policy validation still apply. Cancellation prevents the next send, not reconciliation of a confirmed effect.
 
 If transport fails before confirmation, local state remains and the remote outcome may be unknown. A caller-initiated retry can reconcile a 404. If accepted deletion is followed by a local storage failure, the same manager retains its in-memory deletion guard and retries only cleanup, without acquiring another token or sending another Graph request. No durable deletion marker or automatic retry is introduced.

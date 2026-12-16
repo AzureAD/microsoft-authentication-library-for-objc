@@ -6,12 +6,13 @@
 * Use one internal result-preparation contract for all authentication schemes, allowing caller-key DPoP results to retain the raw access token without SDK-managed signing.
 * Reject authentication-scheme construction failures consistently in silent and interactive token acquisition.
 * Update IdentityCore to preserve caller-key DPoP Broker cache isolation and return interaction-required when silent acquisition needs an interactive Broker route.
+* Update experimental MFA registration, push parsing, and pending-query orchestration. Legacy SAS networking remains a fail-closed placeholder.
 * Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.
-* Submit experimental MFA Graph deletions through MSIDHttpRequest. Check cancellation before sending; once submitted, await the response so confirmed deletions are reconciled even if the caller cancels.
+* Submit experimental MFA Graph deletions through shared HTTP execution. Check cancellation before sending and reconcile confirmed deletions even if the caller cancels.
 * Implement experimental MFA Keychain state storage using the isolated `com.microsoft.msal.mfa.v1` service, independent of network clients.
 * Use the registered lowercase `pop` JOSE `typ` for signed proof-of-possession access-token wrappers; the `Pop` authorization-scheme name remains unchanged.
 - Preserve sanitized experimental MFA validation failure causes and link callback diagnostics to initiating operation correlation IDs without changing public error classifiers.
-- Use `MSALNativeAuthMFAManager.shared` instead of public construction; preserve validated SAS response effects when response delivery wins cancellation.
+- Use `MSALNativeAuthMFAManager.shared` instead of public construction.
 - Move experimental MFA endpoint resolution and routing-cache ownership from the manager to protocol-specific SAS clients, preserving captured operation destinations.
 * Add experimental MFA remote-first deletion orchestration with unchanged token-provider errors, session invalidation, and local-cleanup-only retries after confirmed remote deletion. Clear global activated/previous tokens only after the last registration is removed, retaining the current in-memory observation. Concrete Graph, networking and storage dependencies remain fail-closed placeholders.
 * Block experimental MFA deletion while a target decision reservation remains in flight, even when re-enrollment invalidates or reissues its session. Deletion-token cleanup and sample deletion cannot dismiss unacknowledged incorrect-number feedback.
