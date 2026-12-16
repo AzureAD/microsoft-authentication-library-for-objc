@@ -1,6 +1,6 @@
 #TBD
 * Implement the concrete legacy SAS client for experimental MFA enrollment, V2 push-token validation, pending-request discovery, enhanced-push challenges, and approval/denial. Validate service endpoints and XML responses, cache endpoint discovery in memory, and use global activated/previous tokens for legacy polling.
-* Share SAS activation/validation XML parsing across clients. Require activation identity and a nonempty validation account name, preserve optional activation routing metadata, and accept absent or empty deprecated group keys in legacy enrollment and discovery.
+* Share SAS activation/validation XML parsing across clients. Require activation identity, a valid Base32 secret, and a nonempty validation account name. Reject unexpected SOAP and PhoneApp roots, preserve optional activation routing metadata, and accept absent or empty deprecated group keys in legacy enrollment and discovery.
 * Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.
 * Check cancellation before sending experimental MFA Graph and SAS requests. Once submitted, await the response even if the caller cancels, so confirmed Graph deletions and validated SAS results are reconciled.
 * Implement shared experimental MFA networking through MSIDHttpRequest: Graph deletion, endpoint validation, and SAS wire helpers; concrete SAS clients remain separate.

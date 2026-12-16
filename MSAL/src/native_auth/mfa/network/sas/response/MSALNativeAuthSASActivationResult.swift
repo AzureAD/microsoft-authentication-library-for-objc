@@ -70,9 +70,10 @@ internal extension MSALNativeAuthSASActivationResult {
         let confirmationCode = try info.value("ConfirmationCode")
         let tenantId = try info.value("TenantId")
         let objectId = try info.value("AzureObjectId")
-        guard [username, secret, confirmationCode, tenantId, objectId].allSatisfy({ !$0.isEmpty }) else {
+        guard [username, confirmationCode, tenantId, objectId].allSatisfy({ !$0.isEmpty }) else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
+        _ = try MSALNativeAuthSASBase32.decode(secret)
         self.init(
             username: username, secret: secret, confirmationCode: confirmationCode, tenantId: tenantId, objectId: objectId,
             replicationScope: try info.optionalValue("ReplicationScope").flatMap { $0.isEmpty ? nil : $0 },

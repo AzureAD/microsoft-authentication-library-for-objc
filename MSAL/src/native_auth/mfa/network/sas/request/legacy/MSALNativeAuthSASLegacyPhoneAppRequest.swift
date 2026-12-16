@@ -28,6 +28,8 @@
 import Foundation
 
 internal enum MSALNativeAuthSASLegacyPhoneAppOperation: String {
+    static let envelopeName = "pfpMessage"
+
     case validateDeviceToken = "PhoneAppValidateDeviceToken"
     case startDeviceTokenChange = "PhoneAppStartDeviceTokenChangeV2Request"
     case completeDeviceTokenChange = "PhoneAppCompleteDeviceTokenChangeV2Request"
@@ -94,7 +96,7 @@ internal class MSALNativeAuthSASLegacyPhoneAppRequest: MSALNativeAuthMFASASReque
 
     private static func makeEnvelope(for request: XML) -> XML {
         XML(
-            name: "pfpMessage", attributes: ["version": protocolVersion],
+            name: MSALNativeAuthSASLegacyPhoneAppOperation.envelopeName, attributes: ["version": protocolVersion],
             children: [
                 XML(name: "header", children: [
                     XML(name: "source", children: [

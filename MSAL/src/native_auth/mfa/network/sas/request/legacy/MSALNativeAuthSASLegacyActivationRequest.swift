@@ -28,6 +28,8 @@
 import Foundation
 
 internal enum MSALNativeAuthSASLegacyActivationOperation: String {
+    static let envelopeName = "Envelope"
+
     case activateNew = "ActivateNew"
     case confirmActivation = "ConfirmActivation"
 }
@@ -51,7 +53,8 @@ internal class MSALNativeAuthSASLegacyActivationRequest: MSALNativeAuthMFASASReq
             ? base : base.appendingPathComponent(Self.activationService)
         let method = XML(name: operation.rawValue, attributes: ["xmlns": Self.namespace], children: fields)
         let envelope = XML(
-            name: "soap:Envelope", attributes: ["xmlns:soap": "http://schemas.xmlsoap.org/soap/envelope/"],
+            name: "soap:" + MSALNativeAuthSASLegacyActivationOperation.envelopeName,
+            attributes: ["xmlns:soap": "http://schemas.xmlsoap.org/soap/envelope/"],
             children: [XML(name: "soap:Body", children: [method])]
         )
         try super.init(

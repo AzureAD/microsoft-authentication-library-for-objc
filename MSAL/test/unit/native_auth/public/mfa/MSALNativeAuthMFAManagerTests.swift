@@ -279,7 +279,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             $0.responseBody = Data("""
             <soap:Envelope xmlns:soap="\(soap)"><soap:Body><ActivateNewResponse xmlns="\(namespace)">
             <ActivateNewResult>true</ActivateNewResult><activationInfo>
-            <Username>\(account.username)</Username><OathTokenSecretKey>\(account.secret)</OathTokenSecretKey>
+            <Username>\(account.username)</Username><OathTokenSecretKey>\(ProofFixture.base32)</OathTokenSecretKey>
             <ConfirmationCode>\(confirmation)</ConfirmationCode><TenantId>\(account.tenantId)</TenantId>
             <AzureObjectId>\(account.objectId)</AzureObjectId><ReplicationScope>scope</ReplicationScope>
             </activationInfo></ActivateNewResponse></soap:Body></soap:Envelope>
@@ -309,7 +309,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertNotNil(UInt64(try params.value("OathCounter")))
         XCTAssertEqual(try params.value("Version"), MSALNativeAuthSASLegacyDeviceMetadata.version)
         XCTAssertEqual(result.username, account.username)
-        XCTAssertEqual(result.secret, account.secret)
+        XCTAssertEqual(result.secret, ProofFixture.base32)
         XCTAssertEqual(result.confirmationCode, confirmation)
         XCTAssertEqual(result.tenantId, account.tenantId)
         XCTAssertEqual(result.objectId, account.objectId)
@@ -416,19 +416,36 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    func testLegacyConfirmation_whenValidBodyHasWrongRoot_shouldRejectResponse() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in
+            Data("""
+            <WrongRoot><Body><ConfirmActivationResponse><ConfirmActivationResult>true</ConfirmActivationResult>
+            <phoneAppDetailId>registration</phoneAppDetailId></ConfirmActivationResponse></Body></WrongRoot>
+            """.utf8)
+        })
+
+        let error = await captureMFAOperationError {
+            try await client.confirmActivation(code: "test-confirmation", endpoint: endpoint)
+        }
+
+        XCTAssertEqual(error as? Failure, .invalidResponse)
+    }
+
     func testLegacyGetEndpoints_whenPhoneAppResponseIsRejectedOrMismatched_shouldFailBeforeReadingFields() async throws {
         // Arrange
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
         let fields = "<version>1</version><defaultUrl>\(endpoint.absoluteString)</defaultUrl><endpoints/>"
-        let cases: [(String, String, Failure)] = [
-            ("failure", "phoneAppGetEndpointsResponse", .serviceFailure(operation: "PhoneAppGetEndpoints", code: "Rejected")),
-            ("success", "phoneAppAuthenticationResponse", .invalidResponse)
+        let cases: [(String, String, String, Failure)] = [
+            ("pfpMessage", "failure", "phoneAppGetEndpointsResponse", .serviceFailure(operation: "PhoneAppGetEndpoints", code: "Rejected")),
+            ("pfpMessage", "success", "phoneAppAuthenticationResponse", .invalidResponse),
+            ("WrongRoot", "success", "phoneAppGetEndpointsResponse", .invalidResponse)
         ]
-        for (disposition, tag, expected) in cases {
+        for (root, disposition, tag, expected) in cases {
             let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in
                 Data("""
-                <pfpMessage><response><status disposition="\(disposition)"/>
-                <\(tag)>\(fields)</\(tag)></response></pfpMessage>
+                <\(root)><response><status disposition="\(disposition)"/>
+                <\(tag)>\(fields)</\(tag)></response></\(root)>
                 """.utf8)
             })
 
@@ -2818,6 +2835,46 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             .activate("unit-test-activation", endpoint, token, "Unit Test Device"),
             .activate("fresh-activation", endpoint, token, "Unit Test Device")
         ])
+    }
+
+    func testRegisterAuthMethod_whenActivationSecretInvalidDespiteValidation_shouldNotConfirmOrPersist() async throws {
+        let account = try XCTUnwrap(self.account)
+        let endpoint = account.endpoint
+        let code = "test-activation"
+        let parameters = MSALNativeAuthMFARegistrationParameters(activationCode: code, activationURL: endpoint.absoluteString)
+        let notification = MSALNativeAuthSASValidationNotification(
+            guid: guid, endpoint: endpoint, scenario: .enrollment, counter: 7, tenantId: account.tenantId
+        )
+        for secret in [" \t\n", "MYA", "MY="] {
+            let xml = try MSALNativeAuthMFAXMLParser.parse(Data("""
+            <ActivateNewResponse><activationInfo>
+            <Username>\(account.username)</Username><OathTokenSecretKey>\(secret)</OathTokenSecretKey>
+            <ConfirmationCode>confirmation</ConfirmationCode><TenantId>\(account.tenantId)</TenantId>
+            <AzureObjectId>\(account.objectId)</AzureObjectId></activationInfo></ActivateNewResponse>
+            """.utf8))
+            let sas = MSALNativeAuthMFASASClientMock()
+            let storage = MSALNativeAuthMFAStorageMock(MSALNativeAuthMFAStoredState(accounts: [], activatedToken: token))
+            let manager = MSALNativeAuthMFAManager(sasClient: sas, storage: storage, deviceNameProvider: { "Test Device" })
+            sas.state.withValue {
+                $0.activation = Result { try MSALNativeAuthSASActivationResult(xml: xml) }
+                $0.notification = .success(.validation(notification))
+                $0.validation = .success(MSALNativeAuthSASValidationResult(
+                    username: account.username, accountName: account.name, groupKey: account.groupKey, dosPreventer: account.dosPreventer
+                ))
+                $0.confirmation = .success(account.phoneAppDetailId)
+                $0.onActivate = { [weak manager, weak sas] in
+                    guard let manager, let sas else { return XCTFail("Enrollment dependencies released") }
+                    _ = try await manager.handlePushNotification(payload: sas.notificationPayload())
+                }
+            }
+
+            let error = await captureMFAOperationError { try await manager.registerAuthMethod(registrationParameters: parameters) }
+
+            XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .invalidResponse)
+            XCTAssertEqual(sas.state.snapshot.calls, [.activate(code, endpoint, token, "Test Device"), .validate(guid, token, endpoint)])
+            XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+            XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
+        }
     }
 
     func testRegisterAuthMethod_whenActivationRejected_shouldNotWriteRegistration() async throws {
@@ -6039,6 +6096,21 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertNoThrow(try result.get())
     }
 
+    func testBase32_whenFinalBlockValid_shouldDecodeWithOrWithoutPadding() throws {
+        // RFC 4648 section 10, including each valid final block length.
+        let vectors = [("MY======", "f"), ("MZXQ====", "fo"), ("MZXW6===", "foo"), ("MZXW6YQ=", "foob"), ("MZXW6YTB", "fooba")]
+        for (padded, plaintext) in vectors {
+            let unpadded = padded.prefix { $0 != "=" }
+            let expected = Data(plaintext.utf8)
+
+            let decoded = try MSALNativeAuthSASBase32.decode(padded)
+            let normalized = try MSALNativeAuthSASBase32.decode(" \t\(unpadded.lowercased())\n")
+
+            XCTAssertEqual(decoded, expected)
+            XCTAssertEqual(normalized, expected)
+        }
+    }
+
     func testValidationProof_whenSecretMalformed_shouldRejectBeforeSigning() {
         // Arrange
         let cases: [(String, Failure)] = [
@@ -6047,6 +6119,12 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             ("====", .invalidResponse),
             ("M0", .invalidResponse),
             ("MY=A", .invalidResponse),
+            ("MYA", .invalidResponse),
+            ("MYAAAA", .invalidResponse),
+            ("MZXW6YTBA", .invalidResponse),
+            ("MY=====", .invalidResponse),
+            ("MY=======", .invalidResponse),
+            ("MZXW6YTB========", .invalidResponse),
             ("MZ", .invalidResponse)
         ]
         for (secret, expected) in cases {
@@ -6229,6 +6307,24 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             XCTAssertEqual(challenge.tenantId, account.tenantId)
             XCTAssertEqual(challenge.objectId, account.objectId)
             XCTAssertEqual(challenge.dosPreventer, "server-dos")
+        }
+    }
+
+    func testLegacyChallengeMetadata_whenNameUpdated_shouldIgnoreWhitespaceAndPreserveNonblankNamesVerbatim() async throws {
+        let account = try XCTUnwrap(self.account)
+        let payload = ["type": "auth", "guid": guid, "url": account.endpoint.absoluteString]
+        let updatedName = "  Updated account  "
+        for (name, expected) in [(" \t\n ", account.name), (updatedName, updatedName)] {
+            let response = legacyChallengeMetadataFixture(account: account, nameElement: "<phoneAppAccountName>\(name)</phoneAppAccountName>")
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
+            let storage = MSALNativeAuthMFAStorageMock(MSALNativeAuthMFAStoredState(accounts: [account], activatedToken: token))
+            let manager = MSALNativeAuthMFAManager(sasClient: client, storage: storage)
+
+            let sessions = try await manager.handlePushNotification(payload: payload)
+
+            XCTAssertEqual(sessions.first?.accountName, expected)
+            XCTAssertEqual(storage.state.snapshot.stored.accounts.first?.name, expected)
+            XCTAssertEqual(storage.state.snapshot.stored.accounts.first?.dosPreventer, "server-dos")
         }
     }
 
@@ -7231,7 +7327,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             // Arrange
             let xml = try MSALNativeAuthMFAXMLParser.parse(Data("""
             <ActivateNewResponse>
-            <activationInfo><Username>user@example.test</Username><OathTokenSecretKey>test-secret</OathTokenSecretKey>
+            <activationInfo><Username>user@example.test</Username><OathTokenSecretKey>\(ProofFixture.base32)</OathTokenSecretKey>
             <ConfirmationCode>confirmation</ConfirmationCode><TenantId>tenant</TenantId><AzureObjectId>object</AzureObjectId>
             \(routing)</activationInfo>
             </ActivateNewResponse>
@@ -7243,7 +7339,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
             // Assert
             XCTAssertEqual(result.username, "user@example.test")
-            XCTAssertEqual(result.secret, "test-secret")
+            XCTAssertEqual(result.secret, ProofFixture.base32)
             XCTAssertEqual(result.confirmationCode, "confirmation")
             XCTAssertEqual(result.tenantId, "tenant")
             XCTAssertEqual(result.objectId, "object")
@@ -7256,7 +7352,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
     func testLegacyActivationXML_whenActivationInfoMissingOrDuplicated_shouldRejectResponse() throws {
         // Arrange
         let info = try MSALNativeAuthMFAXMLParser.parse(Data("""
-        <activationInfo><Username>user@example.test</Username><OathTokenSecretKey>test-secret</OathTokenSecretKey>
+        <activationInfo><Username>user@example.test</Username><OathTokenSecretKey>\(ProofFixture.base32)</OathTokenSecretKey>
         <ConfirmationCode>confirmation</ConfirmationCode><TenantId>tenant</TenantId><AzureObjectId>object</AzureObjectId></activationInfo>
         """.utf8))
         let cases: [[MSALNativeAuthMFAXMLElement]] = [[], [info, info]]
@@ -7280,7 +7376,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             for omit in [false, true] {
                 let children = fields.compactMap { field -> MSALNativeAuthMFAXMLElement? in
                     if field == missing && omit { return nil }
-                    return MSALNativeAuthMFAXMLElement(name: field, text: field == missing ? "" : "value")
+                    let value = field == "OathTokenSecretKey" ? ProofFixture.base32 : "value"
+                    return MSALNativeAuthMFAXMLElement(name: field, text: field == missing ? "" : value)
                 }
                 let info = MSALNativeAuthMFAXMLElement(name: "activationInfo", children: children)
                 let xml = MSALNativeAuthMFAXMLElement(name: "ActivateNewResponse", children: [info])
@@ -7306,7 +7403,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let activation = MSALNativeAuthMFARegistrationParameters(activationCode: "test-activation", activationURL: endpoint.absoluteString)
         let activationXML = try MSALNativeAuthMFAXMLParser.parse(Data("""
         <ActivateNewResponse>
-        <activationInfo><Username>\(account.username)</Username><OathTokenSecretKey>\(account.secret)</OathTokenSecretKey>
+        <activationInfo><Username>\(account.username)</Username><OathTokenSecretKey>\(ProofFixture.base32)</OathTokenSecretKey>
         <ConfirmationCode>confirmation</ConfirmationCode><TenantId>\(account.tenantId)</TenantId>
         <AzureObjectId>\(account.objectId)</AzureObjectId></activationInfo>
         </ActivateNewResponse>

@@ -31,6 +31,9 @@ internal extension MSALNativeAuthMFASASResponse {
     private static let successDisposition = "success"
 
     func phoneAppResponse(for operation: MSALNativeAuthSASLegacyPhoneAppOperation) throws -> MSALNativeAuthMFASASResponse {
+        guard xml.name == MSALNativeAuthSASLegacyPhoneAppOperation.envelopeName else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
         let response = try xml.child("response")
         guard try response.child("status").attributes["disposition"] == Self.successDisposition else {
             throw MSALNativeAuthMFAError.Reason.serviceFailure(operation: operation.rawValue, code: Self.rejectedCode)

@@ -147,7 +147,7 @@ The five-entry limit applies to duplicate metadata, not active session contexts.
 
 ## Legacy pending-discovery interpretation
 
-Legacy authentication details project the optional `phoneAppAccountName` scalar as display metadata only. Missing or blank values do not request identity migration; username remains unchanged. Enhanced pushes do not infer an account name from unverified fields.
+Legacy authentication details project the optional `phoneAppAccountName` scalar as display metadata only. Missing, empty, or whitespace-only values preserve the stored name. Other names are used verbatim for the session and saved account; username remains unchanged. Enhanced pushes do not infer an account name from unverified fields.
 
 For pending lookup only, legacy SAS substitutes a nonempty global activated token into a copy of the account used for query comparison and transmission. Missing or empty global values retain the account token. The existing previous-token field carries the global previous token; identity and authentication-detail processing retain the original account.
 

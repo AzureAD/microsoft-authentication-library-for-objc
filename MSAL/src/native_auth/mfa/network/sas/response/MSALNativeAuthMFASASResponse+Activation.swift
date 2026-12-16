@@ -33,6 +33,9 @@ internal extension MSALNativeAuthMFASASResponse {
     private static let errorElement = "error"
 
     func activationResponse(for operation: MSALNativeAuthSASLegacyActivationOperation) throws -> MSALNativeAuthMFASASResponse {
+        guard xml.name == MSALNativeAuthSASLegacyActivationOperation.envelopeName else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
         let body = try xml.child("Body")
         if body.children.contains(where: { $0.name == "Fault" }) {
             throw MSALNativeAuthMFAError.Reason.serviceFailure(operation: operation.rawValue, code: Self.soapFaultCode)
