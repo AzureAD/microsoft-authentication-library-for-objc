@@ -27,21 +27,69 @@
 
 import Foundation
 
-internal enum MSALNativeAuthSASLegacyDeviceMetadata {
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-    static var counter: String { String(UInt64(Date().timeIntervalSince1970 / 30)) }
-    static var osVersion: String { ProcessInfo.processInfo.operatingSystemVersionString }
+internal enum MSALNativeAuthSASLegacyPhoneAppOperation: String {
+    case validateDeviceToken = "PhoneAppValidateDeviceToken"
+    case startDeviceTokenChange = "PhoneAppStartDeviceTokenChangeV2Request"
+    case completeDeviceTokenChange = "PhoneAppCompleteDeviceTokenChangeV2Request"
+    case checkForAuthentication = "PhoneAppCheckForAuthentication"
+    case authentication = "PhoneAppAuthentication"
+    case pinValidation = "PhoneAppPinValidation"
+    case authenticationResult = "PhoneAppAuthenticationResult"
+    case getEndpoints = "PhoneAppGetEndpoints"
+
+    // Only the V2 token-change actions include "Request" in the HTTP header.
+    var xmlTags: (request: String, response: String) {
+        switch self {
+        case .validateDeviceToken:
+            return ("phoneAppValidateDeviceTokenRequest", "phoneAppValidateDeviceTokenResponse")
+        case .startDeviceTokenChange:
+            return ("phoneAppStartDeviceTokenChangeV2Request", "phoneAppStartDeviceTokenChangeV2Response")
+        case .completeDeviceTokenChange:
+            return ("phoneAppCompleteDeviceTokenChangeV2Request", "phoneAppCompleteDeviceTokenChangeV2Response")
+        case .checkForAuthentication:
+            return ("phoneAppCheckForAuthenticationRequest", "phoneAppCheckForAuthenticationResponse")
+        case .authentication:
+            return ("phoneAppAuthenticationRequest", "phoneAppAuthenticationResponse")
+        case .pinValidation:
+            return ("phoneAppPinValidationRequest", "phoneAppPinValidationResponse")
+        case .authenticationResult:
+            return ("phoneAppAuthenticationResultRequest", "phoneAppAuthenticationResultResponse")
+        case .getEndpoints:
+            return ("phoneAppGetEndpointsRequest", "phoneAppGetEndpointsResponse")
+        }
+    }
 }
 
 internal class MSALNativeAuthSASLegacyPhoneAppRequest: MSALNativeAuthMFASASRequest {
     private static let phoneAppActionHeader = "x-ms-mac-action"
-    private static let requestSuffix = "Request"
+    private static let protocolVersion = "1.6"
 
-    init(operation: String, endpoint: URL, fields: [XML], headers: [String: String] = [:], makeSessionManager: SessionFactory) throws {
-        let tag = operation.prefix(1).lowercased() + operation.dropFirst()
-        let operationTag = tag.hasSuffix(Self.requestSuffix) ? String(tag.dropLast(Self.requestSuffix.count)) : tag
-        let body = XML(
-            name: "pfpMessage", attributes: ["version": "1.6"],
+    init(
+        operation: MSALNativeAuthSASLegacyPhoneAppOperation,
+        endpoint: URL,
+        fields: [XML],
+        headers: [String: String] = [:],
+        makeSessionManager: SessionFactory
+    ) throws {
+        let tags = operation.xmlTags
+        let request = XML(name: tags.request, children: fields)
+        var requestHeaders = headers
+        requestHeaders[Self.phoneAppActionHeader] = operation.rawValue
+
+        try super.init(
+            endpoint: endpoint,
+            envelope: Self.makeEnvelope(for: request),
+            headers: requestHeaders,
+            route: MSALNativeAuthMFASASEndpoint.Route.phoneApp,
+            correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
+            responseEnvelope: .phoneApp(operation: operation.rawValue, responseTag: tags.response),
+            makeSessionManager: makeSessionManager
+        )
+    }
+
+    private static func makeEnvelope(for request: XML) -> XML {
+        XML(
+            name: "pfpMessage", attributes: ["version": protocolVersion],
             children: [
                 XML(name: "header", children: [
                     XML(name: "source", children: [
@@ -52,17 +100,8 @@ internal class MSALNativeAuthSASLegacyPhoneAppRequest: MSALNativeAuthMFASASReque
                 ]),
                 XML(name: "request", attributes: [
                     "request-id": UUID().uuidString.lowercased(), "async": "0", "response-url": "", "language": "en"
-                ], children: [
-                    XML(name: operationTag + Self.requestSuffix, children: fields)
-                ])
+                ], children: [request])
             ]
-        )
-        var requestHeaders = headers
-        requestHeaders[Self.phoneAppActionHeader] = operation
-        try super.init(
-            endpoint: endpoint, envelope: body, headers: requestHeaders,
-            route: MSALNativeAuthMFASASEndpoint.Route.phoneApp, correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
-            responseEnvelope: .phoneApp(operation: operation, responseTag: operationTag + "Response"), makeSessionManager: makeSessionManager
         )
     }
 

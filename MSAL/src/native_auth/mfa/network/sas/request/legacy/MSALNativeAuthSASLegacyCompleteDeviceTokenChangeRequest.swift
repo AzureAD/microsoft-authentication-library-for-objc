@@ -32,7 +32,7 @@ internal final class MSALNativeAuthSASLegacyCompleteDeviceTokenChangeRequest: MS
         account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL,
         makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: "PhoneAppCompleteDeviceTokenChangeV2Request", endpoint: endpoint, fields: [
+        try super.init(operation: .completeDeviceTokenChange, endpoint: endpoint, fields: [
             XML(name: "newDeviceToken", text: token),
             XML(name: "version", text: MSALNativeAuthSASLegacyDeviceMetadata.version),
             XML(name: "osVersion", text: MSALNativeAuthSASLegacyDeviceMetadata.osVersion),

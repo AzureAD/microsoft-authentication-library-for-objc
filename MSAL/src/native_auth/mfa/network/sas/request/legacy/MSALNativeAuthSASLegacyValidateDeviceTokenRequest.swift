@@ -32,7 +32,7 @@ internal final class MSALNativeAuthSASLegacyValidateDeviceTokenRequest: MSALNati
         guid: String, token: String, endpoint: URL,
         makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: "PhoneAppValidateDeviceToken", endpoint: endpoint, fields: [
+        try super.init(operation: .validateDeviceToken, endpoint: endpoint, fields: [
             Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: true),
             XML(name: "validationResult", text: "yes"), XML(name: "accounts")
         ], makeSessionManager: makeSessionManager)

@@ -32,7 +32,7 @@ internal final class MSALNativeAuthSASLegacyAuthenticationResultRequest: MSALNat
         guid: String, token: String, account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL,
         makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: "PhoneAppAuthenticationResult", endpoint: endpoint, fields: [
+        try super.init(operation: .authenticationResult, endpoint: endpoint, fields: [
             Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: false),
             XML(name: "oathCounter", text: MSALNativeAuthSASLegacyDeviceMetadata.counter), XML(name: "completedInteractively", text: "yes"),
             XML(name: "authenticationResult", text: approved ? "1" : "2"),

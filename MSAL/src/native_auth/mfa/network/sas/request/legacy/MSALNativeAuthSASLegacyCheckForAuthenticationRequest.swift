@@ -32,7 +32,7 @@ internal final class MSALNativeAuthSASLegacyCheckForAuthenticationRequest: MSALN
         account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL,
         makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: "PhoneAppCheckForAuthentication", endpoint: endpoint, fields: [
+        try super.init(operation: .checkForAuthentication, endpoint: endpoint, fields: [
             XML(name: "dosPreventer", text: account.dosPreventer),
             XML(name: "deviceToken", text: account.activatedToken, attributes: ["notificationType": "apns"]),
             XML(name: "previousDeviceToken", text: previousToken ?? ""),

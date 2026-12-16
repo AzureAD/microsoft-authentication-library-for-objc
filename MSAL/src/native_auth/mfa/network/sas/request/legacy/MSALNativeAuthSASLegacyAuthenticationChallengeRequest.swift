@@ -38,7 +38,7 @@ internal final class MSALNativeAuthSASLegacyAuthenticationChallengeRequest: MSAL
         } else {
             proof = ""
         }
-        try super.init(operation: "PhoneAppAuthentication", endpoint: endpoint, fields: [
+        try super.init(operation: .authentication, endpoint: endpoint, fields: [
             Self.phoneAppContext(guid: guid, token: token, proof: proof, needsDos: true)
         ], headers: account.map(Self.routingHeaders) ?? [:], makeSessionManager: makeSessionManager)
     }

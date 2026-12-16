@@ -32,7 +32,7 @@ internal final class MSALNativeAuthSASLegacyPinValidationRequest: MSALNativeAuth
         guid: String, token: String, account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL,
         makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: "PhoneAppPinValidation", endpoint: endpoint, fields: [
+        try super.init(operation: .pinValidation, endpoint: endpoint, fields: [
             Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: false),
             XML(name: "oathCounter", text: MSALNativeAuthSASLegacyDeviceMetadata.counter), XML(name: "completedInteractively", text: "yes"),
             XML(name: "pin", attributes: ["stored": "no"]),

@@ -76,12 +76,12 @@ internal extension MSALNativeAuthMFASASResponse {
         case PinValidationResult.completed: throw Failure.completedSession
         case PinValidationResult.approved: return .approved
         case PinValidationResult.denied: return .denied
-        default: throw Failure.serviceFailure(operation: "PhoneAppPinValidation", code: code)
+        default: throw Failure.serviceFailure(operation: MSALNativeAuthSASLegacyPhoneAppOperation.pinValidation.rawValue, code: code)
         }
     }
 
     func validateAuthenticationResult() throws {
-        try requireSuccess(field: "authenticationResultResult", operation: "PhoneAppAuthenticationResult")
+        try requireSuccess(field: "authenticationResultResult", operation: MSALNativeAuthSASLegacyPhoneAppOperation.authenticationResult.rawValue)
     }
 
     private func requireSuccess(field: String, operation: String) throws {

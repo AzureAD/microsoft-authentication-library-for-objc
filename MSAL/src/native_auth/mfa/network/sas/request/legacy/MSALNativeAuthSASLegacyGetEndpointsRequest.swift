@@ -32,6 +32,6 @@ internal final class MSALNativeAuthSASLegacyGetEndpointsRequest: MSALNativeAuthS
         endpoint: URL,
         makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: "PhoneAppGetEndpoints", endpoint: endpoint, fields: [], makeSessionManager: makeSessionManager)
+        try super.init(operation: .getEndpoints, endpoint: endpoint, fields: [], makeSessionManager: makeSessionManager)
     }
 }
