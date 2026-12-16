@@ -90,7 +90,6 @@ final class MSALNativeAuthMFAHttpCompletionMock: Sendable {
             )
         }
     }
-
 }
 
 final class MSALNativeAuthMFASerializedGraphRequestMock: MSALNativeAuthMFAGraphDeletionRequest {
@@ -112,12 +111,14 @@ final class MSALNativeAuthMFASerializedGraphRequestMock: MSALNativeAuthMFAGraphD
     }
 }
 
-// Fakes below MSIDHttpRequest so Graph validation, request serialization and task startup all run.
+// Fake delivery below Core so request serialization and response handling still run.
 final class MSALNativeAuthMFAURLSessionMock: URLSession, @unchecked Sendable {
     struct State: Sendable {
         var statusCode = 204
         var responseBody = Data()
         var cancelBeforeTaskCreation = false
+        var cancelAfterCompletion = false
+        var respondToRequest: (@Sendable (URLRequest) async throws -> Data)?
         var requests: [URLRequest] = []
         var events: [String] = []
         var createdAfterInvalidation = false
@@ -151,7 +152,21 @@ final class MSALNativeAuthMFAURLSessionMock: URLSession, @unchecked Sendable {
                 completionHandler(nil, nil, MSALNativeAuthMFAError.Reason.invalidResponse)
                 return
             }
-            completionHandler(snapshot.responseBody, response, nil)
+            if let respond = snapshot.respondToRequest {
+                Task {
+                    do {
+                        let data = try await respond(request)
+                        completionHandler(data, response, nil)
+                    } catch {
+                        completionHandler(nil, nil, error)
+                    }
+                }
+            } else {
+                completionHandler(snapshot.responseBody, response, nil)
+                if snapshot.cancelAfterCompletion {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
         }
     }
 

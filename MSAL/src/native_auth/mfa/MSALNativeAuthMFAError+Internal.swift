@@ -66,6 +66,7 @@ internal extension MSALNativeAuthMFAError {
 
         /// A service rejection with a bounded numeric code or SDK-defined category, never a raw service description.
         case serviceFailure(operation: String, code: String)
+        case expiredAuthenticationChallenge
 
         /// A definitive enrollment rejection, not an uncertain transport or service-fault outcome.
         /// Maps to a general error; fresh enrollment remains an explicit host action.
@@ -241,7 +242,7 @@ internal extension MSALNativeAuthMFAError {
         case .invalidSession:
             type = .generalError
             message = "The session is invalid or already submitted. Do not reuse it."
-        case .completedSession:
+        case .completedSession, .expiredAuthenticationChallenge:
             type = .invalidChallenge
             message = "The challenge is expired or completed, or a decision is already being submitted."
         case .unsupportedPolicy:

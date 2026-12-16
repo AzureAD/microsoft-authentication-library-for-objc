@@ -29,7 +29,7 @@ import Foundation
 
 /// Server-provided SAS destinations indexed by replication scope.
 ///
-/// Values remain strings until the SAS client selects and validates a destination through `endpoint(for:in:)`.
+/// Values remain strings until the SAS client selects and validates a destination for an operation.
 internal struct MSALNativeAuthSASEndpoints: Sendable {
     /// Default destination supplied by discovery; its use depends on the client's routing rules.
     let defaultURL: String

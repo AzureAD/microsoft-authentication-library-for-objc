@@ -60,7 +60,7 @@ final class MSALNativeAuthMFAGraphRequestFactoryMock: Sendable {
                     accessToken: token,
                     completion: completion
                 )
-                try await request.submit(isolation: isolation)
+                _ = try await request.sendMFARequest(expecting: Int.self, isolation: isolation)
             }
         }
 

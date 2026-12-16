@@ -42,4 +42,22 @@ internal struct MSALNativeAuthSASActivationResult: Codable, Sendable {
     let tenantId: String
     /// User object identifier within the tenant.
     let objectId: String
+    /// Optional server routing metadata; absent or empty XML fields remain nil.
+    let replicationScope: String?
+    let routingHint: String?
+    let countryCode: String?
+
+    init(
+        username: String, secret: String, confirmationCode: String, tenantId: String, objectId: String,
+        replicationScope: String? = nil, routingHint: String? = nil, countryCode: String? = nil
+    ) {
+        self.username = username
+        self.secret = secret
+        self.confirmationCode = confirmationCode
+        self.tenantId = tenantId
+        self.objectId = objectId
+        self.replicationScope = replicationScope
+        self.routingHint = routingHint
+        self.countryCode = countryCode
+    }
 }
