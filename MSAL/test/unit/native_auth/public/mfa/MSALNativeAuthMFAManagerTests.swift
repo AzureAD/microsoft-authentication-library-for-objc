@@ -265,40 +265,76 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(response.text, "accepted")
     }
 
-    @MainActor
-    func testSASRequest_whenActivationEnvelopeIsSerialized_shouldKeepSOAPActionAndNamespace() async throws {
+    func testLegacyActivation_whenAccepted_shouldSendActivationParametersAndParseAccount() async throws {
+        let account = try XCTUnwrap(self.account)
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
         let namespace = "http://www.phonefactor.com/PfPaWs"
         let soap = "http://schemas.xmlsoap.org/soap/envelope/"
-        let envelope = MSALNativeAuthMFAXMLElement(name: "soap:Envelope", attributes: ["xmlns:soap": soap], children: [
-            MSALNativeAuthMFAXMLElement(name: "soap:Body", children: [
-                MSALNativeAuthMFAXMLElement(name: "ActivateNew", attributes: ["xmlns": namespace])
-            ])
-        ])
-        let request = try MSALNativeAuthMFASASRequest(
-            endpoint: endpoint,
-            envelope: envelope,
-            headers: ["SOAPAction": namespace + "/ActivateNew"],
-            route: MSALNativeAuthSASLegacyRoute.activation,
-            correlationId: UUID()
-        )
-
+        let code = "test-activation"
+        let deviceName = "Test & <Device>"
+        let confirmation = "test-confirmation"
         let transport = MSALNativeAuthMFAURLSessionMock()
         transport.state.withValue {
             $0.statusCode = 200
-            $0.responseBody = Data("<soap:Envelope xmlns:soap=\"\(soap)\"><soap:Body/></soap:Envelope>".utf8)
+            $0.responseBody = Data("""
+            <soap:Envelope xmlns:soap="\(soap)"><soap:Body><ActivateNewResponse xmlns="\(namespace)">
+            <ActivateNewResult>true</ActivateNewResult><activationInfo>
+            <Username>\(account.username)</Username><OathTokenSecretKey>\(account.secret)</OathTokenSecretKey>
+            <ConfirmationCode>\(confirmation)</ConfirmationCode><TenantId>\(account.tenantId)</TenantId>
+            <AzureObjectId>\(account.objectId)</AzureObjectId><ReplicationScope>scope</ReplicationScope>
+            </activationInfo></ActivateNewResponse></soap:Body></soap:Envelope>
+            """.utf8)
         }
-        request.sessionManager.session.invalidateAndCancel()
-        request.sessionManager = try XCTUnwrap(MSALNativeAuthMFAURLSessionManagerMock(session: transport))
+        let client = MSALNativeAuthSASLegacyClient(mockSession: transport)
 
-        let response = try await request.sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self).xml
+        let result = try await client.activate(
+            code: code, endpoint: endpoint.deletingLastPathComponent(), token: token, deviceName: deviceName
+        )
+
+        XCTAssertEqual(transport.state.snapshot.requests.count, 1)
         let sent = try XCTUnwrap(transport.state.snapshot.requests.first)
         XCTAssertEqual(sent.url, endpoint)
         XCTAssertEqual(sent.httpMethod, "POST")
-        XCTAssertEqual(sent.httpBody, Data(envelope.encoded.utf8))
         XCTAssertEqual(sent.value(forHTTPHeaderField: "SOAPAction"), namespace + "/ActivateNew")
         XCTAssertNil(sent.value(forHTTPHeaderField: "x-ms-mac-action"))
-        XCTAssertEqual(try response.child("Body").name, "Body")
+        let body = try XCTUnwrap(sent.httpBody)
+        let xml = try XCTUnwrap(String(data: body, encoding: .utf8))
+        XCTAssertTrue(xml.contains("<soap:Envelope xmlns:soap=\"\(soap)\">"))
+        XCTAssertTrue(xml.contains("<ActivateNew xmlns=\"\(namespace)\">"))
+        let envelope = try MSALNativeAuthMFAXMLParser.parse(body)
+        let params = try envelope.child("Body").child("ActivateNew").child("activationParams")
+        XCTAssertEqual(try params.value("ActivationCode"), code)
+        XCTAssertEqual(try params.value("DeviceToken"), token)
+        XCTAssertEqual(try params.value("DeviceName"), deviceName)
+        XCTAssertNotNil(UInt64(try params.value("OathCounter")))
+        XCTAssertEqual(try params.value("Version"), MSALNativeAuthSASLegacyDeviceMetadata.version)
+        XCTAssertEqual(result.username, account.username)
+        XCTAssertEqual(result.secret, account.secret)
+        XCTAssertEqual(result.confirmationCode, confirmation)
+        XCTAssertEqual(result.tenantId, account.tenantId)
+        XCTAssertEqual(result.objectId, account.objectId)
+        XCTAssertEqual(result.replicationScope, "scope")
+    }
+
+    func testLegacyActivation_whenRejectedOrMalformed_shouldReportSpecificFailure() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
+        let cases: [(String, Failure)] = [
+            ("<ActivateNewResult>false</ActivateNewResult><error><Code>12</Code></error>", .enrollmentRejected(code: "12")),
+            ("<ActivateNewResult>invalid</ActivateNewResult>", .invalidResponse),
+            ("<ActivateNewResult>true</ActivateNewResult>", .invalidResponse),
+            ("<ActivateNewResult>true</ActivateNewResult><activationInfo/>", .invalidResponse)
+        ]
+        for (fields, expected) in cases {
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in
+                Data("<Envelope><Body><ActivateNewResponse>\(fields)</ActivateNewResponse></Body></Envelope>".utf8)
+            })
+
+            let error = await captureMFAOperationError { [token] in
+                try await client.activate(code: "test-activation", endpoint: endpoint, token: token, deviceName: "Test Device")
+            }
+
+            XCTAssertEqual(error as? Failure, expected, fields)
+        }
     }
 
     func testLegacyTokenChangeStart_shouldUseV2ActionAndCorrespondingEnvelope() async throws {
