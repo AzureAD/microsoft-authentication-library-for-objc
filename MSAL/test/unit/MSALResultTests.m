@@ -46,6 +46,11 @@
 #import "NSString+MSIDExtensions.h"
 #import "MSIDAuthenticationSchemeDPoP.h"
 #import "MSIDOAuth2Constants.h"
+#import "MSALAuthenticationSchemeDPoP+Internal.h"
+#import "MSALCIAMAuthority.h"
+#import "MSALCIAMOauth2Provider.h"
+#import "MSIDAuthority.h"
+#import "MSALTestConstants.h"
 
 @interface MSALResultPreparingBearerScheme : MSALAuthenticationSchemeBearer
 @property (nonatomic) MSALResultPreparingBearerScheme *preparedScheme;
@@ -74,16 +79,6 @@
     return self.preparedScheme;
 }
 
-@end
-
-@interface MSALRawDPoPResultTestScheme : MSALAuthenticationSchemeBearer
-@end
-
-@implementation MSALRawDPoPResultTestScheme
-- (MSALAuthScheme)scheme
-{
-    return MSALAuthSchemeDPoP;
-}
 @end
 
 @interface MSALResultTests : MSALTestCase
@@ -327,23 +322,17 @@
 
 - (void)testMSALResultWithTokenResult_whenCallerKeyDPoPIsProjected_shouldReturnRawTokenWithoutSigner
 {
-    MSALAADAuthority *authority = [[MSALAADAuthority alloc] initWithURL:[NSURL URLWithString:@"https://login.microsoftonline.com/tenant_id"] error:nil];
-    MSIDAuthenticationSchemeDPoP *nativeScheme = [[MSIDAuthenticationSchemeDPoP alloc] initWithSchemeParameters:@{
-        MSID_OAUTH2_TOKEN_TYPE: MSID_OAUTH2_DPOP,
-        MSID_OAUTH2_REQUEST_CONFIRMATION: @"eyJraWQiOiJLZXktWCJ9"
-    }];
-    MSIDTokenResult *tokenResult = [MSIDTokenResult new];
-    tokenResult.rawIdToken = @"eyJhbGciOiJub25lIn0.eyJ0aWQiOiJ0ZW5hbnRfaWQifQ.";
-    tokenResult.accessToken = nativeScheme.accessToken;
-    tokenResult.accessToken.accessToken = @"opaque-dpop-test-value";
-    MSALRawDPoPResultTestScheme *requestScheme = [MSALRawDPoPResultTestScheme new];
+    MSIDTokenResult *tokenResult = [self ciamDPoPTokenResult];
+    MSALAuthenticationSchemeDPoP *requestScheme = [[MSALAuthenticationSchemeDPoP alloc] initWithRequestConfirmation:@"eyJraWQiOiJLZXktWCJ9" error:nil];
+    MSALCIAMOauth2Provider *provider = [[MSALCIAMOauth2Provider alloc] initWithClientId:UNIT_TEST_CLIENT_ID
+                                                                          tokenCache:nil
+                                                                accountMetadataCache:nil];
     NSError *error = nil;
 
-    MSALResult *result = [MSALResult resultWithMSIDTokenResult:tokenResult
-                                                  authority:authority
-                                                 authScheme:requestScheme
-                                                 popManager:nil
-                                                      error:&error];
+    MSALResult *result = [provider resultWithTokenResult:tokenResult
+                                             authScheme:requestScheme
+                                             popManager:nil
+                                                  error:&error];
 
     XCTAssertNotNil(result);
     XCTAssertNil(error);
@@ -351,6 +340,54 @@
     XCTAssertEqualObjects(result.accessToken, tokenResult.accessToken.accessToken);
     XCTAssertEqualObjects(result.authenticationScheme, MSID_OAUTH2_DPOP);
     XCTAssertEqualObjects(result.authorizationHeader, @"DPoP opaque-dpop-test-value");
+    XCTAssertTrue([result.authority isKindOfClass:MSALCIAMAuthority.class]);
+    XCTAssertEqualObjects(result.authority.url, tokenResult.authority.url);
+}
+
+- (void)testCIAMResult_whenDPoPTokenIsMissingOrHasWrongBinding_shouldRejectProjection
+{
+    MSALAuthenticationSchemeDPoP *requestScheme = [[MSALAuthenticationSchemeDPoP alloc] initWithRequestConfirmation:@"eyJraWQiOiJLZXktWCJ9" error:nil];
+    MSALCIAMOauth2Provider *provider = [[MSALCIAMOauth2Provider alloc] initWithClientId:UNIT_TEST_CLIENT_ID
+                                                                          tokenCache:nil
+                                                                accountMetadataCache:nil];
+    for (NSString *invalidField in @[@"missing-token", @"blank-token", @"missing-key", @"different-key", @"different-type"])
+    {
+        MSIDTokenResult *tokenResult = [self ciamDPoPTokenResult];
+        if ([invalidField isEqualToString:@"missing-token"])
+        {
+            MSIDAccessToken *missingAccessToken = nil;
+            tokenResult.accessToken = missingAccessToken;
+        }
+        else if ([invalidField isEqualToString:@"blank-token"])
+        {
+            tokenResult.accessToken.accessToken = @" \t\n";
+        }
+        else if ([invalidField isEqualToString:@"missing-key"])
+        {
+            tokenResult.accessToken.kid = nil;
+        }
+        else if ([invalidField isEqualToString:@"different-key"])
+        {
+            tokenResult.accessToken.kid = @"key-x";
+        }
+        else
+        {
+            tokenResult.accessToken.tokenType = @"Pop";
+        }
+        NSError *error = nil;
+
+        MSALResult *result = [provider resultWithTokenResult:tokenResult
+                                                 authScheme:requestScheme
+                                                 popManager:nil
+                                                      error:&error];
+
+        XCTAssertNil(result, @"%@", invalidField);
+        XCTAssertEqualObjects(error.domain, MSIDErrorDomain);
+        XCTAssertEqual(error.code, MSIDErrorServerInvalidResponse);
+        XCTAssertEqualObjects(error.userInfo[MSIDCorrelationIdKey], tokenResult.correlationId.UUIDString);
+        XCTAssertFalse([error.userInfo.description containsString:@"opaque-dpop-test-value"]);
+        XCTAssertFalse([error.userInfo.description containsString:requestScheme.requestConfirmation]);
+    }
 }
 
 - (void)testMSALResultWithTokenResult_whenSchemeRejectsProjection_shouldReturnNilAndPreserveError
@@ -404,6 +441,22 @@
     NSURL *requestUrl = [NSURL URLWithString:@"https://signedhttprequest.azurewebsites.net/api/validateSHR"];
     authScheme = [[MSALAuthenticationSchemePop alloc] initWithHttpMethod:MSALHttpMethodPOST requestUrl:requestUrl nonce:nil additionalParameters:nil];
     return authScheme;
+}
+
+- (MSIDTokenResult *)ciamDPoPTokenResult
+{
+    MSALCIAMAuthority *authority = [[MSALCIAMAuthority alloc] initWithURL:[NSURL URLWithString:@"https://contoso.ciamlogin.com/tenant_id"] error:nil];
+    MSIDAuthenticationSchemeDPoP *nativeScheme = [[MSIDAuthenticationSchemeDPoP alloc] initWithSchemeParameters:@{
+        MSID_OAUTH2_TOKEN_TYPE: MSID_OAUTH2_DPOP,
+        MSID_OAUTH2_REQUEST_CONFIRMATION: @"eyJraWQiOiJLZXktWCJ9"
+    }];
+    MSIDTokenResult *tokenResult = [MSIDTokenResult new];
+    tokenResult.rawIdToken = @"eyJhbGciOiJub25lIn0.eyJ0aWQiOiJ0ZW5hbnRfaWQifQ.";
+    tokenResult.authority = authority.msidAuthority;
+    tokenResult.correlationId = [NSUUID UUID];
+    tokenResult.accessToken = nativeScheme.accessToken;
+    tokenResult.accessToken.accessToken = @"opaque-dpop-test-value";
+    return tokenResult;
 }
 
 @end

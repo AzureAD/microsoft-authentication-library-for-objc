@@ -42,7 +42,8 @@ NS_SWIFT_SENDABLE
 
 /**
  The Access Token requested.
- Note that if access token is not returned in token response, this property will be returned as an empty string.
+ For `MSALAuthenticationSchemeDPoP`, this is the raw bound access token, and a missing token fails acquisition.
+ For other authentication schemes, this property is an empty string if no access token is returned in the token response.
  */
 @property (atomic, readonly, nonnull) NSString *accessToken;
 
@@ -95,12 +96,13 @@ NS_SWIFT_SENDABLE
 @property (atomic, readonly, nonnull) NSUUID *correlationId;
 
 /**
- The authorization header for the specific authentication scheme . For instance "Bearer ..." or "Pop ...".
+ The authorization header for the specific authentication scheme, for instance "Bearer ...", "Pop ...", or "DPoP ...".
+ For DPoP, the caller supplies any separate resource-request proof required by the resource.
  */
 @property (atomic, readonly, nonnull) NSString *authorizationHeader;
 
 /**
- The authentication scheme for the tokens issued. For instance "Bearer " or "Pop".
+ The authentication scheme for the tokens issued, for instance "Bearer", "Pop", or "DPoP".
  */
 @property (atomic, readonly, nonnull) NSString *authenticationScheme;
 

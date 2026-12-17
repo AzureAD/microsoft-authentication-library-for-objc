@@ -83,7 +83,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, nullable) NSUUID *correlationId;
 
 /**
- Authentication Scheme to access the resource
+ Authentication scheme to access the resource. Defaults to Bearer.
+ Use `MSALAuthenticationSchemeDPoP` for caller-key DPoP acquisition and supply
+ the same public confirmation on interactive and silent requests for the same key.
+ Browser-based CIAM DPoP acquisition is gated by the default-off
+ `enable_dpop_acquisition_parity` feature flight.
  */
 @property (nonatomic, nullable) id<MSALAuthenticationSchemeProtocol> authenticationScheme;
 

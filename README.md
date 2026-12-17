@@ -28,6 +28,8 @@ To use MSAL iOS and macOS in your application, you need to register your applica
 
 * For browser-delegated authentication scenarios, refer to the quickstart, [Sign in users and call Microsoft Graph from an iOS or macOS app](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-mobile-app-ios-sign-in).
 
+* For preview caller-key DPoP acquisition with browser-based External ID, see [Caller-key DPoP with browser-based CIAM](docs/browser-ciam-dpop.md).
+
 * For native authentication scenarios, refer to the Microsoft Entra External ID sample guides, for [iOS sample app](https://learn.microsoft.com/en-us/entra/external-id/customers/how-to-run-native-authentication-sample-ios-app) or [macOS sample app](https://learn.microsoft.com/en-us/entra/external-id/customers/how-to-run-native-authentication-sample-macos-app)
 
 ## Migrate from ADAL Objective-C

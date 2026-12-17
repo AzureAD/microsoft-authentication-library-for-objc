@@ -1,5 +1,6 @@
 #TBD
 
+* Add `MSALAuthenticationSchemeDPoP` for caller-confirmation browser-based CIAM interactive and silent acquisition behind the default-off acquisition-parity flight, returning raw access tokens with exact token-type and key-binding validation.
 * Preserve the selected DPoP token type and caller confirmation when extra token parameters are supplied through the updated IdentityCore dependency.
 * Consume the default-off caller-key DPoP acquisition-parity flight for local interactive acquisition, caller-selected refresh-token policy and configured fallback while preserving token/key validation.
 * Support caller-key DPoP on eligible, explicitly selected macOS XPC Broker routes through the updated IdentityCore dependency, preserving token binding and the configured acquisition policy.
