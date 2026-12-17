@@ -34,6 +34,7 @@ NSString *MSALStringForAuthScheme(MSALAuthScheme authScheme)
     {
             STRING_CASE(MSALAuthSchemeBearer);
             STRING_CASE(MSALAuthSchemePop);
+            STRING_CASE(MSALAuthSchemeDPoP);
     }
     
     @throw @"Unrecognized MSALAuthScheme";
@@ -44,6 +45,7 @@ MSIDAuthScheme MSIDAuthSchemeForAuthScheme(MSALAuthScheme authScheme)
     switch (authScheme)
     {
         case MSALAuthSchemePop : return MSIDAuthSchemePop;
+        case MSALAuthSchemeDPoP : return MSIDAuthSchemeDPoP;
         case MSALAuthSchemeBearer : return MSIDAuthSchemeBearer;
         default : return MSIDAuthSchemeBearer;
     }
@@ -54,6 +56,7 @@ NSString *MSALParameterStringForAuthScheme(MSALAuthScheme authScheme)
     switch (authScheme)
     {
         case MSALAuthSchemePop : return @"Pop";
+        case MSALAuthSchemeDPoP : return @"DPoP";
         case MSALAuthSchemeBearer : return @"Bearer";
     }
 }
