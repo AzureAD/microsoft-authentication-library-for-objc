@@ -438,7 +438,7 @@ final class MSALMfaSampleModelTests: XCTestCase
     @MainActor
     private func makeModel(
         loadChallenges: @escaping () async throws -> [MSALNativeAuthMFAAuthSession] = { [] },
-        handlePush: @escaping ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },
+        handlePush: @escaping @MainActor ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },
         activate: ((MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult)? = nil,
         loadRegistrations: @escaping () async throws -> [MSALNativeAuthMFARegistrationResult] = { [] },
         deleteRegistration: @escaping (String) async throws -> Void = { _ in }
