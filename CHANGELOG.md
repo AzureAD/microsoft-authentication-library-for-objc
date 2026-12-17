@@ -7,7 +7,6 @@
 * Use one internal result-preparation contract for all authentication schemes, allowing caller-key DPoP results to retain the raw access token without SDK-managed signing.
 * Reject authentication-scheme construction failures consistently in silent and interactive token acquisition.
 * Update IdentityCore to preserve caller-key DPoP Broker cache isolation and return interaction-required when silent acquisition needs an interactive Broker route.
-* Update experimental MFA registration, push parsing, and pending-query orchestration. Legacy SAS networking remains a fail-closed placeholder.
 * Implement the concrete legacy SAS client for experimental MFA enrollment, V2 push-token validation, pending-request discovery, enhanced-push challenges, and approval/denial. Validate service endpoints and XML responses, cache endpoint discovery in memory, and use global activated/previous tokens for legacy polling.
 * Share SAS activation/validation XML parsing across clients. Require activation identity, a valid Base32 secret, and a nonempty validation account name. Reject unexpected SOAP and PhoneApp roots, preserve optional activation routing metadata, and accept absent or empty deprecated group keys in legacy enrollment and discovery.
 * Distinguish experimental MFA transport timeouts and known connectivity failures with bounded private diagnostics, without retaining raw error metadata or changing public classifiers.
