@@ -61,3 +61,24 @@ internal struct MSALNativeAuthSASActivationResult: Codable, Sendable {
         self.countryCode = countryCode
     }
 }
+
+internal extension MSALNativeAuthSASActivationResult {
+    init(xml: MSALNativeAuthMFAXMLElement) throws {
+        let info = try xml.child("activationInfo")
+        let username = try info.value("Username")
+        let secret = try info.value("OathTokenSecretKey")
+        let confirmationCode = try info.value("ConfirmationCode")
+        let tenantId = try info.value("TenantId")
+        let objectId = try info.value("AzureObjectId")
+        guard [username, confirmationCode, tenantId, objectId].allSatisfy({ !$0.isEmpty }) else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
+        _ = try MSALNativeAuthSASBase32.decode(secret)
+        self.init(
+            username: username, secret: secret, confirmationCode: confirmationCode, tenantId: tenantId, objectId: objectId,
+            replicationScope: try info.optionalValue("ReplicationScope").flatMap { $0.isEmpty ? nil : $0 },
+            routingHint: try info.optionalValue("RoutingHint").flatMap { $0.isEmpty ? nil : $0 },
+            countryCode: try info.optionalValue("CountryCode").flatMap { $0.isEmpty ? nil : $0 }
+        )
+    }
+}

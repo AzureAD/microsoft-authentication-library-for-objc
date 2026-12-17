@@ -24,7 +24,7 @@ sequenceDiagram
 
     App->>SDK: MSALNativeAuthMFAManager.shared
     opt First access in this process
-        SDK->>SDK: Initialize legacy SAS placeholder and concrete Keychain storage
+        SDK->>SDK: Initialize concrete legacy SAS client and Keychain storage
     end
     SDK-->>App: Same shared actor instance
     Note over App,SDK: Use this instance for all manager operations and APNs callbacks
@@ -35,7 +35,7 @@ There is no public initializer or public adapter-selection API. This singleton c
 ## Scope and conventions
 
 - `registeredAuthMethods` reads and caches the injected storage snapshot, checks cancellation and maps SDK failures through the operation error boundary. It does not contact a server or write storage.
-- The shared instance uses concrete Keychain snapshot storage; SAS remains a fail-closed placeholder. Accessing `shared` does not load storage. A missing Keychain item yields an empty snapshot; access or decoding failures throw rather than fabricating an empty result.
+- The shared instance uses the concrete legacy SAS client and Keychain snapshot storage. Accessing `shared` does not load storage. A missing Keychain item yields an empty snapshot; access or decoding failures throw rather than fabricating an empty result.
 - `updatePushRegistration` remembers the latest observation in memory and updates registrations sequentially through V2 validation before advancing global token history, deferring global publication if an initially empty account token fails V2. Confirmed account updates are retained in memory and saved best-effort; see [token storage boundaries](token-update.md#token-lifetime-and-migration). `handlePushNotification` handles token/enrollment-validation callbacks, authentication notifications, and unrelated notifications.
 - `registerAuthMethod` uses the current APNs observation or global activated fallback and seeds the global activated token only if missing and no stored account still has an empty token after replacing or adding the confirmed registration. This preserves V2 validation on retry for unconfirmed empty-token accounts. It keeps activation and validation in memory, accepts new enrollment validation only while activation is in flight, and gives already-accepted validation a one-second grace period after activation returns. It confirms with the service before persisting the registration; late pushes cannot reopen enrollment.
 - `pullPendingNotifications` discovers sessions through the injected SAS contract. `respond` submits approval or denial for an original session object and keeps completion history only in memory.
@@ -44,7 +44,9 @@ There is no public initializer or public adapter-selection API. This singleton c
 - Validation callbacks retain their own operation correlation ID and log a link to the initiating operation. Callback cancellation becomes validation interruption for a still-active waiter, not an invented network failure. Unknown callback failures use a bounded internal category; provider errors remain untouched and unlogged.
 - Each HTTP send checks task cancellation before dispatch. Once submitted, the request awaits the Common Core callback and processes its response or error even if the caller cancels.
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
-- SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). SAS networking is supplied in the legacy SAS client layer. Graph uses a DELETE request and status serializer and awaits the Common Core callback.
+- SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). Each [legacy request](../network/sas/request/legacy/) builds its operation's payload. The shared [SAS XML request](../network/sas/request/MSALNativeAuthMFASASRequest.swift) configures the POST. `MSALNativeAuthSASLegacyRoute` checks the HTTP method and body and delegates destination checks to the [endpoint validator](../network/sas/request/MSALNativeAuthSASEndpointValidator.swift). Only notification and polling inputs can omit the `/pad` path.
+- Requests use the [encoding extension](../network/sas/xml/MSALNativeAuthMFAXMLElement+Encoding.swift) to serialize the [XML element tree](../network/sas/xml/MSALNativeAuthMFAXMLElement.swift). The [response serializer](../network/sas/response_serializer/MSALNativeAuthMFASASResponseSerializer.swift) checks the route's HTTP response policy and uses the [XML parser](../network/sas/xml/MSALNativeAuthMFAXMLParser.swift) to build the response tree.
+- Each request uses its typed operation to validate and unwrap the [SOAP](../network/sas/response/MSALNativeAuthMFASASResponse+Activation.swift) or [PhoneApp](../network/sas/response/MSALNativeAuthMFASASResponse+PhoneApp.swift) envelope. The [legacy SAS client](../network/sas/client/MSALNativeAuthSASLegacyClient.swift) delegates result parsing and validation to the [response models](../network/sas/response/) and stores routing maps in the [endpoint cache](../network/sas/client/MSALNativeAuthSASEndpointCache.swift). Graph uses a DELETE request and status serializer. Both send through `sendMFARequest`. Concrete EEID support and App Lock verification are not supplied in this layer.
 - Arrows to `SAS` use exact wire-operation names, not abbreviated SDK method names, including the `Request` suffix on V2 token-change operations.
 - Within Mermaid labels, use words or commas instead of literal semicolons: Mermaid treats semicolons as statement separators.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
@@ -53,6 +55,25 @@ There is no public initializer or public adapter-selection API. This singleton c
 - Concurrent public calls can resume in either order; the arrows do not promise completion ordering or a particular callback queue.
 
 Keep these documents synchronized with the [manager implementation](../../public/mfa/MSALNativeAuthMFAManager.swift) and its [regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift).
+
+## SAS operation names
+
+These names come from the [legacy requests](../network/sas/request/legacy/). Activation uses the SOAP operation name; PhoneApp requests use the exact `x-ms-mac-action` value. The SDK participant includes the adapter, so parsing, enhanced-challenge projection, pending-query account projection and endpoint invalidation are local self-calls.
+
+| SDK client method | SAS wire operation |
+|---|---|
+| `activate` | `ActivateNew` |
+| `confirmActivation` | `ConfirmActivation` |
+| `validateDeviceToken` | `PhoneAppValidateDeviceToken` |
+| `startDeviceTokenChange` | `PhoneAppStartDeviceTokenChangeV2Request` |
+| `completeDeviceTokenChange` | `PhoneAppCompleteDeviceTokenChangeV2Request` |
+| `getEndpoints` | `PhoneAppGetEndpoints` |
+| `checkForAuthentication` | `PhoneAppCheckForAuthentication` |
+| `resolveAuthenticationChallenge` | `PhoneAppAuthentication` when a lookup is needed |
+| `submitNumberMatchingResponse` | `PhoneAppPinValidation` |
+| `authenticationResult` | `PhoneAppAuthenticationResult` |
+
+Legacy endpoint discovery sends `PhoneAppGetEndpoints` only on a cache miss with a nonempty replication scope. Concrete EEID wire behavior and App Lock verification remain outside this layer.
 
 ## Pending-notification polling
 
@@ -70,7 +91,7 @@ Challenge metadata refresh follows Authenticator: nonempty changed display/routi
 
 The manager asks its SAS client to resolve a destination for each new polling query or token-change start. Discovery, selection and derived routing caches belong to that client, not the manager. Local removal notifies the client to invalidate associated routing state. Active authentication sessions and token-change attempts retain their captured destinations independently.
 
-The placeholder has no endpoint cache. The manager still calls invalidation on removal.
+The concrete legacy client caches endpoint maps by the account endpoint's exact URL string. On a cache miss it discovers endpoints when a replication scope is present; without a map or scope it uses the account endpoint. Local removal invalidates that key and prevents older in-flight discovery from repopulating it. No cache lock spans a request, and no endpoint map is persisted or refreshed by version. Snapshot persistence uses concrete Keychain storage; concrete EEID routing is outside this layer.
 
 ## Enhanced authentication pushes
 
@@ -126,7 +147,7 @@ The five-entry limit applies to duplicate metadata, not active session contexts.
 
 ## Legacy pending-discovery interpretation
 
-Legacy authentication details project the optional `phoneAppAccountName` scalar as display metadata only. Missing or blank values do not request identity migration; username remains unchanged. Enhanced pushes do not infer an account name from unverified fields.
+Legacy authentication details project the optional `phoneAppAccountName` scalar as display metadata only. Missing, empty, or whitespace-only values preserve the stored name. Other names are used verbatim for the session and saved account; username remains unchanged. Enhanced pushes do not infer an account name from unverified fields.
 
 For pending lookup only, legacy SAS substitutes a nonempty global activated token into a copy of the account used for query comparison and transmission. Missing or empty global values retain the account token. The existing previous-token field carries the global previous token; identity and authentication-detail processing retain the original account.
 
