@@ -4,4 +4,7 @@
    <FileRef
       location = "group:MSAL/MSAL.xcodeproj">
    </FileRef>
+   <FileRef
+      location = "group:Samples/ios/MSALMfaSdkSample/MSALMfaSdkSample.xcodeproj">
+   </FileRef>
 </Workspace>

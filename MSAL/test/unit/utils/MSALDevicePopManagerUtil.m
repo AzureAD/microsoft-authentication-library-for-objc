@@ -32,6 +32,7 @@
 #import "MSIDDevicePopManager.h"
 #import "MSIDCacheConfig.h"
 #import "MSIDAssymetricKeyKeychainGenerator.h"
+#import "MSIDAssymetricKeyGenerating.h"
 #import "MSIDAssymetricKeyLookupAttributes.h"
 #import "MSIDAssymetricKeyPair.h"
 #if !TARGET_OS_IPHONE
@@ -42,19 +43,75 @@
 #import "MSIDMacKeychainTokenCache.h"
 #import "MSALCacheConfig.h"
 #import "MSIDMacACLKeychainAccessor.h"
+
+@interface MSALTestEphemeralKeyGenerator : MSIDAssymetricKeyKeychainGenerator
+
+@end
+
+@implementation MSALTestEphemeralKeyGenerator
+
+- (MSIDAssymetricKeyPair *)generateKeyPairForAttributes:(MSIDAssymetricKeyLookupAttributes *)attributes
+                                                  error:(NSError *__autoreleasing *)error
+{
+    (void)attributes;
+    return [self generateEphemeralKeyPair:error];
+}
+
+- (MSIDAssymetricKeyPair *)readOrGenerateKeyPairForAttributes:(MSIDAssymetricKeyLookupAttributes *)attributes
+                                                       error:(NSError *__autoreleasing *)error
+{
+    (void)attributes;
+    return [self generateEphemeralKeyPair:error];
+}
+
+- (MSIDAssymetricKeyPair *)readKeyPairForAttributes:(MSIDAssymetricKeyLookupAttributes *)attributes
+                                             error:(NSError *__autoreleasing *)error
+{
+    (void)attributes;
+    (void)error;
+    return nil;
+}
+
+- (BOOL)deleteItemWithAttributes:(NSDictionary *)attributes
+                          error:(NSError *__autoreleasing *)error
+{
+    (void)attributes;
+    (void)error;
+    return YES;
+}
+
+@end
+
+@interface MSALDevicePopManagerUtil ()
+
++ (MSIDDevicePopManager *)test_initWithValidCacheConfigAndKeyGenerator:(id<MSIDAssymetricKeyGenerating>)keyGenerator;
+
+@end
+
 @implementation MSALDevicePopManagerUtil
 
 + (MSIDDevicePopManager *)test_initWithValidCacheConfig
 {
+    return [self test_initWithValidCacheConfigAndKeyGenerator:nil];
+}
+
++ (MSIDDevicePopManager *)test_initWithValidCacheConfigWithEphemeralKeyGenerator
+{
+    MSALTestEphemeralKeyGenerator *keyGenerator = [MSALTestEphemeralKeyGenerator new];
+    return [self test_initWithValidCacheConfigAndKeyGenerator:keyGenerator];
+}
+
++ (MSIDDevicePopManager *)test_initWithValidCacheConfigAndKeyGenerator:(id<MSIDAssymetricKeyGenerating>)keyGenerator
+{
     MSIDDevicePopManager *manager;
     MSIDCacheConfig *msidCacheConfig;
     MSIDAssymetricKeyLookupAttributes *keyPairAttributes;
-    
+
 #if TARGET_OS_IPHONE
-    
+
     msidCacheConfig = [[MSIDCacheConfig alloc] initWithKeychainGroup:[MSALCacheConfig defaultKeychainSharingGroup]];
     keyPairAttributes = [MSIDAssymetricKeyLookupAttributes new];
-    
+
 #else
     keyPairAttributes = [[MSIDAssymetricKeyLookupAttributes alloc] init];
 
@@ -62,9 +119,10 @@
 #endif
     keyPairAttributes.privateKeyIdentifier = MSID_POP_TOKEN_PRIVATE_KEY;
     keyPairAttributes.keyDisplayableLabel = MSID_POP_TOKEN_KEY_LABEL;
-    
+
     manager = [[MSIDDevicePopManager alloc] initWithCacheConfig:msidCacheConfig keyPairAttributes:keyPairAttributes];
-    [manager setValue:[MSALDevicePopManagerUtil keyGeneratorWithConfig:msidCacheConfig] forKey:@"keyGeneratorFactory"];
+    keyGenerator = keyGenerator ?: [self keyGeneratorWithConfig:msidCacheConfig];
+    [manager setValue:keyGenerator forKey:@"keyGeneratorFactory"];
     return manager;
 }
 

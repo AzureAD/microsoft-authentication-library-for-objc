@@ -1,0 +1,165 @@
+# V2 push-token updates
+
+`updatePushRegistration(deviceToken:apnsEnvironment:)` updates MFA registrations with the latest APNs push token received from iOS. The host forwards validation pushes through `handlePushNotification(payload:)`.
+
+## Delayed validation succeeds
+
+This sequence shows one registration. A changed global token updates every registration sequentially. With the same global token, only stale account tokens require SAS; missing account tokens are migrated locally.
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant SDK as MFA Manager
+    participant SAS
+    participant APNs
+
+    App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
+    SDK->>SDK: Remember observation
+    opt Legacy endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination and capture live attempt
+    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request
+    SAS-->>SDK: Success
+    Note over App,SDK: Caller stays pending with no local validation deadline
+
+    SAS->>APNs: Validation push
+    APNs-->>App: Deliver push, possibly much later
+    App->>SDK: handlePushNotification(payload:)
+    SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request
+    SAS-->>SDK: Success
+    SDK->>SDK: Update account token A in memory, save best-effort
+    SDK-->>App: handlePushNotification returns []
+    SDK->>SDK: Advance global activated/previous pair
+    SDK-->>App: updatePushRegistration succeeds
+```
+
+Validation can also finish before the start request returns. The manager retains that early result and consumes it after the start succeeds.
+
+## Validation-push correlation
+
+Before Start, the manager captures the account's routing metadata and the selected request endpoint. A token-change push must identify V2, contain a counter, and match that account's tenant. UUID casing does not change tenant identity. An unmarked push can still be an enrollment callback, but is never inferred to be V2 merely because a token update is pending.
+
+SAS validation follows Authenticator's legacy V2 rules: replication scope, routing hint, and country code must each match the captured account. An omitted push field matches only an empty stored value. Unsupported V1 scenarios remain rejected.
+
+The shared notification parser recognizes explicit `QrRegistration` and `DeviceTokenChangeV2` scenarios case-insensitively. Only when the scenario is missing or empty does it consult the deprecated `deviceTokenChangeVersion` marker: a case-insensitive `V2` identifies token change; otherwise the scenario remains unspecified for enrollment-only inference. The marker never overrides an explicit unsupported scenario, including V1 or sign-in scenarios.
+
+Callback hosts must match the captured account or Start destination, case-insensitively. Endpoint trust validation remains the adapter's responsibility; legacy `/pad` and MAC service paths are not compared as raw URLs. Mismatched callbacks fail before taking ownership of the pending attempt, so a later matching callback can still complete it. Existing one-in-flight and duplicate guards remain in effect.
+
+These checks establish matching request context, not unique server-attempt identity. Neither a local attempt UUID nor identical routing distinguishes an old, previously unseen push from a new attempt with the same context; SAS must validate the counter/proof and replacement token.
+
+## Reported failures do not block remaining accounts
+
+Start or Complete failures are recorded while processing continues sequentially for the remaining registrations. Successful account updates remain in memory and persistence is attempted best-effort. After processing finishes, the global activated/previous pair advances even if every V2 request failed, provided none of the failed accounts began with an empty token. The manager releases the busy state and throws the first account error; it does not return success for a partially failed update.
+
+If V2 fails for an initially empty, previously unconfirmed account token, global publication is deferred. The persisted global pair stays unchanged and the new observation remains memory-only. Retrying that token, including after restart, therefore requires V2 rather than treating the empty account as locally migratable. Successful changes for other accounts are retained, although the next changed-global batch may send them a redundant V2 request. The failure sequence below assumes previously nonempty account tokens.
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant SDK as MFA Manager
+    participant SAS
+
+    App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
+    SDK->>SDK: Remember latest token A in memory
+    opt Account 1 endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination for account 1
+    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request (account 1)
+    alt Start reports failure
+        SAS-->>SDK: Error
+    else Start succeeds, Complete reports failure
+        SAS-->>SDK: Start success
+        App->>SDK: Forward validation push
+        SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request (account 1)
+        SAS-->>SDK: Error
+        SDK-->>App: handlePushNotification throws
+    end
+    SDK->>SDK: Record error and release account 1 callback state
+    opt Account 2 endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination for account 2
+    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request (account 2)
+    SAS-->>SDK: Start success
+    App->>SDK: Forward validation push
+    SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request (account 2)
+    SAS-->>SDK: Success
+    SDK->>SDK: Retain confirmed account 2 token A, save best-effort
+    SDK-->>App: handlePushNotification returns []
+    SDK->>SDK: Advance global pair and release busy state
+    SDK-->>App: updatePushRegistration throws first account error
+```
+
+A later explicit call with the same global token can retry unconfirmed registrations; already confirmed registrations are skipped. There is no automatic retry queue.
+
+If an early validation callback is already executing Complete when Start reports failure, the manager waits for that callback to settle before advancing. This preserves confirmed updates and prevents overlapping callback ownership or duplicate Complete requests.
+
+If Complete succeeds but the account save fails, the updated token remains in memory, a sanitized warning is logged, and that failure alone does not fail validation. A later successful snapshot write may persist it incidentally. Global-token writes and missing-value migration still surface storage errors; a simultaneous V2 error remains the first reported error. Failed writes may leave stale state after restart, without implying server rollback or adding a retry.
+
+Cancellation stops additional requests instead of being collected as an ordinary account failure. A newer observation does not change the captured batch target. Successful Start without a push still waits indefinitely; it is not a reported failure.
+
+## Cancellation ends the wait, not the pending attempt
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant SDK as MFA Manager
+    participant SAS
+    participant APNs
+
+    App->>SDK: updatePushRegistration(deviceToken: A, apnsEnvironment: environment)
+    opt Legacy endpoint cache miss with nonempty replication scope
+        SDK->>SAS: PhoneAppGetEndpoints
+        SAS-->>SDK: Endpoint map
+    end
+    SDK->>SDK: Select validated destination
+    SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request
+    SAS-->>SDK: Success
+    App->>SDK: Cancel the calling Swift task
+    SDK-->>App: updatePushRegistration throws CancellationError
+    Note over SDK: Retain unsettled attempt A
+
+    SAS->>APNs: Validation push for A
+    APNs-->>App: Deliver delayed push
+    App->>SDK: handlePushNotification(payload:)
+    SDK->>SAS: PhoneAppCompleteDeviceTokenChangeV2Request
+    SAS-->>SDK: Success
+    SDK->>SDK: Retain confirmed account token A, save best-effort
+    SDK-->>App: handlePushNotification returns []
+    Note over App,SDK: The cancelled call does not later report success
+```
+
+Without a push or cancellation, the caller can remain pending indefinitely. Cancellation does not cancel or roll back a server-side token change, and does not itself unblock another update.
+
+## A newer token does not start a parallel update
+
+If token B arrives while A is unsettled:
+
+1. `updatePushRegistration(deviceToken: B, apnsEnvironment:)` remembers B only in memory.
+2. It reports an operation-in-progress error without sending a start request for B.
+3. A's validation still uses A, not B, and updates its account on confirmed completion.
+4. If A's caller is still active, the remaining accounts continue using A and its global transition completes normally. B remains the latest observation for subsequent operations.
+
+B is not automatically queued. A later explicit call can attempt B after A settles. A process restart can start a fresh attempt from the latest supplied token, but does not prove that an earlier server operation failed or guarantee recovery.
+
+## Token lifetime and migration
+
+When a supplied token already equals the global activated token, missing historical account values migrate locally and nonempty stale values use V2. Missing/null account tokens decode as an empty internal sentinel without changing the clients' string-based wire contract.
+
+The latest observation is memory-only. The shared `currentDeviceToken` helper lazily caches the persisted global activated token when no observation exists; enrollment and session retrieval use this helper. No-account callbacks rotate the global pair only when the token changes. Completing each account changes only its account token; global history advances once after the V2 loop, before reporting aggregate failures, unless an initially empty account token failed V2. Cancellation before that boundary does not publish an unfinished batch, though delayed confirmed callbacks still update their account.
+
+The persisted predecessor is meaningful only alongside a nonempty global activated token.
+
+The manager keeps encoded tokens distinct, including environment-qualified values (`sb-apns2-` versus `apns2-`), and uses singleton process ownership, sequential single-account V2 and no automatic retries. Keychain snapshot storage and the concrete legacy SAS client are implemented in this layer. Legacy pending discovery uses the global activated/previous pair through its query-account projection; concrete EEID support remains outside this layer.
+
+## Source references
+
+- [Device token encoder](../notification/MSALNativeAuthMFADeviceToken.swift) and [validation notification](../notification/MSALNativeAuthSASValidationNotification.swift): local processing, with no SAS request.
+- [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `updateDeviceToken`, `processNotification`, `waitForValidation`, `persistConfirmedTokenChange`.
+- [SAS operations](../network/sas/client/MSALNativeAuthSASClient.swift): `startDeviceTokenChange`, `completeDeviceTokenChange`.
+- [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): failure recovery and retry, partial persistence, token-update waiting, cancellation, early/duplicate callbacks, and newer-token overlap.

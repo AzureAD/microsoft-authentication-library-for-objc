@@ -32,6 +32,8 @@ class MSALNativeAuthEndToEndBaseTestCase: XCTestCase {
         static let clientIdEmailCodeKey = "email_code_client_id"
         static let clientIdEmailPasswordAttributesKey = "email_password_attributes_client_id"
         static let clientIdEmailCodeAttributesKey = "email_code_attributes_client_id"
+        static let clientIdEmailPasswordAttributesUsernameKey = "email_password_attributes_username_client_id"
+        static let clientIdEmailCodeAttributesUsernameKey = "email_code_attributes_username_client_id"
         static let tenantSubdomainKey = "tenant_subdomain"
         static let tenantIdKey = "tenant_id"
         static let signInEmailPasswordUsernameKey = "sign_in_email_password_username"
@@ -254,10 +256,14 @@ class MSALNativeAuthEndToEndBaseTestCase: XCTestCase {
             return Constants.clientIdEmailPasswordKey
         case .passwordAndAttributes:
             return Constants.clientIdEmailPasswordAttributesKey
+        case .passwordAndAttributesUsername:
+            return Constants.clientIdEmailPasswordAttributesUsernameKey
         case .code:
             return Constants.clientIdEmailCodeKey
         case .codeAndAttributes:
             return Constants.clientIdEmailCodeAttributesKey
+        case .codeAndAttributesUsername:
+            return Constants.clientIdEmailCodeAttributesUsernameKey
         }
     }
     

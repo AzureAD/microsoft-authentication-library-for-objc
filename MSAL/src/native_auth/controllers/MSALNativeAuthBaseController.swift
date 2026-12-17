@@ -163,16 +163,7 @@ class MSALNativeAuthBaseController {
         _ request: MSIDHttpRequestProtocol,
         context: MSALNativeAuthRequestContext
     ) async -> Result<T, Error> {
-        let result: Result<Any?, Error> = await withCheckedContinuation { continuation in
-            request.send { response, error in
-                if let error = error {
-                    continuation.resume(returning: .failure(error))
-                } else {
-                    continuation.resume(returning: .success(response))
-                }
-            }
-        }
-        switch result {
+        switch await request.sendAsync() {
         case .failure(let error):
             // 5xx errors contain the server's returned correlation-id in userInfo.
             if let correlationId = extractCorrelationIdFromUserInfo((error as NSError).userInfo) {

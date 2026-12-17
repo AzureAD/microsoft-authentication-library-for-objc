@@ -213,7 +213,7 @@
     XCTAssertNotNil(header);
     XCTAssertNil(error);
     XCTAssertEqualObjects(header[@"alg"], @"RS256");
-    XCTAssertEqualObjects(header[@"typ"], @"JWT");
+    XCTAssertEqualObjects(header[@"typ"], @"pop");
     XCTAssertEqualObjects(header[@"kid"], externalKeyPair.keyId);
 
     NSData *signedData = [[NSString stringWithFormat:@"%@.%@", segments[0], segments[1]] dataUsingEncoding:NSUTF8StringEncoding];

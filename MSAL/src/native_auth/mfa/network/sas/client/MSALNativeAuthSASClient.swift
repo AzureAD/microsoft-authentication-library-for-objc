@@ -1,0 +1,170 @@
+//------------------------------------------------------------------------------
+//
+// Copyright (c) Microsoft Corporation.
+// All rights reserved.
+//
+// This code is licensed under the MIT License.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files(the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and / or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions :
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
+//
+//------------------------------------------------------------------------------
+
+import Foundation
+
+/// Defines the SAS operations used by MFA orchestration for enrollment, token updates, and authentication.
+///
+/// Implementations own input and endpoint validation, request proofs, wire formats, and policy decoding.
+/// Implementations also own endpoint discovery and any routing cache, including concurrent access and invalidation.
+/// Results expose normalized values rather than wire envelopes or service result codes. Registration persistence,
+/// duplicate suppression, callback coordination, and public error mapping remain the caller's responsibility.
+///
+/// Operations throw internal MFA failure reasons or propagate underlying operation errors. Only a definitive enrollment
+/// rejection may use `enrollmentRejected`; cancellation or transport failure does not establish a safe-to-retry outcome.
+/// Unsupported operations must fail explicitly rather than fabricate success or silently use another SAS protocol.
+internal protocol MSALNativeAuthSASClient: Sendable {
+
+    // MARK: - SAS network operations
+
+    /// Starts enrollment and retrieves the account identity and credentials needed for confirmation.
+    /// Returning successfully does not mean enrollment has been confirmed or persisted.
+    /// - Parameters:
+    ///   - code: Activation code from the registration parameters.
+    ///   - endpoint: Original registration URL; the client validates and resolves the destination.
+    ///   - token: Encoded APNs token.
+    ///   - deviceName: Device metadata included in the activation request.
+    /// - Returns: Activation identity, secret, and confirmation code; these must not be logged.
+    /// - Throws: Invalid input/response, enrollment rejection, or an operation error.
+    func activate(
+        code: String, endpoint: URL, token: String, deviceName: String
+    ) async throws -> MSALNativeAuthSASActivationResult
+
+    /// Confirms activation after enrollment push validation has completed.
+    /// - Parameters:
+    ///   - code: Confirmation code returned by `activate`.
+    ///   - endpoint: The same registration URL supplied to `activate`.
+    /// - Returns: The server-issued registration identifier.
+    /// - Throws: Enrollment rejection, an invalid response, or an operation error.
+    func confirmActivation(code: String, endpoint: URL) async throws -> String
+
+    /// Validates delivery of an enrollment push and retrieves its registration metadata.
+    /// - Parameters:
+    ///   - guid: Validation identifier supplied by the push notification.
+    ///   - token: Encoded APNs token for the pending enrollment.
+    ///   - endpoint: Validation destination supplied by the notification and checked by the client.
+    /// - Returns: Metadata for the caller to reconcile with the pending activation before confirmation.
+    /// - Throws: Invalid notification/response data or an operation error.
+    func validateDeviceToken(guid: String, token: String, endpoint: URL) async throws -> MSALNativeAuthSASValidationResult
+
+    /// Initiates a registered account's APNs destination change; completion requires a later validation callback.
+    /// - Parameters:
+    ///   - account: Existing registration and credentials authorizing the change.
+    ///   - token: Encoded replacement APNs token.
+    ///   - environment: APNs environment for the replacement token.
+    ///   - endpoint: Routed SAS destination for the account.
+    /// - Throws: Invalid account/token data, a rejected response, or an operation error.
+    func startDeviceTokenChange(
+        account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL
+    ) async throws
+
+    /// Completes a token change using the matching validation push; the caller persists the confirmed token afterward.
+    /// - Parameters:
+    ///   - account: Registration associated with the pending change.
+    ///   - token: Encoded replacement token recorded for that change.
+    ///   - counter: Server counter supplied by the matching validation notification.
+    ///   - endpoint: Validated callback destination.
+    /// - Throws: Invalid or mismatched completion data, a rejected response, or an operation error.
+    func completeDeviceTokenChange(
+        account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL
+    ) async throws
+
+    /// Discovers pending authentication without treating discovery itself as an actionable challenge.
+    /// - Parameters:
+    ///   - account: Registration used to query SAS.
+    ///   - previousToken: Previous encoded APNs token, when available for protocol-specific reconciliation.
+    ///   - endpoint: Routed SAS destination for discovery.
+    /// - Returns: Pending challenge and registration identity, or `nil` only for a recognized no-work response.
+    /// - Throws: Invalid discovery data or an operation error; unknown result codes must not be mapped to no work.
+    func checkForAuthentication(
+        account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL
+    ) async throws -> MSALNativeAuthSASPendingAuthentication?
+
+    /// Resolves challenge details for account binding and decision submission.
+    /// - Parameters:
+    ///   - guid: Expected challenge identifier; empty lookup is permitted only when supported by the SAS protocol.
+    ///   - token: Current encoded APNs token.
+    ///   - account: Expected registration, when known from discovery; may be absent for a push lookup.
+    ///   - counter: Optional server counter from discovery.
+    ///   - endpoint: Validated challenge-retrieval destination.
+    ///   - pushFields: Notification fields, empty for polling. Only legacy SAS can use them instead of fetching details.
+    ///   - accounts: Stored registrations available for legacy enhanced-push binding.
+    /// - Returns: Challenge identity, policy, routing metadata, and opaque context to retain for the decision.
+    /// - Throws: Invalid or unsupported lookup data, an invalid response, or an operation error.
+    func resolveAuthenticationChallenge(
+        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
+        pushFields: [String: String], accounts: [MSALNativeAuthMFAAccountRecord]
+    ) async throws -> MSALNativeAuthSASAuthenticationResult
+
+    /// Submits the number-matching response using this protocol's authentication semantics.
+    /// - Parameters:
+    ///   - challenge: Validated fetched or enhanced-push challenge, including unchanged client-owned context.
+    ///   - token: Encoded APNs token associated with the session.
+    ///   - account: Registration bound to the challenge.
+    ///   - number: User-entered matching number.
+    ///   - endpoint: Destination retained when the challenge was issued.
+    /// - Returns: Approval for a correct number, or denial for the protocol's confirmed wrong-number response.
+    /// No additional authentication-result request is sent for a wrong number.
+    /// - Throws: Malformed input/response, an inactive challenge, other service rejections, or an operation error.
+    func submitNumberMatchingResponse(
+        challenge: MSALNativeAuthSASAuthenticationResult, token: String,
+        account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
+    ) async throws -> MSALNativeAuthMFADecision
+
+    /// Submits approval without number matching, or denial, for a validated challenge.
+    /// A successful acknowledgment is not an access token or proof that the relying application completed sign-in.
+    /// - Parameters:
+    ///   - challenge: Fetched or enhanced-push challenge and its unchanged client-owned context.
+    ///   - token: Encoded APNs token associated with the session.
+    ///   - account: Registration bound to the challenge.
+    ///   - approved: Whether to approve rather than deny; unsupported decisions must fail explicitly.
+    ///   - endpoint: Destination retained when the challenge was issued.
+    /// - Throws: Invalid or unsupported decision data, a rejected response, or an operation error.
+    func authenticationResult(
+        challenge: MSALNativeAuthSASAuthenticationResult, token: String,
+        account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL
+    ) async throws
+
+    /// Retrieves a replication-scope routing map when supported by this SAS protocol.
+    /// - Parameter endpoint: The account's existing destination used for discovery.
+    /// - Returns: A server-provided routing map.
+    /// - Throws: Unsupported discovery, invalid routing data, or an operation error.
+    func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASGetEndpointsResponse
+
+    /// Resolves the validated destination for a new operation, using this protocol's discovery/cache policy.
+    /// Legacy may contact SAS on a cache miss; resolution does not always send a request.
+    /// The caller retains the returned route for the operation; later resolution must not redirect active work.
+    /// - Throws: Invalid or untrusted routing information, cancellation, or discovery failures.
+    func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL
+
+    // MARK: - Local operations
+
+    /// Invalidates derived routing state associated with a removed registration's endpoint.
+    /// This does not remove credentials or change issued-session routes. Stateless clients do nothing.
+    /// Must synchronize with concurrent resolution and prevent invalidated in-flight results from refilling the cache.
+    func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord)
+}

@@ -1,3 +1,4 @@
+//------------------------------------------------------------------------------
 //
 // Copyright (c) Microsoft Corporation.
 // All rights reserved.
@@ -20,11 +21,35 @@
 // AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-// THE SOFTWARE.  
+// THE SOFTWARE.
+//
+//------------------------------------------------------------------------------
 
 import Foundation
 
-enum MSALNativeAuthLogMessage {
-    static let privatePreviewLog =
-    "Warning ⚠️: this API is experimental. It may be changed in the future without notice. Do not use in production applications."
+internal final class MSALNativeAuthSASEndpointCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var endpoints: [String: MSALNativeAuthSASGetEndpointsResponse] = [:]
+    private var generations: [String: UUID] = [:]
+
+    func snapshot(for key: String) -> (endpoints: MSALNativeAuthSASGetEndpointsResponse?, generation: UUID?) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (endpoints[key], generations[key])
+    }
+
+    func store(_ value: MSALNativeAuthSASGetEndpointsResponse, for key: String, generation: UUID?) {
+        lock.lock()
+        defer { lock.unlock() }
+        // An invalidated request may finish, but must not repopulate the cache.
+        guard generations[key] == generation else { return }
+        endpoints[key] = value
+    }
+
+    func invalidate(_ key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        endpoints.removeValue(forKey: key)
+        generations[key] = UUID()
+    }
 }
