@@ -529,7 +529,7 @@
       throw new Error("WorkOS AuthKit browser SDK failed to load.");
     }
     workosClient = await window.AuthPlatformWorkOS.createClient(clientID, {
-      redirectUri: window.location.origin
+      redirectUri: new URL("/", window.location.origin).href
     });
     // AuthKit handles the authorization-code + PKCE callback and keeps its
     // own session according to WorkOS's browser SDK. Only its access token is
@@ -726,7 +726,7 @@
     catch(error){show("Server sign-out could not be confirmed: "+error.message,"error");}
     finally{
       session=null;clearVaultView();$("session-panel").hidden=true;$("auth-panel").hidden=false;$("login-form").reset();$("password").value="";$("sign-out").disabled=false;
-      if(workosAuthenticated && workosClient){workosAuthenticated=false;try{workosClient.signOut({returnTo:location.origin});return;}catch(error){show("AuthPlatform session cleared; WorkOS sign-out needs attention: "+error.message,"error");return;}}
+      if(workosAuthenticated && workosClient){workosAuthenticated=false;try{workosClient.signOut({returnTo:new URL("/", location.origin).href});return;}catch(error){show("AuthPlatform session cleared; WorkOS sign-out needs attention: "+error.message,"error");return;}}
       show("Local session cleared. Sign in again when ready.");
     }
   });

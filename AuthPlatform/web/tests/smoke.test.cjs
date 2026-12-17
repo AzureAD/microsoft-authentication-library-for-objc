@@ -117,6 +117,8 @@ test("WorkOS AuthKit uses the public client ID and exchanges only verified acces
   assert.ok(routes.includes('"v1", "auth", "workos", "exchange"'));
   assert.ok(!entry.includes("WORKOS_API_KEY"));
   assert.ok(!bundle.includes("WORKOS_API_KEY"), "server-only WorkOS key must not enter the browser bundle");
+  assert.ok(js.includes('redirectUri: new URL("/", window.location.origin).href'), "WorkOS redirect URI must exactly match the registered root URI including trailing slash");
+  assert.ok(js.includes('returnTo:new URL("/", location.origin).href'), "WorkOS logout return URI must match the registered root URI");
 });
 
 
