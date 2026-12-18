@@ -32,9 +32,10 @@ import LocalAuthentication
 import UIKit
 
 @MainActor
-private final class MSALMfaSampleAppLockVerifier: MSALNativeAuthMFAAppLockVerifying
+final class MSALMfaSampleAppLockVerifier: MSALNativeAuthMFAAppLockVerifying
 {
     private enum Failure: Error { case unavailable, verificationFailed }
+    private enum Event: Sendable { case evaluated(Bool), becameActive }
     private let authenticate: @MainActor () async throws -> Void
     private(set) var didFail = false
 
@@ -59,17 +60,64 @@ private final class MSALMfaSampleAppLockVerifier: MSALNativeAuthMFAAppLockVerify
 
     static func verifyDeviceOwner() async throws
     {
-        try Task.checkCancellation()
-        guard UIApplication.shared.applicationState == .active else { throw Failure.unavailable }
         let context = LAContext()
         defer { context.invalidate() }
-        let verified = try await context.evaluatePolicy(
-            .deviceOwnerAuthentication,
-            localizedReason: String(localized: "Verify your identity to approve this sign-in.")
-        )
+        try await verifyInForeground(notifications: .default, state: { UIApplication.shared.applicationState }) { complete in
+            context.evaluatePolicy(
+                .deviceOwnerAuthentication,
+                localizedReason: String(localized: "Verify your identity to approve this sign-in.")
+            ) { verified, _ in complete(verified) }
+        }
+    }
+
+    static func verifyInForeground(
+        notifications: NotificationCenter,
+        state: @MainActor () -> UIApplication.State,
+        evaluate: (@escaping @Sendable (Bool) -> Void) -> Void
+    ) async throws
+    {
         try Task.checkCancellation()
-        guard verified else { throw Failure.verificationFailed }
-        guard UIApplication.shared.applicationState == .active else { throw Failure.unavailable }
+        guard state() == .active else { throw Failure.unavailable }
+
+        // The system prompt can leave the app inactive briefly. A real background transition
+        // invalidates this attempt even if the app returns before we consume a queued success.
+        let (events, continuation) = AsyncStream<Event>.makeStream()
+        var backgrounded = false
+        let background = notifications.publisher(for: UIApplication.didEnterBackgroundNotification).sink { _ in
+            backgrounded = true
+            continuation.finish()
+        }
+        let active = notifications.publisher(for: UIApplication.didBecomeActiveNotification).sink { _ in
+            continuation.yield(.becameActive)
+        }
+        defer
+        {
+            background.cancel()
+            active.cancel()
+            continuation.finish()
+        }
+
+        evaluate { continuation.yield(.evaluated($0)) }
+        var verified = false
+        for await event in events
+        {
+            try Task.checkCancellation()
+            guard !backgrounded else { throw Failure.unavailable }
+            if case .evaluated(let success) = event
+            {
+                guard success else { throw Failure.verificationFailed }
+                verified = true
+            }
+            guard verified else { continue }
+            switch state()
+            {
+            case .active: return
+            case .inactive: continue
+            default: throw Failure.unavailable
+            }
+        }
+        try Task.checkCancellation()
+        throw Failure.unavailable
     }
 }
 

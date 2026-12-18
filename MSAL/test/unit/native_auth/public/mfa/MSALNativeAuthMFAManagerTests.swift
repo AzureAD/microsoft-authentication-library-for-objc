@@ -8017,6 +8017,33 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(sas.state.snapshot.appLockEvidence, [.notUsed])
     }
 
+    func testAppLock_whenVerificationSucceedsAtExpiration_shouldRejectApprovalWithoutSending() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let endpoint = try XCTUnwrap(self.endpoint)
+        let expiration = 100
+        let deadline = Date(timeIntervalSince1970: TimeInterval(expiration))
+        let clock = MSALNativeAuthMFAMockState(deadline.addingTimeInterval(-1))
+        var challenge = try makeChallenge()
+        challenge.expiresAt = deadline
+        challenge.requiresAppLock = true
+        sas.state.withValue {
+            $0.notification = .success(.authentication(guid: guid, endpoint: endpoint, fields: ["expiration": String(expiration)]))
+            $0.enhancedChallenge = .success(challenge)
+        }
+        let manager = try makeManager(now: { clock.snapshot })
+        let sessions = try await manager.handlePushNotification(payload: sas.notificationPayload())
+        let session = try XCTUnwrap(sessions.first)
+        let verifier = AppLockVerifier { _ in clock.withValue { $0 = deadline } }
+
+        let error = await captureMFAOperationError {
+            try await manager.respond(authSession: session, action: .approve(number: nil), appLock: .init(verifier: verifier))
+        }
+
+        XCTAssertEqual(clock.snapshot, deadline)
+        XCTAssertTrue((error as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
+        XCTAssertEqual(sas.state.snapshot.calls, [.enhancedAuthentication(guid, token, endpoint)])
+    }
+
     func testAppLock_whenCancelledDuringVerification_shouldNotSubmitOrCompleteSession() async throws {
         let sas = try XCTUnwrap(self.sas)
         let manager = try makeManager()

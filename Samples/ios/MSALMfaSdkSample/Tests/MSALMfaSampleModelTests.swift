@@ -26,6 +26,7 @@
 //------------------------------------------------------------------------------
 
 import XCTest
+import UIKit
 import UserNotifications
 @testable import MSAL
 @testable import MSALMfaSdkSample
@@ -462,6 +463,77 @@ final class MSALMfaSampleModelTests: XCTestCase
                 }
             }
         }
+    }
+
+    @MainActor
+    func testAppLock_successWhileInactive_waitsForReactivationWithoutAnotherPrompt() async throws
+    {
+        let notifications = NotificationCenter()
+        let inactive = expectation(description: "Verified while inactive")
+        var state = UIApplication.State.active
+        var evaluations = 0
+        let attempt = Task {
+            try await MSALMfaSampleAppLockVerifier.verifyInForeground(notifications: notifications, state: {
+                if state == .inactive { inactive.fulfill() }
+                return state
+            }) { complete in
+                evaluations += 1
+                state = .inactive
+                complete(true)
+            }
+            XCTAssertEqual(state, .active)
+        }
+
+        await fulfillment(of: [inactive], timeout: 2)
+        state = .active
+        notifications.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        try await attempt.value
+        XCTAssertEqual(evaluations, 1)
+    }
+
+    @MainActor
+    func testAppLock_backgroundAndImmediateReturn_rejectsSuccessOnEitherSideOfTransition() async
+    {
+        for successFirst in [true, false]
+        {
+            let notifications = NotificationCenter()
+            do
+            {
+                try await MSALMfaSampleAppLockVerifier.verifyInForeground(notifications: notifications, state: { .active }) { complete in
+                    if successFirst { complete(true) }
+                    notifications.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+                    notifications.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+                    if !successFirst { complete(true) }
+                }
+                XCTFail("A background transition must invalidate verification")
+            }
+            catch { XCTAssertFalse(error is CancellationError) }
+        }
+    }
+
+    @MainActor
+    func testAppLock_cancellationWhileInactive_doesNotRequireReactivation() async
+    {
+        let inactive = expectation(description: "Waiting for reactivation")
+        var state = UIApplication.State.active
+        let attempt = Task {
+            try await MSALMfaSampleAppLockVerifier.verifyInForeground(notifications: NotificationCenter(), state: {
+                if state == .inactive { inactive.fulfill() }
+                return state
+            }) { complete in
+                state = .inactive
+                complete(true)
+            }
+        }
+
+        await fulfillment(of: [inactive], timeout: 2)
+        attempt.cancel()
+        do
+        {
+            try await attempt.value
+            XCTFail("Cancelled verification must not succeed")
+        }
+        catch { XCTAssertTrue(error is CancellationError) }
     }
 
     @MainActor

@@ -1445,6 +1445,7 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.unknownAccount
         }
         if let challenge {
+            // We assume SAS keeps App Lock consistent for a GUID, so the issued session retains its original requirement.
             guard challenge.registrationId == existingContext.challenge.registrationId,
                   challenge.tenantId == existingContext.challenge.tenantId,
                   challenge.objectId == existingContext.challenge.objectId,
