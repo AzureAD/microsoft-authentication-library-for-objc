@@ -468,7 +468,7 @@ final class MSALMfaSampleModelTests: XCTestCase
     func testApproval_capturesAppLockSettingAtTap() async throws
     {
         var captured: Bool?
-        let model = makeModel(respond: { _, _, _, required in captured = required; return .approved })
+        let model = makeModel(respond: { _, _, config in captured = config.requiresAppLock; return .approved })
         model.receivePushSessions([session()])
         let prompt = try XCTUnwrap(model.challengePrompt)
         model.requiresAppLock = true
@@ -481,10 +481,82 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
+    func testAppLockFailure_restoresOriginalPromptForExplicitRetryOrDenial() async throws
+    {
+        for retryApproval in [true, false]
+        {
+            let original = session()
+            var attempts = 0
+            var decisions = 0
+            let model = makeModel(respond: { issued, action, config in
+                if case .approve = action
+                {
+                    try await XCTUnwrap(config.verifier).verifyAppLock(for: issued)
+                    decisions += 1
+                    return .approved
+                }
+                decisions += 1
+                return .denied
+            }, authenticate: {
+                attempts += 1
+                if attempts == 1
+                {
+                    if retryApproval { throw CancellationError() }
+                    throw Failure.detailsLookup
+                }
+            }, loadChallenges: { [original] })
+            await model.refreshChallenge()
+            let first = try XCTUnwrap(model.challengePrompt)
+            original.requireAppLock()
+            model.receivePushSessions([original])
+            XCTAssertEqual(model.challengePrompt?.id, first.id)
+            XCTAssertTrue(first.session.requiresAppLock)
+
+            let approval = try XCTUnwrap(model.respondToChallenge(id: first.id, approve: true, number: ""))
+            await approval.value
+
+            XCTAssertEqual(decisions, 0)
+            let restored = try XCTUnwrap(model.challengePrompt)
+            XCTAssertTrue(restored.session === original)
+            XCTAssertNotEqual(restored.id, first.id)
+            XCTAssertNil(model.respondToChallenge(id: first.id, approve: true, number: ""))
+            model.dismissChallenge()
+            await model.refreshChallenge()
+            let refreshed = try XCTUnwrap(model.challengePrompt)
+            let retry = try XCTUnwrap(model.respondToChallenge(id: refreshed.id, approve: retryApproval, number: ""))
+            await retry.value
+            XCTAssertEqual(decisions, 1)
+            XCTAssertEqual(attempts, retryApproval ? 2 : 1)
+            XCTAssertEqual(model.challengeStatus, retryApproval ? .approved : .denied)
+            XCTAssertNil(model.challengePrompt)
+        }
+    }
+
+    @MainActor
+    func testFailureAfterAppLock_doesNotOfferAnotherDecision() async throws
+    {
+        let original = session()
+        let model = makeModel(respond: { issued, _, config in
+            try await XCTUnwrap(config.verifier).verifyAppLock(for: issued)
+            throw URLError(.timedOut)
+        }, loadChallenges: { [original] })
+        model.requiresAppLock = true
+        model.receivePushSessions([original])
+        let prompt = try XCTUnwrap(model.challengePrompt)
+
+        let approval = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
+        await approval.value
+
+        XCTAssertNil(model.challengePrompt)
+        model.receivePushSessions([original])
+        await model.refreshChallenge()
+        XCTAssertNil(model.challengePrompt)
+    }
+
+    @MainActor
     private func makeModel(
-        respond: @escaping @MainActor (
-            MSALNativeAuthMFAAuthSession, Bool, String, Bool
-        ) async throws -> MSALNativeAuthMFADecision = { _, _, _, _ in .denied },
+        respond: @escaping MSALMfaSampleModel.Respond = { _, _, _ in .denied },
+        authenticate: @escaping @MainActor () async throws -> Void = {},
         loadChallenges: @escaping () async throws -> [MSALNativeAuthMFAAuthSession] = { [] },
         handlePush: @escaping @MainActor ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },
         activate: ((MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult)? = nil,
@@ -498,6 +570,7 @@ final class MSALMfaSampleModelTests: XCTestCase
             loadChallenges: loadChallenges,
             handlePush: handlePush,
             respond: respond,
+            authenticate: authenticate,
             activate: activate ?? { _ in confirmed },
             loadRegistrations: loadRegistrations,
             deleteRegistration: deleteRegistration

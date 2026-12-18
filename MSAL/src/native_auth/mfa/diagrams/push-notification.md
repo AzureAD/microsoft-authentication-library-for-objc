@@ -59,7 +59,8 @@ sequenceDiagram
     alt Original live session already cached
         SDK->>SDK: Validate captured registration generation and known expiry
         SDK->>SDK: Refresh in-progress cache order
-        SDK-->>App: Same session object, without refreshing its snapshot
+        SDK->>SDK: Retain any stronger App Lock requirement
+        SDK-->>App: Same session object with original routing and expiry
     else No cached session
         SDK->>SDK: Require current observation or global activated fallback
         opt Enhanced fields present

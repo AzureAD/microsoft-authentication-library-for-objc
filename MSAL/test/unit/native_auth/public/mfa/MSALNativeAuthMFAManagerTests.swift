@@ -7924,6 +7924,44 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    func testAppLock_whenPushStrengthensPolledSession_shouldProtectOriginalReferenceWithoutRefetching() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let account = try XCTUnwrap(self.account)
+        let manager = try makeManager()
+        let challenge = try makeChallenge()
+        let pending = MSALNativeAuthSASPendingAuthentication(
+            guid: guid, registrationId: account.phoneAppDetailId, groupKey: account.groupKey,
+            endpoint: account.endpoint, username: account.username, counter: 7
+        )
+        sas.state.withValue {
+            $0.discoveries = [.success(pending)]
+            $0.authentications = [.success(challenge)]
+            $0.decision = .success(())
+        }
+        let polled = try await manager.pullPendingNotifications()
+        let original = try XCTUnwrap(polled.first)
+        XCTAssertFalse(original.requiresAppLock)
+        sas.state.withValue { $0.calls = [] }
+
+        for requirement in ["TRUE", "false"] {
+            let sessions = try await manager.handlePushNotification(payload: [
+                "type": "auth", "url": account.endpoint.absoluteString, "guid": guid, "isAppLockRequired": requirement
+            ])
+            XCTAssertTrue(sessions.first === original)
+            XCTAssertTrue(original.requiresAppLock)
+        }
+        let missing = await captureMFAOperationError {
+            try await manager.respond(authSession: original, action: .approve(number: nil))
+        }
+
+        XCTAssertEqual((missing as? MSALNativeAuthMFAError)?.reason, .appLockVerificationRequired)
+        XCTAssertTrue(sas.state.snapshot.calls.isEmpty)
+        let verifier = AppLockVerifier { issued in XCTAssertTrue(issued === original) }
+        let result = try await manager.respond(authSession: original, action: .approve(number: nil), appLock: .init(verifier: verifier))
+        XCTAssertEqual(result, .approved)
+        XCTAssertEqual(sas.state.snapshot.appLockEvidence, [.verified(guid: guid, registrationId: account.phoneAppDetailId)])
+    }
+
     func testAppLock_whenIncompletePushRequiresVerification_shouldNotLoseRequirementOnFetch() async throws {
         let account = try XCTUnwrap(self.account)
         let details = legacyChallengeMetadataFixture(account: account, appLock: "no")

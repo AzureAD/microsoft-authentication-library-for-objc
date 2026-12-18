@@ -35,7 +35,29 @@ import UIKit
 private final class MSALMfaSampleAppLockVerifier: MSALNativeAuthMFAAppLockVerifying
 {
     private enum Failure: Error { case unavailable, verificationFailed }
+    private let authenticate: @MainActor () async throws -> Void
+    private(set) var didFail = false
+
+    init(authenticate: @escaping @MainActor () async throws -> Void)
+    {
+        self.authenticate = authenticate
+    }
+
     func verifyAppLock(for session: MSALNativeAuthMFAAuthSession) async throws
+    {
+        do
+        {
+            try await authenticate()
+        }
+        catch
+        {
+            // Only an error from this attempt's verifier proves no decision was dispatched.
+            didFail = true
+            throw error
+        }
+    }
+
+    static func verifyDeviceOwner() async throws
     {
         try Task.checkCancellation()
         guard UIApplication.shared.applicationState == .active else { throw Failure.unavailable }
@@ -162,9 +184,11 @@ final class MSALMfaSampleModel: ObservableObject
     private let waitForDeletionRefresh: @MainActor () async throws -> Void
     private let registerForPush: @MainActor () async throws -> MSALMfaSamplePushRegistration.Registration
     private let loadChallenges: () async throws -> [MSALNativeAuthMFAAuthSession]
-    private let respond: @MainActor (
-        MSALNativeAuthMFAAuthSession, Bool, String, Bool
+    typealias Respond = @MainActor (
+        MSALNativeAuthMFAAuthSession, MSALNativeAuthMFAAction, MSALNativeAuthMFAAppLockConfiguration
     ) async throws -> MSALNativeAuthMFADecision
+    private let respond: Respond
+    private let authenticate: @MainActor () async throws -> Void
     private let activate: (MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult
 
     convenience init(
@@ -178,14 +202,7 @@ final class MSALMfaSampleModel: ObservableObject
             registerForPush: registerForPush,
             loadChallenges: { try await sdk.pullPendingNotifications() },
             handlePush: { try await sdk.handlePushNotification(payload: $0) },
-            respond: { session, approve, number, requiresAppLock in
-                try await sdk.respond(
-                    authSession: session, action: approve ? .approve(number: number) : .deny,
-                    appLock: MSALNativeAuthMFAAppLockConfiguration(
-                        requiresAppLock: requiresAppLock, verifier: MSALMfaSampleAppLockVerifier()
-                    )
-                )
-            },
+            respond: { try await sdk.respond(authSession: $0, action: $1, appLock: $2) },
             activate: { try await sdk.registerAuthMethod(registrationParameters: $0) },
             loadRegistrations: { try await sdk.registeredAuthMethods() },
             deleteRegistration: { try await sdk.deleteAuthMethod(registrationId: $0, tokenProvider: deletionProvider) }
@@ -199,9 +216,8 @@ final class MSALMfaSampleModel: ObservableObject
         handlePush: @escaping @MainActor ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in
             throw MSALMfaSampleWebTokenProvider.Failure.notConfigured
         },
-        respond: @escaping @MainActor (
-            MSALNativeAuthMFAAuthSession, Bool, String, Bool
-        ) async throws -> MSALNativeAuthMFADecision,
+        respond: @escaping Respond,
+        authenticate: @escaping @MainActor () async throws -> Void = { try await MSALMfaSampleAppLockVerifier.verifyDeviceOwner() },
         activate: @escaping (MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult,
         loadRegistrations: @escaping () async throws -> [MSALNativeAuthMFARegistrationResult] = { [] },
         deleteRegistration: @escaping (String) async throws -> Void = { _ in
@@ -216,6 +232,7 @@ final class MSALMfaSampleModel: ObservableObject
         self.loadChallenges = loadChallenges
         self.handlePush = handlePush
         self.respond = respond
+        self.authenticate = authenticate
         self.activate = activate
         self.loadRegistrations = loadRegistrations
         self.deleteRegistrationRequest = deleteRegistration
@@ -698,10 +715,14 @@ final class MSALMfaSampleModel: ObservableObject
                 }
             }
             guard self.challengeOperation == operation, !Task.isCancelled else { return }
+            let verifier = MSALMfaSampleAppLockVerifier(authenticate: self.authenticate)
             do
             {
                 self.submittedSessions.insert(prompt.key)
-                let result = try await self.respond(prompt.session, approve, submittedNumber, requiresAppLock)
+                let result = try await self.respond(
+                    prompt.session, approve ? .approve(number: submittedNumber) : .deny,
+                    .init(requiresAppLock: requiresAppLock, verifier: verifier)
+                )
                 guard self.challengeOperation == operation else { return }
                 switch result
                 {
@@ -717,6 +738,12 @@ final class MSALMfaSampleModel: ObservableObject
                         self.challengeStatus = .denied
                     }
                 }
+            }
+            catch _ where verifier.didFail
+            {
+                guard self.challengeOperation == operation, prompt.key == self.challengeKey(prompt.session) else { return }
+                self.submittedSessions.remove(prompt.key)
+                self.queuedSessions.insert(ChallengePrompt(session: prompt.session, key: prompt.key), at: 0)
             }
             catch let error as MSALNativeAuthMFAError
             {

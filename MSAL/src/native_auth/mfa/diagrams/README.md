@@ -103,7 +103,7 @@ New challenge retrieval uses the current APNs observation, with a lazy global ac
 
 Push `expiration` is a Unix-seconds deadline, checked at issuance, duplicate reuse and response (`now >= expiration` is expired). SAS responses without an expiration retain an unknown deadline; the SDK invents no TTL, countdown or timer. Decisions are still server-validated, even before a known deadline.
 
-Duplicate delivery reuses the exact original object and never refreshes its endpoint, credentials or deadline. Contexts are tied to their registration's in-memory generation and discarded when that registration is replaced. A concurrent details response with conflicting identity or supported policy is rejected without replacing the already-issued context.
+Duplicate delivery reuses the exact original object and never refreshes its endpoint, credentials or deadline. A push or concurrent details response can strengthen App Lock on that object, never relax it. Contexts are tied to their registration's in-memory generation and discarded when that registration is replaced. A concurrent details response with conflicting identity or number-matching policy is rejected without replacing the already-issued context.
 
 Session contexts, decision reservations and recent-session history use parsed UUID keys, so GUID letter casing does not create another session or permit a concurrent decision. SAS requests and public session objects retain their original GUID text; an empty polling GUID remains a lookup sentinel, not a session key.
 
