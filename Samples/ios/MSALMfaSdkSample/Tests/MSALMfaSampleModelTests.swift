@@ -26,6 +26,7 @@
 //------------------------------------------------------------------------------
 
 import XCTest
+import UserNotifications
 @testable import MSAL
 @testable import MSALMfaSdkSample
 
@@ -57,6 +58,30 @@ final class MSALMfaSampleModelTests: XCTestCase
             XCTAssertNotNil(pending)
             pending?.resume(returning: value)
         }
+    }
+
+    @MainActor
+    func testNotificationFromBackground_completesOnMainThreadAfterProcessing() async
+    {
+        let delegate = MSALMfaSampleAppDelegate()
+        let processed = expectation(description: "Push processed")
+        delegate.model = makeModel(handlePush: { _ in
+            await Task.yield()
+            processed.fulfill()
+            return []
+        })
+        let completed = expectation(description: "Notification completion on main thread")
+        completed.assertForOverFulfill = true
+
+        await Task.detached {
+            let request = UNNotificationRequest(identifier: UUID().uuidString, content: UNMutableNotificationContent(), trigger: nil)
+            delegate.processNotification(request) {
+                XCTAssertTrue(Thread.isMainThread)
+                completed.fulfill()
+            }
+        }.value
+
+        await fulfillment(of: [processed, completed], timeout: 2, enforceOrder: true)
     }
 
     @MainActor
