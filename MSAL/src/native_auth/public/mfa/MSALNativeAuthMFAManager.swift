@@ -327,6 +327,8 @@ public actor MSALNativeAuthMFAManager {
 
     /// Checks for pending sign-in requests, returning at most one actionable session per call.
     /// Equivalent discovery requests are checked once. No accounts means no service calls.
+    /// Each pass performs discovery even for active sessions. A matching discovery returns the original
+    /// valid session object, including one previously issued by `handlePushNotification`.
     /// Stops after the first positive discovery, including when its details identify an unsupported or expired request.
     /// An empty array means this pass found no actionable session, not that every registration has no pending work.
     /// Recognized no-work discovery responses continue to the next query. Other discovery failures throw.
@@ -443,7 +445,9 @@ public actor MSALNativeAuthMFAManager {
     /// Complete enhanced pushes can supply session details without a SAS lookup; incomplete or unmatched pushes
     /// fall back to SAS retrieval. Unsupported policy fails rather than exposing a partially actionable session.
     /// Server-provided push expiration is checked before issue, cached reuse and response; no deadline is invented.
-    /// Duplicate delivery reuses the original session snapshot, not refreshed policy, routing or expiration.
+    /// Returns an empty array if this manager already issued the active session by push or polling.
+    /// Overlapping deliveries return the session only to the call that issued it. Keep the original object
+    /// or use `pullPendingNotifications()` to rediscover it. Expired, completed or submitting sessions still throw.
     /// Replacing a registration invalidates its previously issued sessions. Active sessions are never persisted.
     /// The host owns presentation options, completion handlers and iOS background-execution expiration handling.
     /// Calling or awaiting this API does not keep the app running or extend iOS background execution time.
@@ -835,8 +839,8 @@ public actor MSALNativeAuthMFAManager {
         let validationNotification: MSALNativeAuthSASValidationNotification
         switch notification {
         case .authentication(let guid, let endpoint, let fields):
-            let session = try await fetchAuthSession(guid: guid, endpoint: endpoint, account: nil, counter: nil, fields: fields)
-            return [session]
+            let result = try await fetchAuthSession(guid: guid, endpoint: endpoint, account: nil, counter: nil, fields: fields)
+            return result.isNew ? [result.session] : []
         case .validation(let validation):
             validationNotification = validation
         }
@@ -1005,7 +1009,7 @@ public actor MSALNativeAuthMFAManager {
                     endpoint: pendingAuthentication.endpoint,
                     account: matchingAccount,
                     counter: pendingAuthentication.counter
-                )
+                ).session
             } catch {
                 guard let failure = error as? Failure, failure == .unsupportedPolicy || failure == .expiredAuthenticationChallenge else {
                     throw error
@@ -1370,7 +1374,7 @@ public actor MSALNativeAuthMFAManager {
     ///   - account: Optional expected registration, also checked when reusing a cached session.
     ///   - counter: Optional SAS counter accompanying challenge discovery.
     ///   - fields: Enhanced push fields to project; absent or incomplete data uses SAS retrieval.
-    /// - Returns: The existing or newly created session bound to the matched registration.
+    /// - Returns: The bound session and whether this call issued it rather than finding an active session.
     /// - Throws: Invalid/completed challenge, mismatched/unavailable account, missing token, unsupported policy, or operation errors.
     private func fetchAuthSession(
         guid: String,
@@ -1378,7 +1382,7 @@ public actor MSALNativeAuthMFAManager {
         account: MSALNativeAuthMFAAccountRecord?,
         counter: UInt64?,
         fields: [String: String] = [:]
-    ) async throws -> MSALNativeAuthMFAAuthSession {
+    ) async throws -> (session: MSALNativeAuthMFAAuthSession, isNew: Bool) {
         guard !guid.isEmpty || account != nil else {
             throw Failure.invalidSession
         }
@@ -1391,7 +1395,7 @@ public actor MSALNativeAuthMFAManager {
         let requestedSessionId = UUID(uuidString: guid)
         if let requestedSessionId,
            let session = try reuseCachedAuthSession(sessionId: requestedSessionId, account: account) {
-            return session
+            return (session, false)
         }
 
         guard let deviceToken = currentDeviceToken(in: storedState) else {
@@ -1414,9 +1418,13 @@ public actor MSALNativeAuthMFAManager {
         }
         try validateExpiration(challenge)
 
-        return try reconcileAuthSession(
+        if let session = try reuseCachedAuthSession(sessionId: sessionId, account: account, challenge: challenge) {
+            return (session, false)
+        }
+        let session = try issueAuthSession(
             challenge: challenge, sessionId: sessionId, endpoint: endpoint, account: account, deviceToken: deviceToken
         )
+        return (session, true)
     }
 
     private func reuseCachedAuthSession(
@@ -1451,7 +1459,7 @@ public actor MSALNativeAuthMFAManager {
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
-    private func reconcileAuthSession(
+    private func issueAuthSession(
         challenge: MSALNativeAuthSASAuthenticationResult,
         sessionId: UUID,
         endpoint: URL,
@@ -1460,9 +1468,6 @@ public actor MSALNativeAuthMFAManager {
     ) throws -> MSALNativeAuthMFAAuthSession {
         // Reconcile accepted, validated details even if the caller cancelled after delivery.
         var updatedState = try (cachedState ?? storage.load())
-        if let session = try reuseCachedAuthSession(sessionId: sessionId, account: account, challenge: challenge) {
-            return session
-        }
 
         let registrationId = challenge.registrationId
         let tenantId = challenge.tenantId

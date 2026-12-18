@@ -18,9 +18,9 @@ sequenceDiagram
     alt Unrelated notification
         SDK-->>App: []
     else Authentication notification
-        SDK->>SDK: Fetch or reuse a validated session
+        SDK->>SDK: Check for a duplicate or issue a validated session
         Note over SDK,SAS: Expanded in the authentication sequence below
-        SDK-->>App: [original session object]
+        SDK-->>App: [new session] or [] for an active duplicate
     else Validation notification
         SDK->>SDK: Require matching pending scenario and callback context
         alt Matching callback already processing
@@ -59,7 +59,7 @@ sequenceDiagram
     alt Original live session already cached
         SDK->>SDK: Validate captured registration generation and known expiry
         SDK->>SDK: Refresh in-progress cache order
-        SDK-->>App: Same session object with original SAS policy, routing and expiry
+        SDK-->>App: [] without fetching details
     else No cached session
         SDK->>SDK: Require current observation or global activated fallback
         opt Enhanced fields present
@@ -72,11 +72,16 @@ sequenceDiagram
             SAS-->>SDK: Validated challenge details
         end
         SDK->>SDK: Recheck GUID, registration generation, identity, policy and expiry
-        SDK->>SDK: Reconcile a concurrent session or create a bound session
-        SDK->>SDK: Refresh changed metadata best-effort and retain session in memory
-        SDK-->>App: [original session object]
+        alt Matching active session issued during lookup
+            SDK-->>App: []
+        else Still new
+            SDK->>SDK: Refresh changed metadata best-effort and retain session in memory
+            SDK-->>App: [new session]
+        end
     end
 ```
+
+Pushes for an active session already issued by push or [polling](pending-notifications.md) return `[]`. Overlapping requests can both fetch details, but only the first to issue the session returns it. Expired, completed or submitting sessions still produce `isInvalidChallenge` rather than an empty success.
 
 Unsupported policy and binding failures throw; they do not trigger a weaker fallback. Enhanced projection is an opt-in SAS contract whose default returns no projection. The concrete legacy client supports complete Authenticator-shaped enhanced pushes, validates their endpoint and account binding, and leaves device-based pushes disabled. Incomplete or unmatched fields fall back to `PhoneAppAuthentication`. A concurrent response cannot replace an issued context with conflicting identity or policy. Known expiration is checked at issuance and reuse without inventing a deadline or extending it on duplicate delivery.
 

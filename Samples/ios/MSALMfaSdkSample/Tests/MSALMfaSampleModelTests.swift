@@ -504,10 +504,11 @@ final class MSALMfaSampleModelTests: XCTestCase
                     if retryApproval { throw CancellationError() }
                     throw Failure.detailsLookup
                 }
-            }, loadChallenges: { [original] })
+            }, loadChallenges: { [original] }, handlePush: { _ in [] })
             await model.refreshChallenge()
             let first = try XCTUnwrap(model.challengePrompt)
-            model.receivePushSessions([original])
+            let handled = await model.processPush([:])
+            XCTAssertTrue(handled)
             XCTAssertEqual(model.challengePrompt?.id, first.id)
             XCTAssertTrue(first.session.requiresAppLock)
 

@@ -31,7 +31,8 @@
 /// Both actions remain subject to service validation and session validity, not guaranteed success.
 /// A complete enhanced push can supply this session without an initial details request.
 /// The manager checks any supplied expiration before returning/reusing the session and before a response.
-/// Duplicate delivery does not extend its deadline; replacing the registration invalidates the original object.
+/// Duplicate pushes return no session. Polling can rediscover this object without extending its deadline.
+/// Replacing the registration invalidates the original object.
 /// Sessions exist only in memory. A new manager must acquire its own session, not reuse this object.
 ///
 /// - Warning: This API is experimental. It may be changed in the future without notice. Do not use in production applications.
