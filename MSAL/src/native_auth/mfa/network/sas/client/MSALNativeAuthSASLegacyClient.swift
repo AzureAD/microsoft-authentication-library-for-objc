@@ -151,9 +151,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         )
 
         let response = try await request.sendSASRequest()
-        var challenge = try MSALNativeAuthSASAuthenticationResult(xml: response.xml, expectedGuid: guid)
-        // Incomplete pushes still carry policy even when SAS must supply the remaining details.
-        challenge.requiresAppLock = challenge.requiresAppLock || MSALNativeAuthMFANotification.requiresAppLock(pushFields)
+        let challenge = try MSALNativeAuthSASAuthenticationResult(xml: response.xml, expectedGuid: guid)
         guard appLockEnabled || !challenge.requiresAppLock else { throw MSALNativeAuthMFAError.Reason.unsupportedPolicy }
         return challenge
     }

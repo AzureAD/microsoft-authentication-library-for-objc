@@ -39,7 +39,7 @@ sequenceDiagram
     SDK-->>App: approved or denied
 ```
 
-These are success paths. Any failed prerequisite exits before the next arrow. A later same-ID push can require App Lock even on a previously displayed polling result. Weaker deliveries cannot clear it. The manager retains the original account, token and endpoint; later routing changes do not redirect the decision. A separate reservation keyed by challenge ID survives re-enrollment and expiry cleanup until the client call settles. A replacement object with the same ID cannot submit while that reservation exists. The original result is returned to its caller, but it cannot complete or remove a replacement context.
+These are success paths. Any failed prerequisite exits before the next arrow. The manager retains the original SAS policy, account, token and endpoint; duplicate deliveries do not change them. A separate reservation keyed by challenge ID survives re-enrollment and expiry cleanup until the client call settles. A replacement object with the same ID cannot submit while that reservation exists. The original result is returned to its caller, but it cannot complete or remove a replacement context.
 
 The sample offers a new prompt for explicit retry or denial only when its verifier reports that local authentication failed or was cancelled. A timeout or cancellation after verification does not prove the decision was unsent and does not restore the prompt.
 

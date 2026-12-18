@@ -25,8 +25,6 @@
 //
 // ------------------------------------------------------------------------------
 
-import os
-
 /// A pending sign-in request and its account display information.
 /// Retain the original object for `respond(authSession:action:appLock:)` on the manager that returned it.
 /// Every returned session supports both approval and denial; unsupported policies fail during retrieval.
@@ -59,14 +57,7 @@ public final class MSALNativeAuthMFAAuthSession: Sendable {
     /// Whether SAS requires fresh App Lock verification before approval.
     /// Supply a host verifier to `respond`; a local setting cannot override this requirement.
     /// Denial does not require App Lock. The host may additionally require it for all approvals.
-    /// A later delivery can strengthen this requirement on the same object, never clear it.
-    public var requiresAppLock: Bool { appLockRequirement.withLock { $0 } }
-
-    private let appLockRequirement: OSAllocatedUnfairLock<Bool>
-
-    internal func requireAppLock() {
-        appLockRequirement.withLock { $0 = true }
-    }
+    public let requiresAppLock: Bool
 
     internal init(
         guid: String, registrationId: String, accountName: String, username: String, requiresNumberMatching: Bool,
@@ -77,6 +68,6 @@ public final class MSALNativeAuthMFAAuthSession: Sendable {
         self.accountName = accountName
         self.username = username
         self.requiresNumberMatching = requiresNumberMatching
-        appLockRequirement = OSAllocatedUnfairLock(initialState: requiresAppLock)
+        self.requiresAppLock = requiresAppLock
     }
 }

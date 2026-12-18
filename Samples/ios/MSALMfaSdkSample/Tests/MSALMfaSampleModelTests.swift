@@ -485,7 +485,7 @@ final class MSALMfaSampleModelTests: XCTestCase
     {
         for retryApproval in [true, false]
         {
-            let original = session()
+            let original = session(requiresAppLock: true)
             var attempts = 0
             var decisions = 0
             let model = makeModel(respond: { issued, action, config in
@@ -507,7 +507,6 @@ final class MSALMfaSampleModelTests: XCTestCase
             }, loadChallenges: { [original] })
             await model.refreshChallenge()
             let first = try XCTUnwrap(model.challengePrompt)
-            original.requireAppLock()
             model.receivePushSessions([original])
             XCTAssertEqual(model.challengePrompt?.id, first.id)
             XCTAssertTrue(first.session.requiresAppLock)
@@ -582,12 +581,13 @@ final class MSALMfaSampleModelTests: XCTestCase
     private func session(
         registrationId: String = "registration",
         guid: String = "abcdefab-cdef-abcd-efab-cdefabcdefab",
-        numberMatching: Bool = false
+        numberMatching: Bool = false,
+        requiresAppLock: Bool = false
     ) -> MSALNativeAuthMFAAuthSession
     {
         MSALNativeAuthMFAAuthSession(
             guid: guid, registrationId: registrationId, accountName: "Account",
-            username: "account@example.test", requiresNumberMatching: numberMatching
+            username: "account@example.test", requiresNumberMatching: numberMatching, requiresAppLock: requiresAppLock
         )
     }
 

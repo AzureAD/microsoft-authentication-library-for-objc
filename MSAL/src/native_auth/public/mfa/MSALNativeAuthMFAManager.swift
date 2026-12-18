@@ -135,7 +135,7 @@ public actor MSALNativeAuthMFAManager {
         let token: String
 
         /// Validated SAS response or enhanced push, including policy and protocol data needed to approve or deny.
-        var challenge: MSALNativeAuthSASAuthenticationResult
+        let challenge: MSALNativeAuthSASAuthenticationResult
 
         /// Registration version at issuance; a replacement must not reuse this session's credentials.
         let registrationGeneration: UUID?
@@ -443,7 +443,7 @@ public actor MSALNativeAuthMFAManager {
     /// Complete enhanced pushes can supply session details without a SAS lookup; incomplete or unmatched pushes
     /// fall back to SAS retrieval. Unsupported policy fails rather than exposing a partially actionable session.
     /// Server-provided push expiration is checked before issue, cached reuse and response; no deadline is invented.
-    /// Duplicate delivery can require App Lock on the original session, but cannot relax it or refresh routing or expiration.
+    /// Duplicate delivery reuses the original session snapshot, not refreshed policy, routing or expiration.
     /// Replacing a registration invalidates its previously issued sessions. Active sessions are never persisted.
     /// The host owns presentation options, completion handlers and iOS background-execution expiration handling.
     /// Calling or awaiting this API does not keep the app running or extend iOS background execution time.
@@ -1390,7 +1390,7 @@ public actor MSALNativeAuthMFAManager {
 
         let requestedSessionId = UUID(uuidString: guid)
         if let requestedSessionId,
-           let session = try reuseCachedAuthSession(sessionId: requestedSessionId, account: account, pushFields: fields) {
+           let session = try reuseCachedAuthSession(sessionId: requestedSessionId, account: account) {
             return session
         }
 
@@ -1422,7 +1422,6 @@ public actor MSALNativeAuthMFAManager {
     private func reuseCachedAuthSession(
         sessionId: UUID,
         account: MSALNativeAuthMFAAccountRecord?,
-        pushFields: [String: String] = [:],
         challenge: MSALNativeAuthSASAuthenticationResult? = nil
     ) throws -> MSALNativeAuthMFAAuthSession? {
         guard !isCompletedAuthSession(sessionId) else {
@@ -1430,6 +1429,10 @@ public actor MSALNativeAuthMFAManager {
         }
         guard let existingContext = sessionContexts[sessionId] else { return nil }
         try validateSessionContext(existingContext)
+        guard decisionReservations[sessionId]?.session !== existingContext.session else {
+            throw Failure.completedSession
+        }
+
         guard account == nil || account?.phoneAppDetailId == existingContext.account.phoneAppDetailId else {
             throw Failure.unknownAccount
         }
@@ -1443,18 +1446,6 @@ public actor MSALNativeAuthMFAManager {
             }
         }
 
-        // The host may already be presenting this exact object. Keep its policy and the wire challenge in sync.
-        if challenge?.requiresAppLock == true || MSALNativeAuthMFANotification.requiresAppLock(pushFields) {
-            guard sasClient.appLockEnabled else {
-                sessionContexts.removeValue(forKey: sessionId)
-                throw Failure.unsupportedPolicy
-            }
-            existingContext.session.requireAppLock()
-            sessionContexts[sessionId]?.challenge.requiresAppLock = true
-        }
-        guard decisionReservations[sessionId]?.session !== existingContext.session else {
-            throw Failure.completedSession
-        }
         rememberAuthSession(sessionId, registrationId: existingContext.account.phoneAppDetailId)
         return existingContext.session
     }
