@@ -45,10 +45,11 @@ internal class MSALNativeAuthSASLegacyActivationRequest: MSALNativeAuthMFASASReq
         operation: MSALNativeAuthSASLegacyActivationOperation,
         endpoint registrationURL: URL,
         fields: [XML],
+        usesEEID: Bool = false,
         makeSessionManager: SessionFactory
     ) throws {
         self.operation = operation
-        let base = try MSALNativeAuthSASEndpointValidator.activation(registrationURL.absoluteString)
+        let base = try usesEEID ? registrationURL : MSALNativeAuthSASEndpointValidator.activation(registrationURL.absoluteString)
         let endpoint = base.lastPathComponent.caseInsensitiveCompare(Self.activationService) == .orderedSame
             ? base : base.appendingPathComponent(Self.activationService)
         let method = XML(name: operation.rawValue, attributes: ["xmlns": Self.namespace], children: fields)
@@ -57,11 +58,12 @@ internal class MSALNativeAuthSASLegacyActivationRequest: MSALNativeAuthMFASASReq
             attributes: ["xmlns:soap": "http://schemas.xmlsoap.org/soap/envelope/"],
             children: [XML(name: "soap:Body", children: [method])]
         )
+        let route: any MSALNativeAuthMFASASRoute = usesEEID ? MSALNativeAuthSASEEIDRoute.activation : MSALNativeAuthSASLegacyRoute.activation
         try super.init(
             endpoint: endpoint,
             envelope: envelope,
-            headers: [Self.soapActionHeader: Self.namespace + "/" + operation.rawValue],
-            route: MSALNativeAuthSASLegacyRoute.activation,
+            headers: usesEEID ? [:] : [Self.soapActionHeader: Self.namespace + "/" + operation.rawValue],
+            route: route,
             correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
             makeSessionManager: makeSessionManager
         )

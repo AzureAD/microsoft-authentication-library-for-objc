@@ -56,7 +56,7 @@ public actor MSALNativeAuthMFAManager {
     private enum ValidationResult: Sendable {
         /// Enrollment push validation succeeded and returned metadata, its SAS endpoint, and any supplied tenant ID.
         /// The waiting enrollment operation must still reconcile this metadata and confirm activation.
-        case enrollment(MSALNativeAuthSASValidationResult, URL, tenantId: String?)
+        case enrollment(MSALNativeAuthSASValidationResult, MSALNativeAuthSASValidationNotification)
 
         /// SAS confirmed the device-token change; the in-memory account was updated and persistence attempted.
         case tokenUpdated
@@ -228,6 +228,16 @@ public actor MSALNativeAuthMFAManager {
     /// Use one shared manager for the hosting app's enrollment, APNs callbacks and session operations.
     /// This coordinates this process only, not other apps or extensions accessing the same storage.
     public static let shared = MSALNativeAuthMFAManager()
+
+    /// Experimental sample opt-in. Retain one manager for the enrolled application's client ID.
+    /// Its registrations, APNs state and live sessions are separate from `shared`.
+    @_spi(MFA)
+    public static func eeid(clientId: UUID) -> MSALNativeAuthMFAManager {
+        MSALNativeAuthMFAManager(
+            sasClient: MSALNativeAuthSASEEIDClient(clientId: clientId),
+            storage: MSALNativeAuthMFAKeychain(eeidClientId: clientId)
+        )
+    }
 
     /// Enrollment derives device metadata internally; no device name is supplied by the host.
     private init() {
@@ -460,7 +470,7 @@ public actor MSALNativeAuthMFAManager {
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> [MSALNativeAuthMFAAuthSession] {
         let parsedNotification = Result {
-            try MSALNativeAuthSASNotification.parse(payload)
+            try MSALNativeAuthSASNotification.parse(payload, usesEEID: sasClient.usesEEID)
         }
 
         return try await withErrorMapping { manager in
@@ -764,12 +774,16 @@ public actor MSALNativeAuthMFAManager {
             )
         }
 
-        guard case .enrollment(let validationResponse, let validationEndpoint, let validationTenantId) =
+        guard case .enrollment(let validationResponse, let notification) =
                 try await waitForValidation(enrollmentId) else {
             throw Failure.unexpectedNotification
         }
 
-        if let validationTenantId, !MSALNativeAuthSASValidationNotification.matchesTenant(validationTenantId, activation.tenantId) {
+        if let validationTenantId = notification.tenantId,
+           !MSALNativeAuthSASValidationNotification.matchesTenant(validationTenantId, activation.tenantId) {
+            throw Failure.invalidResponse
+        }
+        guard notification.matchesObjectId(activation.objectId) else {
             throw Failure.invalidResponse
         }
 
@@ -793,10 +807,10 @@ public actor MSALNativeAuthMFAManager {
             groupKey: validationResponse.groupKey,
             tenantId: activation.tenantId,
             objectId: activation.objectId,
-            endpoint: validationEndpoint,
-            replicationScope: "",
-            routingHint: "",
-            countryCode: "",
+            endpoint: notification.endpoint,
+            replicationScope: sasClient.usesEEID ? activation.replicationScope ?? "" : "",
+            routingHint: sasClient.usesEEID ? activation.routingHint ?? "" : "",
+            countryCode: sasClient.usesEEID ? activation.countryCode ?? "" : "",
             activatedToken: deviceToken,
             dosPreventer: validationResponse.dosPreventer
         )
@@ -931,7 +945,7 @@ public actor MSALNativeAuthMFAManager {
                     token: pendingValidation.token,
                     endpoint: validationEndpoint
                 )
-                validationResult = .enrollment(validationResponse, validationEndpoint, tenantId: validationNotification.tenantId)
+                validationResult = .enrollment(validationResponse, validationNotification)
             }
 
             guard deviceTokenValidationState?.id == pendingValidation.id else {
@@ -1089,9 +1103,7 @@ public actor MSALNativeAuthMFAManager {
             }
 
             if context.challenge.requiresNumberMatching {
-                guard !number.isEmpty,
-                      number.utf8.count <= 10,
-                      number.utf8.allSatisfy({ (48...57).contains($0) }) else {
+                guard MSALNativeAuthMFANotification.isEntropyNumber(number) else {
                     throw Failure.invalidNumber
                 }
             }

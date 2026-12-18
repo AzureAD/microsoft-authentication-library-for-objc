@@ -52,10 +52,12 @@ final class MSALMfaSamplePushRegistration: ObservableObject
 
     @Published private(set) var backgroundFailure: Failure?
     private(set) var currentDeviceToken: Data?
-    private var isRefreshing = false
+    @Published private var isRefreshing = false
     private var updateOperation: UUID?
     private var pushUpdate: Task<Result<Void, Error>, Never>?
     private var pendingRegistration: Registration?
+    @Published private var outstandingUpdates = 0
+    var isBusy: Bool { isRefreshing || outstandingUpdates > 0 || !waiters.isEmpty }
     private var waiters: [UUID: CheckedContinuation<Data, Error>] = [:]
     private var timeoutTask: Task<Void, Never>?
     private let environment: @MainActor () throws -> MSALNativeAuthMFAAPNsEnvironment
@@ -195,11 +197,13 @@ final class MSALMfaSamplePushRegistration: ObservableObject
         let previousUpdate = pushUpdate
         updateOperation = operation
         pendingRegistration = Registration(deviceToken: deviceToken, environment: environment)
+        outstandingUpdates += 1
         let task = Task { @MainActor () -> Result<Void, Error> in
             // Even a failed or superseded update must settle before another SDK mutation starts.
             if let previousUpdate { _ = await previousUpdate.value }
             defer
             {
+                self.outstandingUpdates -= 1
                 if self.updateOperation == operation
                 {
                     self.pendingRegistration = nil

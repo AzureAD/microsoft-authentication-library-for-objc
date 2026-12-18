@@ -63,8 +63,8 @@ internal enum MSALNativeAuthSASLegacyPhoneAppOperation: String {
 }
 
 internal class MSALNativeAuthSASLegacyPhoneAppRequest: MSALNativeAuthMFASASRequest {
-    private static let phoneAppActionHeader = "x-ms-mac-action"
-    private static let protocolVersion = "1.6"
+    static let phoneAppActionHeader = "x-ms-mac-action"
+    static let protocolVersion = "1.6"
     private let operation: MSALNativeAuthSASLegacyPhoneAppOperation
 
     init(

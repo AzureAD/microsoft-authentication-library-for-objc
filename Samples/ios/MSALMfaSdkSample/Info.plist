@@ -6,6 +6,8 @@
     <string>Verify your identity before approving a sign-in request.</string>
     <key>MSALMfaClientId</key>
     <string>$(MSAL_MFA_CLIENT_ID)</string>
+    <key>MSALMfaEEIDClientId</key>
+    <string>$(MSAL_MFA_EEID_CLIENT_ID)</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

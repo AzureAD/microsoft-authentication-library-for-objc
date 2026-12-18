@@ -84,7 +84,7 @@ internal extension MSALNativeAuthMFASASResponse {
         try requireSuccess(field: "authenticationResultResult", operation: MSALNativeAuthSASLegacyPhoneAppOperation.authenticationResult.rawValue)
     }
 
-    private func requireSuccess(field: String, operation: String) throws {
+    func requireSuccess(field: String, operation: String) throws {
         let code = try resultCode(field: field)
         guard code == ResultCode.success else { throw Failure.serviceFailure(operation: operation, code: code) }
     }

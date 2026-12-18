@@ -64,7 +64,7 @@ internal enum MSALNativeAuthSASNotification: Sendable {
         "authDetails", "endpointMapVersion", "dosPreventer"
     ]
 
-    static func parse(_ payload: [AnyHashable: Any]) throws -> Self? {
+    static func parse(_ payload: [AnyHashable: Any], usesEEID: Bool = false) throws -> Self? {
         let source = payload[Key.type] == nil ? (payload[Key.data] as? [AnyHashable: Any] ?? payload) : payload
         let invalid = MSALNativeAuthMFAError.Reason.unexpectedNotification
         func string(_ key: String, allowsEmpty: Bool = true) throws -> String? {
@@ -76,7 +76,9 @@ internal enum MSALNativeAuthSASNotification: Sendable {
         guard let type = try string(Key.type), let kind = Kind(rawValue: type) else { return nil }
         guard let guid = try string(Key.guid), UUID(uuidString: guid) != nil,
               let url = try string(Key.url, allowsEmpty: false) else { throw invalid }
-        let endpoint = try MSALNativeAuthSASEndpointValidator.notification(url)
+        let endpoint = try usesEEID
+            ? MSALNativeAuthSASEEIDRoute.notification(url)
+            : MSALNativeAuthSASEndpointValidator.notification(url)
         let counter = try string(Key.counter, allowsEmpty: false)
         let tenant = try string(Key.tenant, allowsEmpty: false)
 
@@ -100,7 +102,8 @@ internal enum MSALNativeAuthSASNotification: Sendable {
             }
             return try .validation(MSALNativeAuthSASValidationNotification(
                 guid: guid, endpoint: endpoint, scenario: scenario, counter: counter.flatMap { UInt64($0) }, tenantId: tenant,
-                replicationScope: string(Key.scope), routingHint: string(Key.hint), countryCode: string(Key.country)
+                replicationScope: string(Key.scope), routingHint: string(Key.hint), countryCode: string(Key.country),
+                objectId: usesEEID ? string("userObjectId", allowsEmpty: false) : nil
             ))
         }
     }
@@ -111,6 +114,16 @@ internal enum MSALNativeAuthMFANotification {
 
     static func requiresAppLock(_ fields: [String: String]) -> Bool {
         fields[appLockKey]?.lowercased() == "true"
+    }
+
+    static func isEntropyNumber(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.count <= 10 && value.utf8.allSatisfy({ (48...57).contains($0) })
+    }
+
+    static func matchesObjectIdHash(_ hash: String, objectId: String) -> Bool {
+        // Authenticator hashes the stored object ID's exact UTF-8 bytes.
+        let digest = SHA256.hash(data: Data(objectId.utf8))
+        return hash.caseInsensitiveCompare((Data(digest) as NSData).msidHexString()) == .orderedSame
     }
 
     struct EnhancedChallenge {
@@ -161,9 +174,7 @@ internal enum MSALNativeAuthMFANotification {
         let entropy = ["firstEntropyChallenge", "secondEntropyChallenge", "thirdEntropyChallenge"].compactMap {
             nonblank(fields[$0])
         }
-        guard entropy.isEmpty || (entropy.count == 3 && entropy.allSatisfy({
-            $0.utf8.count <= 10 && $0.utf8.allSatisfy({ (48...57).contains($0) })
-        })) else {
+        guard entropy.isEmpty || (entropy.count == 3 && entropy.allSatisfy(isEntropyNumber)) else {
             throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
         }
 
@@ -233,9 +244,7 @@ internal enum MSALNativeAuthMFANotification {
             guard groupKey.caseInsensitiveCompare(account.groupKey) == .orderedSame else {
                 return false
             }
-            // Authenticator hashes the stored object ID's exact UTF-8 bytes, not a lowercased UUID.
-            let digest = SHA256.hash(data: Data(account.objectId.utf8))
-            return hash.caseInsensitiveCompare((Data(digest) as NSData).msidHexString()) == .orderedSame
+            return matchesObjectIdHash(hash, objectId: account.objectId)
         }
         guard matches.count <= 1 else {
             throw MSALNativeAuthMFAError.Reason.unknownAccount

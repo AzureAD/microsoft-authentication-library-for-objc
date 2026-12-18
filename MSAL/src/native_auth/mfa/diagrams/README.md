@@ -73,7 +73,13 @@ These names come from the [legacy requests](../network/sas/request/legacy/). Act
 | `submitNumberMatchingResponse` | `PhoneAppPinValidation` |
 | `authenticationResult` | `PhoneAppAuthenticationResult` |
 
-Legacy endpoint discovery sends `PhoneAppGetEndpoints` only on a cache miss with a nonempty replication scope. Concrete EEID wire behavior remains outside this layer.
+Legacy endpoint discovery sends `PhoneAppGetEndpoints` only on a cache miss with a nonempty replication scope. The [EEID client](../network/sas/client/MSALNativeAuthSASEEIDClient.swift) uses its validated communicator URL directly.
+
+### Experimental EEID sample
+
+The iOS MFA sample starts in Legacy mode. To enable the Accounts selector, set `MSAL_MFA_EEID_CLIENT_ID` to the enrolled customer application's Entra client ID and sign the app with its registered bundle ID and matching APNs environment. Do not substitute a user object ID or the legacy sample client ID. Switching is unavailable during active work or a pending prompt. Only the selected client receives callbacks. Each client has its own manager, registration storage, token state and UI model.
+
+EEID enrollment uses the activation URL for SOAP and the validated callback URL for PhoneApp requests. The activation identity and routing metadata are retained after confirmation. Both V2 rotation operations carry the same customer client ID. EEID retrieves challenge details from SAS even for enhanced pushes. Polling uses the discovery counter proof and an empty GUID. An ambiguous device lookup failure is not treated as an empty inbox. Approval requires standard mode, three entropy challenges and any required App Lock verification. A successful denial acknowledges processing, not approval.
 
 ## Pending-notification polling
 
@@ -91,7 +97,7 @@ Challenge metadata refresh follows Authenticator: nonempty changed display/routi
 
 The manager asks its SAS client to resolve a destination for each new polling query or token-change start. Discovery, selection and derived routing caches belong to that client, not the manager. Local removal notifies the client to invalidate associated routing state. Active authentication sessions and token-change attempts retain their captured destinations independently.
 
-The concrete legacy client caches endpoint maps by the account endpoint's exact URL string. On a cache miss it discovers endpoints when a replication scope is present; without a map or scope it uses the account endpoint. Local removal invalidates that key and prevents older in-flight discovery from repopulating it. No cache lock spans a request, and no endpoint map is persisted or refreshed by version. Snapshot persistence uses concrete Keychain storage; concrete EEID routing is outside this layer.
+The concrete legacy client caches endpoint maps by the account endpoint's exact URL string. On a cache miss it discovers endpoints when a replication scope is present; without a map or scope it uses the account endpoint. Local removal invalidates that key and prevents older in-flight discovery from repopulating it. No cache lock spans a request, and no endpoint map is persisted or refreshed by version. EEID uses a separate Keychain service scoped to the configured client ID.
 
 ## Enhanced authentication pushes
 

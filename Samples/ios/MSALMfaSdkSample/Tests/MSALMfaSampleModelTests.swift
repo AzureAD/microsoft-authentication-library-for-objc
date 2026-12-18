@@ -63,6 +63,33 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
+    func testSwitchClient_isolatesStateAndWaitsForPushDelivery() async
+    {
+        let delegate = MSALMfaSampleAppDelegate(sdk: .shared, eeidClientId: UUID())
+        let gate = Gate<[MSALNativeAuthMFAAuthSession]>()
+        let legacy = makeModel(handlePush: { _ in await gate.wait() })
+        delegate.model = legacy
+        legacy.requiresAppLock = true
+        let push = delegate.pushRegistration
+        let delivery = Task { await legacy.processPush([:]) }
+        await fulfillment(of: [gate.entered], timeout: 2)
+
+        delegate.select(.eeid)
+        XCTAssertEqual(delegate.client, .legacy)
+        gate.resume([])
+        _ = await delivery.value
+        delegate.select(.eeid)
+
+        XCTAssertEqual(delegate.client, .eeid)
+        XCTAssertFalse(delegate.model === legacy)
+        XCTAssertFalse(delegate.pushRegistration === push)
+        XCTAssertFalse(delegate.model.requiresAppLock)
+        delegate.select(.legacy)
+        XCTAssertTrue(delegate.model === legacy)
+        XCTAssertTrue(delegate.model.requiresAppLock)
+    }
+
+    @MainActor
     func testNotificationFromBackground_completesOnMainThreadAfterProcessing() async
     {
         for shouldFail in [false, true]

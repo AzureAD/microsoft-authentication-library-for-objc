@@ -38,6 +38,7 @@ import Foundation
 /// rejection may use `enrollmentRejected`; cancellation or transport failure does not establish a safe-to-retry outcome.
 /// Unsupported operations must fail explicitly rather than fabricate success or silently use another SAS protocol.
 internal protocol MSALNativeAuthSASClient: Sendable {
+    var usesEEID: Bool { get }
     /// Gates both host verification and protocol support for App Lock.
     var appLockEnabled: Bool { get }
 
@@ -173,4 +174,8 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// This does not remove credentials or change issued-session routes. Stateless clients do nothing.
     /// Must synchronize with concurrent resolution and prevent invalidated in-flight results from refilling the cache.
     func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord)
+}
+
+internal extension MSALNativeAuthSASClient {
+    var usesEEID: Bool { false }
 }
