@@ -23,7 +23,7 @@
 // THE SOFTWARE.
 
 import XCTest
-@testable import MSAL
+@_spi(MFA) @testable import MSAL
 @_implementationOnly import MSAL_Private
 
 private func captureMFAOperationError<Value: Sendable>(
@@ -7898,10 +7898,15 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             $0.notification = .success(.authentication(guid: guid, endpoint: endpoint, fields: ["expiration": "200"]))
         }
         let replacement = try await sut.handlePushNotification(payload: sas.notificationPayload())
+        let currentSession = try XCTUnwrap(replacement.first)
+        let oldIsActive = await sut.isActiveSession(oldSession)
+        let currentIsActive = await sut.isActiveSession(currentSession)
 
         // Assert
         XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .invalidSession)
-        XCTAssertFalse(replacement.first === oldSession)
+        XCTAssertEqual(currentSession.guid, oldSession.guid)
+        XCTAssertFalse(oldIsActive)
+        XCTAssertTrue(currentIsActive)
         XCTAssertFalse(sas.state.snapshot.calls.contains { if case .decision = $0 { return true }; return false })
     }
 

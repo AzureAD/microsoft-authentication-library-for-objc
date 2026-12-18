@@ -135,6 +135,39 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
+    func testEnrollmentReplay_whenDuplicate_preservesOnlyCurrentSessionEvenIfDiscoveryFindsAnotherAccount() async
+    {
+        let activation = Gate<MSALNativeAuthMFARegistrationResult>()
+        let stale = session()
+        let current = session()
+        let unrelated = session(registrationId: "other", guid: UUID().uuidString)
+        var deliveries = [[stale], [current]]
+        let model = makeModel(
+            loadChallenges: { [unrelated] },
+            handlePush: { _ in deliveries.isEmpty ? [] : deliveries.removeFirst() },
+            isActiveSession: { $0 === current },
+            activate: { _ in await activation.wait() }
+        )
+        let registration = Task { await model.registerQRCode("replacement") }
+        await fulfillment(of: [activation.entered], timeout: 2)
+
+        // The SDK replaces the registration between deliveries, before the sample consumes its result.
+        let beforeConfirmation = await model.processPush([:])
+        let afterConfirmation = await model.processPush([:])
+        activation.resume(result())
+        let registered = await registration.value
+
+        XCTAssertTrue(beforeConfirmation)
+        XCTAssertTrue(afterConfirmation)
+        XCTAssertTrue(registered)
+        XCTAssertTrue(model.challengePrompt?.session === current)
+        model.dismissChallenge()
+        XCTAssertTrue(model.challengePrompt?.session === unrelated)
+        model.dismissChallenge()
+        XCTAssertNil(model.challengePrompt)
+    }
+
+    @MainActor
     func testRecoverySnapshot_closesBufferButStillQueuesIncomingSessions() async
     {
         let activation = Gate<MSALNativeAuthMFARegistrationResult>()
@@ -664,6 +697,7 @@ final class MSALMfaSampleModelTests: XCTestCase
         notifications: NotificationCenter = NotificationCenter(),
         loadChallenges: @escaping () async throws -> [MSALNativeAuthMFAAuthSession] = { [] },
         handlePush: @escaping @MainActor ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },
+        isActiveSession: @escaping @MainActor (MSALNativeAuthMFAAuthSession) async -> Bool = { _ in false },
         activate: ((MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult)? = nil,
         loadRegistrations: @escaping () async throws -> [MSALNativeAuthMFARegistrationResult] = { [] },
         deleteRegistration: @escaping (String) async throws -> Void = { _ in }
@@ -674,6 +708,7 @@ final class MSALMfaSampleModelTests: XCTestCase
             registerForPush: { .init(deviceToken: Data([1]), environment: .sandbox) },
             loadChallenges: loadChallenges,
             handlePush: handlePush,
+            isActiveSession: isActiveSession,
             respond: respond,
             authenticate: authenticate,
             notifications: notifications,
