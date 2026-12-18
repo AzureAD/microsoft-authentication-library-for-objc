@@ -2,7 +2,9 @@
 
 Call `respond(authSession:action:)` with the exact object returned by [polling](pending-notifications.md) or [push handling](push-notification.md). IDs cannot reconstruct a valid session. The host owns UI and submits the user's explicit action; the manager does not present a prompt.
 
-Use `respond(authSession:action:appLock:)` to supply a fresh host verifier. Approval requires verification if `session.requiresAppLock` or the local configuration requires it. The original overload has no verifier and cannot approve a protected session. Missing, failed or cancelled verification sends no decision. The iOS sample uses a new `LAContext` for biometrics or device passcode. Its local toggle defaults to off and cannot disable server policy.
+Use `respond(authSession:action:appLock:)` to supply a fresh host verifier. Approval requires verification if `session.requiresAppLock` or the local configuration requires it. The original overload has no verifier and cannot approve a protected session. Missing, failed or cancelled verification sends no decision.
+
+The iOS sample starts each biometric or device passcode check with a fresh `LAContext` while the app is active. It accepts success while the system prompt is dismissing, even if the app is temporarily inactive. Entering the background cancels only pending local verification, allowing an explicit retry or denial. It does not cancel a submitted decision. The local toggle defaults to off and cannot disable server policy.
 
 ```mermaid
 sequenceDiagram

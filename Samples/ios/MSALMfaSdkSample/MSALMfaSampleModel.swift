@@ -32,14 +32,14 @@ import LocalAuthentication
 import UIKit
 
 @MainActor
-final class MSALMfaSampleAppLockVerifier: MSALNativeAuthMFAAppLockVerifying
+private final class MSALMfaSampleAppLockVerifier: MSALNativeAuthMFAAppLockVerifying
 {
     private enum Failure: Error { case unavailable, verificationFailed }
-    private enum Event: Sendable { case evaluated(Bool), becameActive }
-    private let authenticate: @MainActor () async throws -> Void
+    private let authenticate: @MainActor (LAContext) async throws -> Void
+    private var pendingContext: LAContext?
     private(set) var didFail = false
 
-    init(authenticate: @escaping @MainActor () async throws -> Void)
+    init(authenticate: @escaping @MainActor (LAContext) async throws -> Void)
     {
         self.authenticate = authenticate
     }
@@ -48,7 +48,18 @@ final class MSALMfaSampleAppLockVerifier: MSALNativeAuthMFAAppLockVerifying
     {
         do
         {
-            try await authenticate()
+            try Task.checkCancellation()
+            let context = LAContext()
+            pendingContext = context
+            defer { invalidate() }
+            try await withTaskCancellationHandler {
+                try await authenticate(context)
+            } onCancel: {
+                Task { @MainActor in self.invalidate() }
+            }
+            try Task.checkCancellation()
+            // Backgrounding can invalidate a success already queued for delivery.
+            guard pendingContext === context else { throw CancellationError() }
         }
         catch
         {
@@ -58,66 +69,20 @@ final class MSALMfaSampleAppLockVerifier: MSALNativeAuthMFAAppLockVerifying
         }
     }
 
-    static func verifyDeviceOwner() async throws
+    func invalidate()
     {
-        let context = LAContext()
-        defer { context.invalidate() }
-        try await verifyInForeground(notifications: .default, state: { UIApplication.shared.applicationState }) { complete in
-            context.evaluatePolicy(
-                .deviceOwnerAuthentication,
-                localizedReason: String(localized: "Verify your identity to approve this sign-in.")
-            ) { verified, _ in complete(verified) }
-        }
+        pendingContext?.invalidate()
+        pendingContext = nil
     }
 
-    static func verifyInForeground(
-        notifications: NotificationCenter,
-        state: @MainActor () -> UIApplication.State,
-        evaluate: (@escaping @Sendable (Bool) -> Void) -> Void
-    ) async throws
+    static func verifyDeviceOwner(_ context: LAContext) async throws
     {
-        try Task.checkCancellation()
-        guard state() == .active else { throw Failure.unavailable }
-
-        // The system prompt can leave the app inactive briefly. A real background transition
-        // invalidates this attempt even if the app returns before we consume a queued success.
-        let (events, continuation) = AsyncStream<Event>.makeStream()
-        var backgrounded = false
-        let background = notifications.publisher(for: UIApplication.didEnterBackgroundNotification).sink { _ in
-            backgrounded = true
-            continuation.finish()
-        }
-        let active = notifications.publisher(for: UIApplication.didBecomeActiveNotification).sink { _ in
-            continuation.yield(.becameActive)
-        }
-        defer
-        {
-            background.cancel()
-            active.cancel()
-            continuation.finish()
-        }
-
-        evaluate { continuation.yield(.evaluated($0)) }
-        var verified = false
-        for await event in events
-        {
-            try Task.checkCancellation()
-            guard !backgrounded else { throw Failure.unavailable }
-            if case .evaluated(let success) = event
-            {
-                guard success else { throw Failure.verificationFailed }
-                verified = true
-            }
-            guard verified else { continue }
-            switch state()
-            {
-            case .active: return
-            case .inactive: continue
-            default: throw Failure.unavailable
-            }
-        }
-        try Task.checkCancellation()
-        throw Failure.unavailable
+        guard UIApplication.shared.applicationState == .active else { throw Failure.unavailable }
+        let verified = try await context.evaluatePolicy(
+            .deviceOwnerAuthentication,
+            localizedReason: String(localized: "Verify your identity to approve this sign-in.")
+        )
+        guard verified else { throw Failure.verificationFailed }
     }
 }
 
@@ -236,7 +201,9 @@ final class MSALMfaSampleModel: ObservableObject
         MSALNativeAuthMFAAuthSession, MSALNativeAuthMFAAction, MSALNativeAuthMFAAppLockConfiguration
     ) async throws -> MSALNativeAuthMFADecision
     private let respond: Respond
-    private let authenticate: @MainActor () async throws -> Void
+    private let authenticate: @MainActor (LAContext) async throws -> Void
+    private weak var appLockVerifier: MSALMfaSampleAppLockVerifier?
+    private var backgroundObserver: AnyCancellable?
     private let activate: (MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult
 
     convenience init(
@@ -265,7 +232,8 @@ final class MSALMfaSampleModel: ObservableObject
             throw MSALMfaSampleWebTokenProvider.Failure.notConfigured
         },
         respond: @escaping Respond,
-        authenticate: @escaping @MainActor () async throws -> Void = { try await MSALMfaSampleAppLockVerifier.verifyDeviceOwner() },
+        authenticate: @escaping @MainActor (LAContext) async throws -> Void = MSALMfaSampleAppLockVerifier.verifyDeviceOwner,
+        notifications: NotificationCenter = .default,
         activate: @escaping (MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult,
         loadRegistrations: @escaping () async throws -> [MSALNativeAuthMFARegistrationResult] = { [] },
         deleteRegistration: @escaping (String) async throws -> Void = { _ in
@@ -285,6 +253,9 @@ final class MSALMfaSampleModel: ObservableObject
         self.loadRegistrations = loadRegistrations
         self.deleteRegistrationRequest = deleteRegistration
         self.waitForDeletionRefresh = waitForDeletionRefresh
+        backgroundObserver = notifications.publisher(for: UIApplication.didEnterBackgroundNotification).sink { [weak self] _ in
+            self?.appLockVerifier?.invalidate()
+        }
     }
 
     func restoreRegistrations() async
@@ -764,6 +735,7 @@ final class MSALMfaSampleModel: ObservableObject
             }
             guard self.challengeOperation == operation, !Task.isCancelled else { return }
             let verifier = MSALMfaSampleAppLockVerifier(authenticate: self.authenticate)
+            self.appLockVerifier = verifier
             do
             {
                 self.submittedSessions.insert(prompt.key)

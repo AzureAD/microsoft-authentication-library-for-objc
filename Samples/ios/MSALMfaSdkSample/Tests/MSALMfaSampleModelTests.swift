@@ -27,6 +27,7 @@
 
 import XCTest
 import UIKit
+import LocalAuthentication
 import UserNotifications
 @testable import MSAL
 @testable import MSALMfaSdkSample
@@ -466,74 +467,105 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
-    func testAppLock_successWhileInactive_waitsForReactivationWithoutAnotherPrompt() async throws
+    func testAppLock_successDuringTemporaryInactivity_approvesWithoutWaitingForReactivation() async throws
+    {
+        let authentication = Gate<Void>()
+        let model = makeModel(respond: { issued, _, config in
+            try await XCTUnwrap(config.verifier).verifyAppLock(for: issued)
+            return .approved
+        }, authenticate: { _ in await authentication.wait() })
+        model.receivePushSessions([session(requiresAppLock: true)])
+        let prompt = try XCTUnwrap(model.challengePrompt)
+
+        let attempt = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
+        await fulfillment(of: [authentication.entered], timeout: 2)
+        model.setApplicationActive(false)
+        authentication.resume(())
+        await attempt.value
+
+        XCTAssertEqual(model.challengeStatus, .approved)
+    }
+
+    @MainActor
+    func testAppLock_backgroundBeforeQueuedSuccess_restoresPromptAndRetriesWithFreshContext() async throws
     {
         let notifications = NotificationCenter()
-        let inactive = expectation(description: "Verified while inactive")
-        var state = UIApplication.State.active
-        var evaluations = 0
-        let attempt = Task {
-            try await MSALMfaSampleAppLockVerifier.verifyInForeground(notifications: notifications, state: {
-                if state == .inactive { inactive.fulfill() }
-                return state
-            }) { complete in
-                evaluations += 1
-                state = .inactive
-                complete(true)
-            }
-            XCTAssertEqual(state, .active)
-        }
+        let authentication = Gate<Void>()
+        var contexts: [LAContext] = []
+        var decisions = 0
+        let model = makeModel(respond: { issued, _, config in
+            try await XCTUnwrap(config.verifier).verifyAppLock(for: issued)
+            decisions += 1
+            return .approved
+        }, authenticate: { context in
+            contexts.append(context)
+            if contexts.count == 1 { await authentication.wait() }
+        }, notifications: notifications)
+        model.receivePushSessions([session(requiresAppLock: true)])
+        let prompt = try XCTUnwrap(model.challengePrompt)
 
-        await fulfillment(of: [inactive], timeout: 2)
-        state = .active
-        notifications.post(name: UIApplication.didBecomeActiveNotification, object: nil)
-        try await attempt.value
-        XCTAssertEqual(evaluations, 1)
+        let attempt = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
+        await fulfillment(of: [authentication.entered], timeout: 2)
+        model.setApplicationActive(false)
+        authentication.resume(())
+        notifications.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        model.setApplicationActive(true)
+        await attempt.value
+
+        XCTAssertEqual(decisions, 0)
+        let restored = try XCTUnwrap(model.challengePrompt)
+        XCTAssertTrue(restored.session === prompt.session)
+        let retry = try XCTUnwrap(model.respondToChallenge(id: restored.id, approve: true, number: ""))
+        await retry.value
+        XCTAssertEqual(decisions, 1)
+        XCTAssertEqual(contexts.count, 2)
+        XCTAssertFalse(contexts.first === contexts.last)
+        XCTAssertEqual(model.challengeStatus, .approved)
     }
 
     @MainActor
-    func testAppLock_backgroundAndImmediateReturn_rejectsSuccessOnEitherSideOfTransition() async
+    func testAppLock_cancelledTask_rejectsLateSuccessAndRestoresPrompt() async throws
     {
-        for successFirst in [true, false]
-        {
-            let notifications = NotificationCenter()
-            do
-            {
-                try await MSALMfaSampleAppLockVerifier.verifyInForeground(notifications: notifications, state: { .active }) { complete in
-                    if successFirst { complete(true) }
-                    notifications.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
-                    notifications.post(name: UIApplication.didBecomeActiveNotification, object: nil)
-                    if !successFirst { complete(true) }
-                }
-                XCTFail("A background transition must invalidate verification")
-            }
-            catch { XCTAssertFalse(error is CancellationError) }
-        }
-    }
+        let authentication = Gate<Void>()
+        let model = makeModel(respond: { issued, _, config in
+            try await XCTUnwrap(config.verifier).verifyAppLock(for: issued)
+            XCTFail("Cancelled verification must not submit a decision")
+            return .approved
+        }, authenticate: { _ in await authentication.wait() })
+        model.receivePushSessions([session(requiresAppLock: true)])
+        let prompt = try XCTUnwrap(model.challengePrompt)
 
-    @MainActor
-    func testAppLock_cancellationWhileInactive_doesNotRequireReactivation() async
-    {
-        let inactive = expectation(description: "Waiting for reactivation")
-        var state = UIApplication.State.active
-        let attempt = Task {
-            try await MSALMfaSampleAppLockVerifier.verifyInForeground(notifications: NotificationCenter(), state: {
-                if state == .inactive { inactive.fulfill() }
-                return state
-            }) { complete in
-                state = .inactive
-                complete(true)
-            }
-        }
-
-        await fulfillment(of: [inactive], timeout: 2)
+        let attempt = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
+        await fulfillment(of: [authentication.entered], timeout: 2)
         attempt.cancel()
-        do
-        {
-            try await attempt.value
-            XCTFail("Cancelled verification must not succeed")
-        }
-        catch { XCTAssertTrue(error is CancellationError) }
+        authentication.resume(())
+        await attempt.value
+
+        XCTAssertTrue(model.challengePrompt?.session === prompt.session)
+    }
+
+    @MainActor
+    func testAppLock_backgroundAfterSubmission_doesNotCancelDecision() async throws
+    {
+        let notifications = NotificationCenter()
+        let decision = Gate<Void>()
+        let model = makeModel(respond: { issued, _, config in
+            try await XCTUnwrap(config.verifier).verifyAppLock(for: issued)
+            await decision.wait()
+            try Task.checkCancellation()
+            return .approved
+        }, notifications: notifications)
+        model.receivePushSessions([session(requiresAppLock: true)])
+        let prompt = try XCTUnwrap(model.challengePrompt)
+
+        let attempt = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
+        await fulfillment(of: [decision.entered], timeout: 2)
+        notifications.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        decision.resume(())
+        await attempt.value
+
+        XCTAssertEqual(model.challengeStatus, .approved)
+        XCTAssertNil(model.challengePrompt)
     }
 
     @MainActor
@@ -569,7 +601,7 @@ final class MSALMfaSampleModelTests: XCTestCase
                 }
                 decisions += 1
                 return .denied
-            }, authenticate: {
+            }, authenticate: { _ in
                 attempts += 1
                 if attempts == 1
                 {
@@ -628,7 +660,8 @@ final class MSALMfaSampleModelTests: XCTestCase
     @MainActor
     private func makeModel(
         respond: @escaping MSALMfaSampleModel.Respond = { _, _, _ in .denied },
-        authenticate: @escaping @MainActor () async throws -> Void = {},
+        authenticate: @escaping @MainActor (LAContext) async throws -> Void = { _ in },
+        notifications: NotificationCenter = NotificationCenter(),
         loadChallenges: @escaping () async throws -> [MSALNativeAuthMFAAuthSession] = { [] },
         handlePush: @escaping @MainActor ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },
         activate: ((MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult)? = nil,
@@ -643,6 +676,7 @@ final class MSALMfaSampleModelTests: XCTestCase
             handlePush: handlePush,
             respond: respond,
             authenticate: authenticate,
+            notifications: notifications,
             activate: activate ?? { _ in confirmed },
             loadRegistrations: loadRegistrations,
             deleteRegistration: deleteRegistration
