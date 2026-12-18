@@ -327,6 +327,8 @@ public actor MSALNativeAuthMFAManager {
 
     /// Checks for pending sign-in requests, returning at most one actionable session per call.
     /// Equivalent discovery requests are checked once. No accounts means no service calls.
+    /// Each pass performs discovery even for active sessions. A matching discovery returns the original
+    /// valid session object, including one previously issued by `handlePushNotification`.
     /// Stops after the first positive discovery, including when its details identify an unsupported or expired request.
     /// An empty array means this pass found no actionable session, not that every registration has no pending work.
     /// Recognized no-work discovery responses continue to the next query. Other discovery failures throw.
@@ -341,6 +343,18 @@ public actor MSALNativeAuthMFAManager {
     }
 
     /// Submits an explicit approval or denial for the original session object returned by this manager.
+    /// This overload supplies no verifier. If `authSession.requiresAppLock` is true, approval fails locally;
+    /// use `respond(authSession:action:appLock:)` instead. Denial never requires verification.
+    public func respond(
+        authSession: MSALNativeAuthMFAAuthSession,
+        action: MSALNativeAuthMFAAction
+    ) async throws -> MSALNativeAuthMFADecision {
+        try await respond(authSession: authSession, action: action, appLock: .init())
+    }
+
+    /// Submits an explicit decision with host-owned App Lock protection for this response.
+    /// Approval requires fresh verification if either the session or the app requires it. Denial skips verification.
+    /// Missing or failed verification sends no decision and permits a new explicit response.
     /// Rejects already-submitted or completed sessions; neither `guid` nor `registrationId` can reconstruct a session.
     /// For number matching, pass `.approve(number:)` with a number in the format required by the service contract.
     /// Missing, empty or malformed required input fails before submission; it never falls back to ordinary approval.
@@ -362,10 +376,11 @@ public actor MSALNativeAuthMFAManager {
     /// The expected number is never exposed. Do not log the entered number.
     public func respond(
         authSession: MSALNativeAuthMFAAuthSession,
-        action: MSALNativeAuthMFAAction
+        action: MSALNativeAuthMFAAction,
+        appLock: MSALNativeAuthMFAAppLockConfiguration
     ) async throws -> MSALNativeAuthMFADecision {
         try await withErrorMapping { manager in
-            try await manager.submitDecision(authSession, action: action)
+            try await manager.submitDecision(authSession, action: action, appLock: appLock)
         }
     }
 
@@ -430,7 +445,9 @@ public actor MSALNativeAuthMFAManager {
     /// Complete enhanced pushes can supply session details without a SAS lookup; incomplete or unmatched pushes
     /// fall back to SAS retrieval. Unsupported policy fails rather than exposing a partially actionable session.
     /// Server-provided push expiration is checked before issue, cached reuse and response; no deadline is invented.
-    /// Duplicate delivery reuses the original session snapshot, not refreshed policy, routing or expiration.
+    /// Returns an empty array if this manager already issued the active session by push or polling.
+    /// Overlapping deliveries return the session only to the call that issued it. Keep the original object
+    /// or use `pullPendingNotifications()` to rediscover it. Expired, completed or submitting sessions still throw.
     /// Replacing a registration invalidates its previously issued sessions. Active sessions are never persisted.
     /// The host owns presentation options, completion handlers and iOS background-execution expiration handling.
     /// Calling or awaiting this API does not keep the app running or extend iOS background execution time.
@@ -449,6 +466,15 @@ public actor MSALNativeAuthMFAManager {
         return try await withErrorMapping { manager in
             try await manager.processNotification(parsedNotification.get())
         }
+    }
+
+    /// Lets the sample reconcile a buffered push after enrollment without reviving a replaced session.
+    /// This is a snapshot only. `respond` rechecks the session before submitting a decision.
+    @_spi(MFA)
+    public func isActiveSession(_ session: MSALNativeAuthMFAAuthSession) -> Bool {
+        guard let id = UUID(uuidString: session.guid), let context = sessionContexts[id],
+              context.session === session, decisionReservations[id] == nil else { return false }
+        return (try? validateSessionContext(context)) != nil
     }
 
     // MARK: - Private
@@ -822,8 +848,8 @@ public actor MSALNativeAuthMFAManager {
         let validationNotification: MSALNativeAuthSASValidationNotification
         switch notification {
         case .authentication(let guid, let endpoint, let fields):
-            let session = try await fetchAuthSession(guid: guid, endpoint: endpoint, account: nil, counter: nil, fields: fields)
-            return [session]
+            let result = try await fetchAuthSession(guid: guid, endpoint: endpoint, account: nil, counter: nil, fields: fields)
+            return result.isNew ? [result.session] : []
         case .validation(let validation):
             validationNotification = validation
         }
@@ -992,7 +1018,7 @@ public actor MSALNativeAuthMFAManager {
                     endpoint: pendingAuthentication.endpoint,
                     account: matchingAccount,
                     counter: pendingAuthentication.counter
-                )
+                ).session
             } catch {
                 guard let failure = error as? Failure, failure == .unsupportedPolicy || failure == .expiredAuthenticationChallenge else {
                     throw error
@@ -1014,12 +1040,14 @@ public actor MSALNativeAuthMFAManager {
     /// - Parameters:
     ///   - session: The exact session instance previously returned by this manager.
     ///   - action: Approval with an optional matching number, or denial.
+    ///   - appLock: Local approval policy and host verifier for this response.
     /// - Returns: The confirmed approval or denial, including denial for an incorrect matching number.
     /// - Throws: Invalid/completed session, unavailable registration, unsupported policy, invalid number, or operation errors.
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func submitDecision(
         _ session: MSALNativeAuthMFAAuthSession,
-        action: MSALNativeAuthMFAAction
+        action: MSALNativeAuthMFAAction,
+        appLock: MSALNativeAuthMFAAppLockConfiguration
     ) async throws -> MSALNativeAuthMFADecision {
         defer { pruneExpiredSessionContexts() }
         _ = try loadState()
@@ -1077,6 +1105,28 @@ public actor MSALNativeAuthMFAManager {
             }
         }
 
+        var evidence = MSALNativeAuthMFAAppLockEvidence.notUsed
+        if shouldApprove && (session.requiresAppLock || appLock.requiresAppLock) {
+            guard sasClient.appLockEnabled else { throw Failure.unsupportedPolicy }
+            guard let verifier = appLock.verifier else { throw Failure.appLockVerificationRequired }
+            do {
+                try await verifier.verifyAppLock(for: session)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+                throw Failure.appLockVerificationFailed
+            }
+
+            try Task.checkCancellation()
+            guard sessionContexts[sessionId]?.session === session,
+                  decisionReservations[sessionId]?.session === session else {
+                throw Failure.invalidSession
+            }
+            try validateSessionContext(context)
+            evidence = .verified(guid: session.guid, registrationId: session.registrationId)
+        }
+
         let decision: MSALNativeAuthMFADecision
         do {
             if shouldApprove && context.challenge.requiresNumberMatching {
@@ -1085,7 +1135,8 @@ public actor MSALNativeAuthMFAManager {
                     token: context.token,
                     account: context.account,
                     number: number,
-                    endpoint: context.endpoint
+                    endpoint: context.endpoint,
+                    appLockEvidence: evidence
                 )
             } else {
                 try await sasClient.authenticationResult(
@@ -1093,7 +1144,8 @@ public actor MSALNativeAuthMFAManager {
                     token: context.token,
                     account: context.account,
                     approved: shouldApprove,
-                    endpoint: context.endpoint
+                    endpoint: context.endpoint,
+                    appLockEvidence: evidence
                 )
                 decision = shouldApprove ? .approved : .denied
             }
@@ -1331,7 +1383,7 @@ public actor MSALNativeAuthMFAManager {
     ///   - account: Optional expected registration, also checked when reusing a cached session.
     ///   - counter: Optional SAS counter accompanying challenge discovery.
     ///   - fields: Enhanced push fields to project; absent or incomplete data uses SAS retrieval.
-    /// - Returns: The existing or newly created session bound to the matched registration.
+    /// - Returns: The bound session and whether this call issued it rather than finding an active session.
     /// - Throws: Invalid/completed challenge, mismatched/unavailable account, missing token, unsupported policy, or operation errors.
     private func fetchAuthSession(
         guid: String,
@@ -1339,7 +1391,7 @@ public actor MSALNativeAuthMFAManager {
         account: MSALNativeAuthMFAAccountRecord?,
         counter: UInt64?,
         fields: [String: String] = [:]
-    ) async throws -> MSALNativeAuthMFAAuthSession {
+    ) async throws -> (session: MSALNativeAuthMFAAuthSession, isNew: Bool) {
         guard !guid.isEmpty || account != nil else {
             throw Failure.invalidSession
         }
@@ -1352,7 +1404,7 @@ public actor MSALNativeAuthMFAManager {
         let requestedSessionId = UUID(uuidString: guid)
         if let requestedSessionId,
            let session = try reuseCachedAuthSession(sessionId: requestedSessionId, account: account) {
-            return session
+            return (session, false)
         }
 
         guard let deviceToken = currentDeviceToken(in: storedState) else {
@@ -1375,9 +1427,13 @@ public actor MSALNativeAuthMFAManager {
         }
         try validateExpiration(challenge)
 
-        return try reconcileAuthSession(
+        if let session = try reuseCachedAuthSession(sessionId: sessionId, account: account, challenge: challenge) {
+            return (session, false)
+        }
+        let session = try issueAuthSession(
             challenge: challenge, sessionId: sessionId, endpoint: endpoint, account: account, deviceToken: deviceToken
         )
+        return (session, true)
     }
 
     private func reuseCachedAuthSession(
@@ -1398,6 +1454,7 @@ public actor MSALNativeAuthMFAManager {
             throw Failure.unknownAccount
         }
         if let challenge {
+            // We assume SAS keeps App Lock consistent for a GUID, so the issued session retains its original requirement.
             guard challenge.registrationId == existingContext.challenge.registrationId,
                   challenge.tenantId == existingContext.challenge.tenantId,
                   challenge.objectId == existingContext.challenge.objectId,
@@ -1412,7 +1469,7 @@ public actor MSALNativeAuthMFAManager {
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
-    private func reconcileAuthSession(
+    private func issueAuthSession(
         challenge: MSALNativeAuthSASAuthenticationResult,
         sessionId: UUID,
         endpoint: URL,
@@ -1421,9 +1478,6 @@ public actor MSALNativeAuthMFAManager {
     ) throws -> MSALNativeAuthMFAAuthSession {
         // Reconcile accepted, validated details even if the caller cancelled after delivery.
         var updatedState = try (cachedState ?? storage.load())
-        if let session = try reuseCachedAuthSession(sessionId: sessionId, account: account, challenge: challenge) {
-            return session
-        }
 
         let registrationId = challenge.registrationId
         let tenantId = challenge.tenantId
@@ -1456,7 +1510,7 @@ public actor MSALNativeAuthMFAManager {
         if !challenge.dosPreventer.isEmpty {
             matchingAccount.dosPreventer = challenge.dosPreventer
         }
-        guard challenge.policySupported else {
+        guard challenge.policySupported, sasClient.appLockEnabled || !challenge.requiresAppLock else {
             throw Failure.unsupportedPolicy
         }
 
@@ -1465,7 +1519,8 @@ public actor MSALNativeAuthMFAManager {
             registrationId: matchingAccount.phoneAppDetailId,
             accountName: matchingAccount.name,
             username: matchingAccount.username,
-            requiresNumberMatching: challenge.requiresNumberMatching
+            requiresNumberMatching: challenge.requiresNumberMatching,
+            requiresAppLock: challenge.requiresAppLock
         )
         guard let accountIndex = updatedState.accounts.firstIndex(where: { $0.phoneAppDetailId == matchingAccount.phoneAppDetailId }) else {
             throw Failure.unknownAccount

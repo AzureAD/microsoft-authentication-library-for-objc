@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Verify your identity before approving a sign-in request.</string>
     <key>MSALMfaClientId</key>
     <string>$(MSAL_MFA_CLIENT_ID)</string>
     <key>CFBundleURLTypes</key>

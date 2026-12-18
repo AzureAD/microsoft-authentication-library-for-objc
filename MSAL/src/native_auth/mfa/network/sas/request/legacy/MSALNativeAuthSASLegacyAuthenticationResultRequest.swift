@@ -29,7 +29,7 @@ import Foundation
 
 internal final class MSALNativeAuthSASLegacyAuthenticationResultRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
     init(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL,
+        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord, approved: Bool, appLockUsed: Bool?, endpoint: URL,
         makeSessionManager: SessionFactory
     ) throws {
         try super.init(operation: .authenticationResult, endpoint: endpoint, fields: [
@@ -37,6 +37,6 @@ internal final class MSALNativeAuthSASLegacyAuthenticationResultRequest: MSALNat
             XML(name: "oathCounter", text: MSALNativeAuthSASLegacyDeviceMetadata.counter), XML(name: "completedInteractively", text: "yes"),
             XML(name: "authenticationResult", text: approved ? "1" : "2"),
             XML(name: "newDeviceToken", attributes: ["notificationType": "apns"])
-        ], headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
+        ] + Self.appLockFields(used: appLockUsed), headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
     }
 }

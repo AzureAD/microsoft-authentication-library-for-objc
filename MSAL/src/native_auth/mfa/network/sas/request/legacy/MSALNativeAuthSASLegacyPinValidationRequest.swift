@@ -29,7 +29,7 @@ import Foundation
 
 internal final class MSALNativeAuthSASLegacyPinValidationRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
     init(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL,
+        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord, number: String, appLockUsed: Bool?, endpoint: URL,
         makeSessionManager: SessionFactory
     ) throws {
         try super.init(operation: .pinValidation, endpoint: endpoint, fields: [
@@ -37,6 +37,6 @@ internal final class MSALNativeAuthSASLegacyPinValidationRequest: MSALNativeAuth
             XML(name: "oathCounter", text: MSALNativeAuthSASLegacyDeviceMetadata.counter), XML(name: "completedInteractively", text: "yes"),
             XML(name: "pin", attributes: ["stored": "no"]),
             XML(name: "authenticate", text: "yes"), XML(name: "selectedEntropyNumber", text: number)
-        ], headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
+        ] + Self.appLockFields(used: appLockUsed), headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
     }
 }
