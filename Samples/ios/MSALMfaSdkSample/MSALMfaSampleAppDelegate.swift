@@ -91,8 +91,23 @@ final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNot
 
     nonisolated func processNotification(_ request: UNNotificationRequest, completionHandler: @escaping () -> Void)
     {
+        let delivery = NotificationDelivery(request: request, completionHandler: completionHandler)
         Task { @MainActor in
-            process(request.content.userInfo) { _ in completionHandler() }
+            delivery.process(on: self)
+        }
+    }
+
+    // UserNotifications supplies an unannotated callback. Only the main actor consumes
+    // this immutable request and invokes its callback through the single-completion path.
+    private struct NotificationDelivery: @unchecked Sendable
+    {
+        let request: UNNotificationRequest
+        let completionHandler: () -> Void
+
+        @MainActor
+        func process(on delegate: MSALMfaSampleAppDelegate)
+        {
+            delegate.process(request.content.userInfo) { _ in completionHandler() }
         }
     }
 
