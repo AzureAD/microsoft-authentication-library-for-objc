@@ -122,6 +122,12 @@ internal class MSALNativeAuthSASLegacyPhoneAppRequest: MSALNativeAuthMFASASReque
         ])
     }
 
+    static func appLockFields(used: Bool?) -> [XML] {
+        guard let used else { return [] }
+        let usageKey = "isAppLockUsed"
+        return [XML(name: usageKey, text: used ? "yes" : "no")]
+    }
+
     static func routingHeaders(_ account: MSALNativeAuthMFAAccountRecord) -> [String: String] {
         [
             "x-ms-client-tenant-id": account.tenantId, "x-ms-client-replication-scope": account.replicationScope,

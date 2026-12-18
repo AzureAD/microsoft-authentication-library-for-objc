@@ -6408,7 +6408,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             ("mode", legacyChallengeMetadataFixture(account: account, mode: "nonstandard")),
             ("location", legacyChallengeMetadataFixture(account: account, returnLocationData: "yes")),
             ("silent", legacyChallengeMetadataFixture(account: account, isSilent: "yes")),
-            ("app lock", legacyChallengeMetadataFixture(account: account, appLock: "yes")),
+            ("malformed app lock", legacyChallengeMetadataFixture(account: account, appLock: "true")),
             ("malformed policy", legacyChallengeMetadataFixture(account: account, policy: "not-base64")),
             ("unsupported policy", legacyChallengeMetadataFixture(account: account, policy: unsupportedMode))
         ]
@@ -6874,7 +6874,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let invalidFields: [(String, String, Failure)] = [
             ("expiration", "1", .completedSession), ("expiration", "invalid", .invalidResponse),
             ("mode", "unsupported", .unsupportedPolicy),
-            ("returnLocationData", "true", .unsupportedPolicy), ("isAppLockRequired", "true", .unsupportedPolicy),
+            ("returnLocationData", "true", .unsupportedPolicy), ("isAppLockRequired", "yes", .unsupportedPolicy),
             ("userCredentialPolicy", "not-json", .unsupportedPolicy), ("userObjectId", "not-a-hash", .invalidResponse),
             ("url", "https://untrusted.example/pad", .untrustedEndpoint)
         ]
@@ -6956,6 +6956,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             XCTAssertEqual(envelope.children.count, 1)
             let operation = try envelope.child("phoneAppAuthenticationResultRequest")
             XCTAssertEqual(try operation.value("authenticationResult"), expectedResult)
+            XCTAssertEqual(try operation.value("isAppLockUsed"), "no")
             XCTAssertEqual(try operation.child("phoneAppContext").value("guid"), challenge.guid)
             XCTAssertEqual(try operation.child("phoneAppContext").value("deviceToken"), token)
         }
@@ -7010,6 +7011,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             XCTAssertEqual(try xml.child("request").children.count, 1)
             XCTAssertEqual(try operation.value("authenticate"), "yes")
             XCTAssertEqual(try operation.value("selectedEntropyNumber"), "42")
+            XCTAssertEqual(try operation.value("isAppLockUsed"), "no")
             XCTAssertEqual(try operation.value("completedInteractively"), "yes")
             XCTAssertEqual(try operation.child("pin").attributes["stored"], "no")
             XCTAssertEqual(try operation.child("phoneAppContext").value("guid"), challenge.guid)
@@ -7867,6 +7869,151 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .invalidSession)
         XCTAssertFalse(replacement.first === oldSession)
         XCTAssertFalse(sas.state.snapshot.calls.contains { if case .decision = $0 { return true }; return false })
+    }
+
+    private struct AppLockVerifier: MSALNativeAuthMFAAppLockVerifying {
+        let verify: @Sendable (MSALNativeAuthMFAAuthSession) async throws -> Void
+
+        func verifyAppLock(for session: MSALNativeAuthMFAAuthSession) async throws {
+            try await verify(session)
+        }
+    }
+
+    func testAppLock_whenRequiredByPushOrFetch_shouldVerifyBeforeSendingLegacyApproval() async throws {
+        let account = try XCTUnwrap(self.account)
+        for enhanced in [false, true] {
+            let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+            let details = legacyChallengeMetadataFixture(account: account, appLock: "yes")
+            let approval = enhanced
+                ? legacyPhoneAppResponseFixture(resultElements: "<validationResult>6</validationResult>")
+                : legacyPhoneAppResponseFixture(
+                    resultElements: "<authenticationResultResult>1</authenticationResultResult>",
+                    responseName: "phoneAppAuthenticationResultResponse"
+                )
+            let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+                if request.value(forHTTPHeaderField: "x-ms-mac-action") == "PhoneAppAuthentication" { return details }
+                requests.withValue { $0.append(request) }
+                return approval
+            })
+            let manager = MSALNativeAuthMFAManager(sasClient: client, storage: try XCTUnwrap(storage))
+            var payload = try legacyEnhancedPayload()
+            if enhanced { payload["isAppLockRequired"] = "true" } else { payload["expiration"] = nil }
+            let sessions = try await manager.handlePushNotification(payload: payload)
+            let session = try XCTUnwrap(sessions.first)
+            XCTAssertTrue(session.requiresAppLock)
+            let action = MSALNativeAuthMFAAction.approve(number: enhanced ? "42" : nil)
+            let missing = await captureMFAOperationError { try await manager.respond(authSession: session, action: action) }
+            XCTAssertEqual((missing as? MSALNativeAuthMFAError)?.reason, .appLockVerificationRequired)
+            XCTAssertTrue(requests.snapshot.isEmpty)
+            let verificationCount = MSALNativeAuthMFAMockState(0)
+            let verifier = AppLockVerifier { issued in
+                verificationCount.withValue { $0 += 1 }
+                XCTAssertTrue(issued === session)
+                XCTAssertTrue(requests.snapshot.isEmpty)
+            }
+
+            let result = try await manager.respond(authSession: session, action: action, appLock: .init(verifier: verifier))
+
+            XCTAssertEqual(verificationCount.snapshot, 1)
+            XCTAssertEqual(result, .approved)
+            XCTAssertEqual(requests.snapshot.count, 1)
+            let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(requests.snapshot.first?.httpBody))
+            let operation = try xml.child("request").child(enhanced ? "phoneAppPinValidationRequest" : "phoneAppAuthenticationResultRequest")
+            XCTAssertEqual(try operation.value("isAppLockUsed"), "yes")
+            if enhanced { XCTAssertEqual(try operation.value("authenticate"), "yes") }
+        }
+    }
+
+    func testAppLock_whenIncompletePushRequiresVerification_shouldNotLoseRequirementOnFetch() async throws {
+        let account = try XCTUnwrap(self.account)
+        let details = legacyChallengeMetadataFixture(account: account, appLock: "no")
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in details })
+        let manager = MSALNativeAuthMFAManager(sasClient: client, storage: try XCTUnwrap(storage))
+        let payload = ["type": "auth", "url": account.endpoint.absoluteString, "guid": guid, "isAppLockRequired": "TRUE"]
+
+        let sessions = try await manager.handlePushNotification(payload: payload)
+
+        XCTAssertTrue(try XCTUnwrap(sessions.first).requiresAppLock)
+    }
+
+    func testAppLock_whenLocalVerifierReentersThenFails_shouldAllowExplicitDenialOnlyAfterRelease() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let manager = try makeManager()
+        let session = try await issueSession(manager, guid: guid)
+        sas.state.withValue { $0.decision = .success(()) }
+        let verifier = AppLockVerifier { issued in
+            let nested = await captureMFAOperationError { try await manager.respond(authSession: issued, action: .deny) }
+            XCTAssertEqual((nested as? MSALNativeAuthMFAError)?.reason, .completedSession)
+            throw NSError(domain: "private-verifier-data", code: 1)
+        }
+        let config = MSALNativeAuthMFAAppLockConfiguration(requiresAppLock: true, verifier: verifier)
+
+        let error = await captureMFAOperationError {
+            try await manager.respond(authSession: session, action: .approve(number: nil), appLock: config)
+        }
+
+        let failure = try XCTUnwrap(error as? MSALNativeAuthMFAError)
+        XCTAssertEqual(failure.reason, .appLockVerificationFailed)
+        XCTAssertFalse(failure.errorDescription?.contains("private-verifier-data") == true)
+        XCTAssertTrue(sas.state.snapshot.appLockEvidence.isEmpty)
+        let denied = try await manager.respond(authSession: session, action: .deny, appLock: config)
+        XCTAssertEqual(denied, .denied)
+        XCTAssertEqual(sas.state.snapshot.appLockEvidence, [.notUsed])
+    }
+
+    func testAppLock_whenCancelledDuringVerification_shouldNotSubmitOrCompleteSession() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let manager = try makeManager()
+        let session = try await issueSession(manager, guid: guid)
+        sas.state.withValue { $0.decision = .success(()) }
+        let verifier = AppLockVerifier { _ in withUnsafeCurrentTask { $0?.cancel() } }
+        let task = Task {
+            try await manager.respond(
+                authSession: session, action: .approve(number: nil), appLock: .init(requiresAppLock: true, verifier: verifier)
+            )
+        }
+
+        let error = await captureMFAOperationError { try await task.value }
+
+        XCTAssertTrue(error is CancellationError)
+        XCTAssertTrue(sas.state.snapshot.appLockEvidence.isEmpty)
+        let result = try await manager.respond(authSession: session, action: .deny)
+        XCTAssertEqual(result, .denied)
+    }
+
+    func testAppLock_whenReenrolledDuringVerification_shouldRejectStaleApproval() async throws {
+        let manager = try makeManager()
+        let session = try await issueSession(manager, guid: guid)
+        let parameters = try configureReplacementEnrollment(manager, account: XCTUnwrap(account))
+        let verifier = AppLockVerifier { _ in
+            _ = try await manager.registerAuthMethod(registrationParameters: parameters)
+        }
+
+        let error = await captureMFAOperationError {
+            try await manager.respond(
+                authSession: session, action: .approve(number: nil), appLock: .init(requiresAppLock: true, verifier: verifier)
+            )
+        }
+
+        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .invalidSession)
+        XCTAssertTrue(try XCTUnwrap(sas).state.snapshot.appLockEvidence.isEmpty)
+    }
+
+    func testAppLock_whenDisabledOrEvidenceUnbound_shouldFailClosed() throws {
+        let client = MSALNativeAuthSASLegacyClient(appLockEnabled: false)
+        var payload = try legacyEnhancedPayload()
+        payload["isAppLockRequired"] = "true"
+        let account = try XCTUnwrap(self.account)
+        XCTAssertThrowsError(try legacyEnhancedChallenge(client: client, payload: payload, accounts: [account])) {
+            XCTAssertEqual($0 as? Failure, .unsupportedPolicy)
+        }
+
+        var challenge = try makeChallenge()
+        challenge.requiresAppLock = true
+        let verified = MSALNativeAuthMFAAppLockEvidence.verified(guid: guid, registrationId: challenge.registrationId)
+        XCTAssertThrowsError(try verified.validatedUsage(for: challenge, approving: false))
+        XCTAssertThrowsError(try verified.validatedUsage(for: makeChallenge(guid: UUID().uuidString), approving: true))
+        XCTAssertThrowsError(try MSALNativeAuthMFAAppLockEvidence.notUsed.validatedUsage(for: challenge, approving: true))
     }
 
     private func issueSession(

@@ -341,6 +341,18 @@ public actor MSALNativeAuthMFAManager {
     }
 
     /// Submits an explicit approval or denial for the original session object returned by this manager.
+    /// This overload supplies no verifier. If `authSession.requiresAppLock` is true, approval fails locally;
+    /// use `respond(authSession:action:appLock:)` instead. Denial never requires verification.
+    public func respond(
+        authSession: MSALNativeAuthMFAAuthSession,
+        action: MSALNativeAuthMFAAction
+    ) async throws -> MSALNativeAuthMFADecision {
+        try await respond(authSession: authSession, action: action, appLock: .init())
+    }
+
+    /// Submits an explicit decision with host-owned App Lock protection for this response.
+    /// Approval requires fresh verification if either the session or the app requires it. Denial skips verification.
+    /// Missing or failed verification sends no decision and permits a new explicit response.
     /// Rejects already-submitted or completed sessions; neither `guid` nor `registrationId` can reconstruct a session.
     /// For number matching, pass `.approve(number:)` with a number in the format required by the service contract.
     /// Missing, empty or malformed required input fails before submission; it never falls back to ordinary approval.
@@ -362,10 +374,11 @@ public actor MSALNativeAuthMFAManager {
     /// The expected number is never exposed. Do not log the entered number.
     public func respond(
         authSession: MSALNativeAuthMFAAuthSession,
-        action: MSALNativeAuthMFAAction
+        action: MSALNativeAuthMFAAction,
+        appLock: MSALNativeAuthMFAAppLockConfiguration
     ) async throws -> MSALNativeAuthMFADecision {
         try await withErrorMapping { manager in
-            try await manager.submitDecision(authSession, action: action)
+            try await manager.submitDecision(authSession, action: action, appLock: appLock)
         }
     }
 
@@ -1014,12 +1027,14 @@ public actor MSALNativeAuthMFAManager {
     /// - Parameters:
     ///   - session: The exact session instance previously returned by this manager.
     ///   - action: Approval with an optional matching number, or denial.
+    ///   - appLock: Local approval policy and host verifier for this response.
     /// - Returns: The confirmed approval or denial, including denial for an incorrect matching number.
     /// - Throws: Invalid/completed session, unavailable registration, unsupported policy, invalid number, or operation errors.
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func submitDecision(
         _ session: MSALNativeAuthMFAAuthSession,
-        action: MSALNativeAuthMFAAction
+        action: MSALNativeAuthMFAAction,
+        appLock: MSALNativeAuthMFAAppLockConfiguration
     ) async throws -> MSALNativeAuthMFADecision {
         defer { pruneExpiredSessionContexts() }
         _ = try loadState()
@@ -1077,6 +1092,28 @@ public actor MSALNativeAuthMFAManager {
             }
         }
 
+        var evidence = MSALNativeAuthMFAAppLockEvidence.notUsed
+        if shouldApprove && (session.requiresAppLock || appLock.requiresAppLock) {
+            guard sasClient.appLockEnabled else { throw Failure.unsupportedPolicy }
+            guard let verifier = appLock.verifier else { throw Failure.appLockVerificationRequired }
+            do {
+                try await verifier.verifyAppLock(for: session)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+                throw Failure.appLockVerificationFailed
+            }
+
+            try Task.checkCancellation()
+            guard sessionContexts[sessionId]?.session === session,
+                  decisionReservations[sessionId]?.session === session else {
+                throw Failure.invalidSession
+            }
+            try validateSessionContext(context)
+            evidence = .verified(guid: session.guid, registrationId: session.registrationId)
+        }
+
         let decision: MSALNativeAuthMFADecision
         do {
             if shouldApprove && context.challenge.requiresNumberMatching {
@@ -1085,7 +1122,8 @@ public actor MSALNativeAuthMFAManager {
                     token: context.token,
                     account: context.account,
                     number: number,
-                    endpoint: context.endpoint
+                    endpoint: context.endpoint,
+                    appLockEvidence: evidence
                 )
             } else {
                 try await sasClient.authenticationResult(
@@ -1093,7 +1131,8 @@ public actor MSALNativeAuthMFAManager {
                     token: context.token,
                     account: context.account,
                     approved: shouldApprove,
-                    endpoint: context.endpoint
+                    endpoint: context.endpoint,
+                    appLockEvidence: evidence
                 )
                 decision = shouldApprove ? .approved : .denied
             }
@@ -1402,6 +1441,7 @@ public actor MSALNativeAuthMFAManager {
                   challenge.tenantId == existingContext.challenge.tenantId,
                   challenge.objectId == existingContext.challenge.objectId,
                   challenge.requiresNumberMatching == existingContext.challenge.requiresNumberMatching,
+                  challenge.requiresAppLock == existingContext.challenge.requiresAppLock,
                   challenge.policySupported else {
                 throw Failure.invalidResponse
             }
@@ -1456,7 +1496,7 @@ public actor MSALNativeAuthMFAManager {
         if !challenge.dosPreventer.isEmpty {
             matchingAccount.dosPreventer = challenge.dosPreventer
         }
-        guard challenge.policySupported else {
+        guard challenge.policySupported, sasClient.appLockEnabled || !challenge.requiresAppLock else {
             throw Failure.unsupportedPolicy
         }
 
@@ -1465,7 +1505,8 @@ public actor MSALNativeAuthMFAManager {
             registrationId: matchingAccount.phoneAppDetailId,
             accountName: matchingAccount.name,
             username: matchingAccount.username,
-            requiresNumberMatching: challenge.requiresNumberMatching
+            requiresNumberMatching: challenge.requiresNumberMatching,
+            requiresAppLock: challenge.requiresAppLock
         )
         guard let accountIndex = updatedState.accounts.firstIndex(where: { $0.phoneAppDetailId == matchingAccount.phoneAppDetailId }) else {
             throw Failure.unknownAccount

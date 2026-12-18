@@ -2,7 +2,7 @@
 
 Call `respond(authSession:action:)` with the exact object returned by [polling](pending-notifications.md) or [push handling](push-notification.md). IDs cannot reconstruct a valid session. The host owns UI and submits the user's explicit action; the manager does not present a prompt.
 
-The SDK participant includes the concrete legacy SAS client; arrows to SAS show exact wire-operation names. Keychain storage is implemented, while concrete EEID support is outside this layer. These sequences describe manager orchestration, not live-service guarantees. There is no public App Lock parameter or verifier in this layer.
+Use `respond(authSession:action:appLock:)` to supply a fresh host verifier. Approval requires verification if `session.requiresAppLock` or the local configuration requires it. The original overload has no verifier and cannot approve a protected session. Missing, failed or cancelled verification sends no decision. The iOS sample uses a new `LAContext` for biometrics or device passcode. Its local toggle defaults to off and cannot disable server policy.
 
 ```mermaid
 sequenceDiagram
@@ -17,6 +17,11 @@ sequenceDiagram
         SDK->>SDK: Check supported policy and required number format
     end
     SDK->>SDK: Check cancellation and reserve original session
+    opt Approval requires App Lock
+        SDK->>App: verifyAppLock(for: session)
+        App-->>SDK: Local verification succeeded
+        SDK->>SDK: Recheck cancellation, reservation, session, registration and expiry
+    end
     alt Approval requires number matching
         SDK->>SAS: PhoneAppPinValidation (selectedEntropyNumber)
         SAS-->>SDK: approved or confirmed wrong-number denied
@@ -40,7 +45,7 @@ Required matching numbers must contain 1-10 ASCII digits. Malformed required num
 
 A confirmed wrong number returns `.denied` and completes the session without a second denial request. Other service rejections and transport failures throw rather than becoming `.denied`. A decision is not proof that hosted sign-in finished or a token was issued.
 
-The SDK calls `submitNumberMatchingResponse` for the intended `PhoneAppPinValidation` operation and `authenticationResult` for `PhoneAppAuthenticationResult`, passing the captured session context. The latter operation uses `authenticationResult=1` for ordinary approval and `authenticationResult=2` for explicit denial. Concrete wire encoding and protocol-specific support belong to later adapter layers.
+Legacy `PhoneAppPinValidation` retains `authenticate=yes`. Both decision requests send `isAppLockUsed=yes` only after successful verification for that approval, and `no` for unprotected approvals and denials. Verification is never cached.
 
 ## Failed submission
 

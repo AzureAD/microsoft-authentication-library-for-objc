@@ -60,7 +60,7 @@ internal enum MSALNativeAuthSASNotification: Sendable {
         "userObjectId", "phoneAppDetailId", "groupKey", "expiration", "mode",
         "pinChangeRequired", "userCanChangePin", "pinRetries", "fraudAllowed", "fraudBlock", "oathTokenEnabled",
         "firstEntropyChallenge", "secondEntropyChallenge", "thirdEntropyChallenge",
-        "sasSessionId", "userCredentialPolicy", "returnLocationData", "isAppLockRequired", "isSilent",
+        "sasSessionId", "userCredentialPolicy", "returnLocationData", MSALNativeAuthMFANotification.appLockKey, "isSilent",
         "authDetails", "endpointMapVersion", "dosPreventer"
     ]
 
@@ -107,11 +107,18 @@ internal enum MSALNativeAuthSASNotification: Sendable {
 }
 
 internal enum MSALNativeAuthMFANotification {
+    static let appLockKey = "isAppLockRequired"
+
+    static func requiresAppLock(_ fields: [String: String]) -> Bool {
+        fields[appLockKey]?.lowercased() == "true"
+    }
+
     struct EnhancedChallenge {
         let account: MSALNativeAuthMFAAccountRecord
         let expiresAt: Date
         let counter: UInt64
         let requiresNumberMatching: Bool
+        let requiresAppLock: Bool
         let replicationScope: String
         let routingHint: String
         let countryCode: String
@@ -125,7 +132,8 @@ internal enum MSALNativeAuthMFANotification {
         from fields: [String: String],
         guid: String,
         accounts: [MSALNativeAuthMFAAccountRecord],
-        allowsDeviceBasedPush: Bool = false
+        allowsDeviceBasedPush: Bool = false,
+        allowsAppLock: Bool = false
     ) throws -> EnhancedChallenge? {
         guard fields.values.allSatisfy({ $0.utf8.count <= 4096 }) else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
@@ -134,12 +142,12 @@ internal enum MSALNativeAuthMFANotification {
             throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
         }
         for key in ["pinChangeRequired", "userCanChangePin", "fraudAllowed", "fraudBlock", "oathTokenEnabled",
-                    "returnLocationData", "isAppLockRequired", "isSilent"] {
+                    "returnLocationData", appLockKey, "isSilent"] {
             if let value = fields[key] {
                 guard ["true", "false"].contains(value.lowercased()) else {
                     throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
                 }
-                if ["pinChangeRequired", "returnLocationData", "isAppLockRequired", "isSilent"].contains(key),
+                if (["pinChangeRequired", "returnLocationData", "isSilent"].contains(key) || (key == appLockKey && !allowsAppLock)),
                    value.lowercased() == "true" {
                     throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
                 }
@@ -193,6 +201,7 @@ internal enum MSALNativeAuthMFANotification {
             expiresAt: Date(timeIntervalSince1970: TimeInterval(expiration)),
             counter: counter,
             requiresNumberMatching: policy.requiresNumberMatching || !entropy.isEmpty,
+            requiresAppLock: requiresAppLock(fields),
             replicationScope: nonblank(fields["replicationScope"]) ?? account.replicationScope,
             routingHint: nonblank(fields["routingHint"]) ?? account.routingHint,
             countryCode: nonblank(fields["countryCode"]) ?? account.countryCode,

@@ -465,7 +465,26 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
+    func testApproval_capturesAppLockSettingAtTap() async throws
+    {
+        var captured: Bool?
+        let model = makeModel(respond: { _, _, _, required in captured = required; return .approved })
+        model.receivePushSessions([session()])
+        let prompt = try XCTUnwrap(model.challengePrompt)
+        model.requiresAppLock = true
+
+        let task = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
+        model.requiresAppLock = false
+        await task.value
+
+        XCTAssertEqual(captured, true)
+    }
+
+    @MainActor
     private func makeModel(
+        respond: @escaping @MainActor (
+            MSALNativeAuthMFAAuthSession, Bool, String, Bool
+        ) async throws -> MSALNativeAuthMFADecision = { _, _, _, _ in .denied },
         loadChallenges: @escaping () async throws -> [MSALNativeAuthMFAAuthSession] = { [] },
         handlePush: @escaping @MainActor ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },
         activate: ((MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult)? = nil,
@@ -478,7 +497,7 @@ final class MSALMfaSampleModelTests: XCTestCase
             registerForPush: { .init(deviceToken: Data([1]), environment: .sandbox) },
             loadChallenges: loadChallenges,
             handlePush: handlePush,
-            respond: { _, _, _ in .denied },
+            respond: respond,
             activate: activate ?? { _ in confirmed },
             loadRegistrations: loadRegistrations,
             deleteRegistration: deleteRegistration

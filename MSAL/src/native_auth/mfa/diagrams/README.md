@@ -10,7 +10,7 @@ These diagrams cover the `MSALNativeAuthMFAManager` foundation, token-update, en
 | `registerAuthMethod(registrationParameters:)` | [QR/manual enrollment](enrollment.md) |
 | `pullPendingNotifications()` | [Pending-session discovery](pending-notifications.md) |
 | `handlePushNotification(payload:isolation:)` | [Push routing and authentication sessions](push-notification.md) |
-| `respond(authSession:action:)` | [Approval and denial](decision.md) |
+| `respond(authSession:action:)`, `respond(authSession:action:appLock:)` | [Approval, App Lock and denial](decision.md) |
 | `deleteAuthMethod(registrationId:tokenProvider:)` | [Remote-first deletion and local cleanup](deletion.md) |
 
 GitHub renders the Mermaid blocks. Xcode displays the Markdown source under the MFA `diagrams` group; these files have no target membership and are not framework resources.
@@ -46,7 +46,7 @@ There is no public initializer or public adapter-selection API. This singleton c
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
 - SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). Each [legacy request](../network/sas/request/legacy/) builds its operation's payload. The shared [SAS XML request](../network/sas/request/MSALNativeAuthMFASASRequest.swift) configures the POST. `MSALNativeAuthSASLegacyRoute` checks the HTTP method and body and delegates destination checks to the [endpoint validator](../network/sas/request/MSALNativeAuthSASEndpointValidator.swift). Only notification and polling inputs can omit the `/pad` path.
 - Requests use the [encoding extension](../network/sas/xml/MSALNativeAuthMFAXMLElement+Encoding.swift) to serialize the [XML element tree](../network/sas/xml/MSALNativeAuthMFAXMLElement.swift). The [response serializer](../network/sas/response_serializer/MSALNativeAuthMFASASResponseSerializer.swift) checks the route's HTTP response policy and uses the [XML parser](../network/sas/xml/MSALNativeAuthMFAXMLParser.swift) to build the response tree.
-- Each request uses its typed operation to validate and unwrap the [SOAP](../network/sas/response/MSALNativeAuthMFASASResponse+Activation.swift) or [PhoneApp](../network/sas/response/MSALNativeAuthMFASASResponse+PhoneApp.swift) envelope. The [legacy SAS client](../network/sas/client/MSALNativeAuthSASLegacyClient.swift) delegates result parsing and validation to the [response models](../network/sas/response/) and stores routing maps in the [endpoint cache](../network/sas/client/MSALNativeAuthSASEndpointCache.swift). Graph uses a DELETE request and status serializer. Both send through `sendMFARequest`. Concrete EEID support and App Lock verification are not supplied in this layer.
+- Each request uses its typed operation to validate and unwrap the [SOAP](../network/sas/response/MSALNativeAuthMFASASResponse+Activation.swift) or [PhoneApp](../network/sas/response/MSALNativeAuthMFASASResponse+PhoneApp.swift) envelope. The [legacy SAS client](../network/sas/client/MSALNativeAuthSASLegacyClient.swift) delegates result parsing and validation to the [response models](../network/sas/response/) and stores routing maps in the [endpoint cache](../network/sas/client/MSALNativeAuthSASEndpointCache.swift). Graph uses a DELETE request and status serializer. Both send through `sendMFARequest`. The host supplies the [App Lock verifier](../../public/mfa/MSALNativeAuthMFAAppLock.swift).
 - Arrows to `SAS` use exact wire-operation names, not abbreviated SDK method names, including the `Request` suffix on V2 token-change operations.
 - Within Mermaid labels, use words or commas instead of literal semicolons: Mermaid treats semicolons as statement separators.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
@@ -73,7 +73,7 @@ These names come from the [legacy requests](../network/sas/request/legacy/). Act
 | `submitNumberMatchingResponse` | `PhoneAppPinValidation` |
 | `authenticationResult` | `PhoneAppAuthenticationResult` |
 
-Legacy endpoint discovery sends `PhoneAppGetEndpoints` only on a cache miss with a nonempty replication scope. Concrete EEID wire behavior and App Lock verification remain outside this layer.
+Legacy endpoint discovery sends `PhoneAppGetEndpoints` only on a cache miss with a nonempty replication scope. Concrete EEID wire behavior remains outside this layer.
 
 ## Pending-notification polling
 
