@@ -27,16 +27,11 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyPinValidationRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
-    init(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord, number: String, appLockUsed: Bool?, endpoint: URL,
-        makeSessionManager: SessionFactory
-    ) throws {
-        try super.init(operation: .pinValidation, endpoint: endpoint, fields: [
-            Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: false),
-            XML(name: "oathCounter", text: MSALNativeAuthSASLegacyDeviceMetadata.counter), XML(name: "completedInteractively", text: "yes"),
-            XML(name: "pin", attributes: ["stored": "no"]),
-            XML(name: "authenticate", text: "yes"), XML(name: "selectedEntropyNumber", text: number)
-        ] + Self.appLockFields(used: appLockUsed), headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
-    }
+internal enum MSALNativeAuthSASDeviceMetadata {
+    private static let counterInterval: TimeInterval = 30
+    private static let fallbackVersion = "0"
+
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? fallbackVersion
+    static var counter: String { String(UInt64(Date().timeIntervalSince1970 / counterInterval)) }
+    static var osVersion: String { ProcessInfo.processInfo.operatingSystemVersionString }
 }

@@ -91,6 +91,6 @@ Other registrations, recent-session decision history, and the host OAuth cache r
 - [Graph deletion request](../network/graph/MSALNativeAuthMFAGraphDeletionRequest.swift): destination validation and HTTP execution.
 - [Shared MFA error handler](../network/MSALNativeAuthMFAHttpErrorHandler.swift): maps unexpected callback errors to bounded diagnostics.
 - [Shared async send](../../../util/MSIDHttpRequestProtocol+Async.swift): awaits the Common Core callback without changing its response or error.
-- [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift): `invalidateEndpoints(for:)`.
+- [SAS client contract](../network/sas/client/shared/MSALNativeAuthSASClient.swift): `invalidateEndpoints(for:)`.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): deletion, provider-error, local-cleanup retry, and session-race cases.
 - [Injected Graph request mock](../../../../test/unit/native_auth/mock/MSALNativeAuthMFAGraphDeletionRequestMock.swift).

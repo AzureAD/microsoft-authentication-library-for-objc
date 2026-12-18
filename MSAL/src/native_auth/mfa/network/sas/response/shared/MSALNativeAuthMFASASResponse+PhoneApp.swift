@@ -27,13 +27,21 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyConfirmActivationRequest: MSALNativeAuthSASLegacyActivationRequest {
-    init(
-        code: String, endpoint: URL,
-        makeSessionManager: SessionFactory
-    ) throws {
-        try super.init(operation: .confirmActivation, endpoint: endpoint, fields: [
-            XML(name: "confirmationCode", text: code)
-        ], makeSessionManager: makeSessionManager)
+internal extension MSALNativeAuthMFASASResponse {
+    private static let successDisposition = "success"
+
+    func phoneAppResponse(
+        for operation: MSALNativeAuthSASPhoneAppOperation, requestId: String, format: any MSALNativeAuthSASResponseHandling
+    ) throws -> MSALNativeAuthMFASASResponse {
+        guard xml.name == MSALNativeAuthSASPhoneAppOperation.envelopeName else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
+        let response = try xml.child("response")
+        let status = try response.child("status")
+        try format.validateStatus(status, response: response, operation: operation, requestId: requestId)
+        guard status.attributes["disposition"] == Self.successDisposition else {
+            throw MSALNativeAuthMFAError.Reason.serviceFailure(operation: operation.rawValue, code: Self.rejectedCode)
+        }
+        return try MSALNativeAuthMFASASResponse(response.child(operation.xmlTags.response))
     }
 }

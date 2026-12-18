@@ -70,5 +70,5 @@ The host owns presentation and invokes [`respond(authSession:action:)`](decision
 ## Source references
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `pullPendingNotifications`, `fetchPendingSessions`, `fetchAuthSession`, `saveMetadataBestEffort`.
-- [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift): endpoint resolution, discovery and challenge retrieval.
+- [SAS client contract](../network/sas/client/shared/MSALNativeAuthSASClient.swift): endpoint resolution, discovery and challenge retrieval.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): `testPullPendingNotifications` and `testChallengeMetadata` cases.

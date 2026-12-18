@@ -27,19 +27,13 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyAuthenticationChallengeRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
+internal final class MSALNativeAuthSASConfirmActivationRequest: MSALNativeAuthSASActivationRequest {
     init(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
-        makeSessionManager: SessionFactory
+        code: String, endpoint: URL,
+        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
-        let proof: String
-        if let account, let counter {
-            proof = try MSALNativeAuthSASOath.getValidationCode(secret: account.secret, counter: counter)
-        } else {
-            proof = ""
-        }
-        try super.init(operation: .authentication, endpoint: endpoint, fields: [
-            Self.phoneAppContext(guid: guid, token: token, proof: proof, needsDos: true)
-        ], headers: account.map(Self.routingHeaders) ?? [:], makeSessionManager: makeSessionManager)
+        try super.init(operation: .confirmActivation, endpoint: endpoint, fields: [
+            XML(name: "confirmationCode", text: code)
+        ], format: format, makeSessionManager: makeSessionManager)
     }
 }

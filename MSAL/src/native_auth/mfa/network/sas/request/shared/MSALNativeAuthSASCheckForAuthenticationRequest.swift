@@ -27,23 +27,16 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyCompleteDeviceTokenChangeRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
+internal final class MSALNativeAuthSASCheckForAuthenticationRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
-        account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL,
-        makeSessionManager: SessionFactory
+        account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL,
+        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: .completeDeviceTokenChange, endpoint: endpoint, fields: [
-            XML(name: "newDeviceToken", text: token),
-            XML(name: "version", text: MSALNativeAuthSASLegacyDeviceMetadata.version),
-            XML(name: "osVersion", text: MSALNativeAuthSASLegacyDeviceMetadata.osVersion),
-            XML(name: "accounts", children: [
-                XML(name: "account", children: [
-                    XML(name: "azureObjectId", text: account.objectId),
-                    XML(name: "azureTenantId", text: account.tenantId),
-                    XML(name: "phoneAppDetailId", text: account.phoneAppDetailId),
-                    XML(name: "oathCode", text: try MSALNativeAuthSASOath.getValidationCode(secret: account.secret, counter: counter))
-                ])
-            ])
-        ], headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
+        try format.validateDiscovery(account)
+        try super.init(operation: .checkForAuthentication, endpoint: endpoint, fields: [
+            XML(name: "dosPreventer", text: account.dosPreventer),
+            XML(name: "deviceToken", text: account.activatedToken, attributes: ["notificationType": "apns"]),
+            XML(name: "previousDeviceToken", text: previousToken ?? "")
+        ] + Self.versionFields, headers: Self.routingHeaders(account), format: format, makeSessionManager: makeSessionManager)
     }
 }

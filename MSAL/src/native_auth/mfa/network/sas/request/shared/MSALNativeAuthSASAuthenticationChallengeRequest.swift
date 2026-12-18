@@ -27,29 +27,19 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASEndpointCache: @unchecked Sendable {
-    private let lock = NSLock()
-    private var endpoints: [String: MSALNativeAuthSASGetEndpointsResponse] = [:]
-    private var generations: [String: UUID] = [:]
-
-    func snapshot(for key: String) -> (endpoints: MSALNativeAuthSASGetEndpointsResponse?, generation: UUID?) {
-        lock.lock()
-        defer { lock.unlock() }
-        return (endpoints[key], generations[key])
-    }
-
-    func store(_ value: MSALNativeAuthSASGetEndpointsResponse, for key: String, generation: UUID?) {
-        lock.lock()
-        defer { lock.unlock() }
-        // An invalidated request may finish, but must not repopulate the cache.
-        guard generations[key] == generation else { return }
-        endpoints[key] = value
-    }
-
-    func invalidate(_ key: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        endpoints.removeValue(forKey: key)
-        generations[key] = UUID()
+internal final class MSALNativeAuthSASAuthenticationChallengeRequest: MSALNativeAuthSASPhoneAppRequest {
+    init(
+        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
+        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
+    ) throws {
+        let proof: String
+        if let account, let counter {
+            proof = try MSALNativeAuthSASOath.getValidationCode(secret: account.secret, counter: counter)
+        } else {
+            proof = ""
+        }
+        try super.init(operation: .authentication, endpoint: endpoint, fields: [
+            Self.phoneAppContext(guid: guid, token: token, proof: proof, needsDos: true)
+        ], headers: account.map(Self.routingHeaders) ?? [:], format: format, makeSessionManager: makeSessionManager)
     }
 }

@@ -64,7 +64,7 @@ internal enum MSALNativeAuthSASNotification: Sendable {
         "authDetails", "endpointMapVersion", "dosPreventer"
     ]
 
-    static func parse(_ payload: [AnyHashable: Any], usesEEID: Bool = false) throws -> Self? {
+    static func parse(_ payload: [AnyHashable: Any], client: any MSALNativeAuthSASClient) throws -> Self? {
         let source = payload[Key.type] == nil ? (payload[Key.data] as? [AnyHashable: Any] ?? payload) : payload
         let invalid = MSALNativeAuthMFAError.Reason.unexpectedNotification
         func string(_ key: String, allowsEmpty: Bool = true) throws -> String? {
@@ -76,9 +76,7 @@ internal enum MSALNativeAuthSASNotification: Sendable {
         guard let type = try string(Key.type), let kind = Kind(rawValue: type) else { return nil }
         guard let guid = try string(Key.guid), UUID(uuidString: guid) != nil,
               let url = try string(Key.url, allowsEmpty: false) else { throw invalid }
-        let endpoint = try usesEEID
-            ? MSALNativeAuthSASEEIDRoute.notification(url)
-            : MSALNativeAuthSASEndpointValidator.notification(url)
+        let endpoint = try client.notificationEndpoint(url)
         let counter = try string(Key.counter, allowsEmpty: false)
         let tenant = try string(Key.tenant, allowsEmpty: false)
 
@@ -103,7 +101,7 @@ internal enum MSALNativeAuthSASNotification: Sendable {
             return try .validation(MSALNativeAuthSASValidationNotification(
                 guid: guid, endpoint: endpoint, scenario: scenario, counter: counter.flatMap { UInt64($0) }, tenantId: tenant,
                 replicationScope: string(Key.scope), routingHint: string(Key.hint), countryCode: string(Key.country),
-                objectId: usesEEID ? string("userObjectId", allowsEmpty: false) : nil
+                objectId: client.validationObjectIdKey.flatMap { try string($0, allowsEmpty: false) }
             ))
         }
     }

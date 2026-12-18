@@ -29,39 +29,28 @@ import Foundation
 @_implementationOnly import MSAL_Private
 
 internal protocol MSALNativeAuthMFASASRoute: Sendable {
-    func validate(_ request: URLRequest) throws
-    func validateSASResponse(_ response: HTTPURLResponse) throws
+    func url(_ value: String) throws -> URL
+    func validateHeaders(_ response: HTTPURLResponse) throws
 }
 
-internal enum MSALNativeAuthSASLegacyRoute: MSALNativeAuthMFASASRoute {
-    case activation
-    case phoneApp
-
-    private static let httpOK = 200
-
+internal extension MSALNativeAuthMFASASRoute {
     func validate(_ request: URLRequest) throws {
-        guard let url = request.url,
-              request.httpMethod == MSALNativeAuthMFASASRequest.postMethod,
-              request.httpBody != nil else {
-            throw MSALNativeAuthMFAError.Reason.invalidResponse
-        }
-
-        switch self {
-        case .activation:
-            _ = try MSALNativeAuthSASEndpointValidator.activation(url.absoluteString)
-        case .phoneApp:
-            _ = try MSALNativeAuthSASEndpointValidator.phoneApp(url.absoluteString)
-        }
+        guard let endpoint = request.url, request.httpMethod == MSALNativeAuthMFASASRequest.postMethod,
+              request.httpBody != nil else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
+        _ = try url(endpoint.absoluteString)
     }
 
     func validateSASResponse(_ response: HTTPURLResponse) throws {
-        guard response.statusCode == Self.httpOK else {
+        let httpOK = 200
+        guard response.statusCode == httpOK else {
             throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: response.statusCode)
         }
+        try validateHeaders(response)
     }
 }
 
 internal class MSALNativeAuthMFASASRequest: MSALNativeAuthMFAHttpRequest {
+    static let maximumURLBytes = 4096
     typealias XML = MSALNativeAuthMFAXMLElement
     typealias SessionFactory = () throws -> MSIDURLSessionManager
     fileprivate static let postMethod = "POST"

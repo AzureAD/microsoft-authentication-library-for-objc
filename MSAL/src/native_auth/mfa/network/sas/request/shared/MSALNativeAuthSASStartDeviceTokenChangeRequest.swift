@@ -27,21 +27,22 @@
 
 import Foundation
 
-/// Discovery result identifying a pending authentication and the registration to which it belongs.
-///
-/// This is not yet an actionable session. The manager matches registration identity and then retrieves
-/// authoritative challenge details through `authentication`.
-internal struct MSALNativeAuthSASPendingAuthentication: Sendable {
-    /// Challenge identifier supplied by discovery.
-    let guid: String
-    /// Identifier used to locate the corresponding local registration.
-    let registrationId: String
-    /// Grouping value checked against the matched registration.
-    let groupKey: String
-    /// Destination used to retrieve the challenge, subject to client endpoint validation.
-    let endpoint: URL
-    /// Username checked alongside the registration identifier and grouping value.
-    let username: String
-    /// Optional server counter passed to challenge retrieval when supplied by the protocol.
-    let counter: UInt64?
+internal final class MSALNativeAuthSASStartDeviceTokenChangeRequest: MSALNativeAuthSASPhoneAppRequest {
+    init(
+        account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL,
+        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
+    ) throws {
+        try format.validateRotation(account: account, token: token, environment: environment)
+        let package = [
+            XML(name: "appPackageName", text: try format.packageName()),
+            XML(name: "notificationType", text: environment == .sandbox ? "APNS_SANDBOX" : "APNS2")
+        ]
+        let fields = format.startFields(
+            device: XML(name: "newDeviceToken", text: token), package: package, version: Self.versionFields
+        )
+        try super.init(
+            operation: .startDeviceTokenChange, endpoint: endpoint, fields: fields,
+            headers: Self.routingHeaders(account), format: format, makeSessionManager: makeSessionManager
+        )
+    }
 }

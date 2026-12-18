@@ -38,7 +38,10 @@ import Foundation
 /// rejection may use `enrollmentRejected`; cancellation or transport failure does not establish a safe-to-retry outcome.
 /// Unsupported operations must fail explicitly rather than fabricate success or silently use another SAS protocol.
 internal protocol MSALNativeAuthSASClient: Sendable {
-    var usesEEID: Bool { get }
+    func notificationEndpoint(_ value: String) throws -> URL
+    var validationObjectIdKey: String? { get }
+    func applyActivationRouting(_ activation: MSALNativeAuthSASActivationResult, to account: inout MSALNativeAuthMFAAccountRecord)
+
     /// Gates both host verification and protocol support for App Lock.
     var appLockEnabled: Bool { get }
 
@@ -156,12 +159,6 @@ internal protocol MSALNativeAuthSASClient: Sendable {
         appLockEvidence: MSALNativeAuthMFAAppLockEvidence
     ) async throws
 
-    /// Retrieves a replication-scope routing map when supported by this SAS protocol.
-    /// - Parameter endpoint: The account's existing destination used for discovery.
-    /// - Returns: A server-provided routing map.
-    /// - Throws: Unsupported discovery, invalid routing data, or an operation error.
-    func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASGetEndpointsResponse
-
     /// Resolves the validated destination for a new operation, using this protocol's discovery/cache policy.
     /// Legacy may contact SAS on a cache miss; resolution does not always send a request.
     /// The caller retains the returned route for the operation; later resolution must not redirect active work.
@@ -177,5 +174,7 @@ internal protocol MSALNativeAuthSASClient: Sendable {
 }
 
 internal extension MSALNativeAuthSASClient {
-    var usesEEID: Bool { false }
+    var validationObjectIdKey: String? { nil }
+
+    func applyActivationRouting(_ activation: MSALNativeAuthSASActivationResult, to account: inout MSALNativeAuthMFAAccountRecord) {}
 }

@@ -470,7 +470,7 @@ public actor MSALNativeAuthMFAManager {
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> [MSALNativeAuthMFAAuthSession] {
         let parsedNotification = Result {
-            try MSALNativeAuthSASNotification.parse(payload, usesEEID: sasClient.usesEEID)
+            try MSALNativeAuthSASNotification.parse(payload, client: sasClient)
         }
 
         return try await withErrorMapping { manager in
@@ -799,7 +799,7 @@ public actor MSALNativeAuthMFAManager {
             endpoint: activationURL
         )
 
-        let account = MSALNativeAuthMFAAccountRecord(
+        var account = MSALNativeAuthMFAAccountRecord(
             phoneAppDetailId: registrationId,
             name: validationResponse.accountName,
             username: activation.username,
@@ -808,12 +808,14 @@ public actor MSALNativeAuthMFAManager {
             tenantId: activation.tenantId,
             objectId: activation.objectId,
             endpoint: notification.endpoint,
-            replicationScope: sasClient.usesEEID ? activation.replicationScope ?? "" : "",
-            routingHint: sasClient.usesEEID ? activation.routingHint ?? "" : "",
-            countryCode: sasClient.usesEEID ? activation.countryCode ?? "" : "",
+            replicationScope: "",
+            routingHint: "",
+            countryCode: "",
             activatedToken: deviceToken,
             dosPreventer: validationResponse.dosPreventer
         )
+
+        sasClient.applyActivationRouting(activation, to: &account)
 
         // Confirmation supersedes old credentials even if persisting their replacement fails.
         registrationGenerations[account.phoneAppDetailId] = UUID()

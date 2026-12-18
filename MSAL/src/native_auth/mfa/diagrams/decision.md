@@ -88,5 +88,5 @@ Recent-session history has five entries and is memory-only. Completion marks an 
 ## Source references
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `respond`, `submitDecision`, `validateSessionContext`, `rememberAuthSession`.
-- [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift): `submitNumberMatchingResponse` and `authenticationResult`.
+- [SAS client contract](../network/sas/client/shared/MSALNativeAuthSASClient.swift): `submitNumberMatchingResponse` and `authenticationResult`.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): `testRespond`, `testDecision`, `testDecisionCache`, and decision-dependent `testEnhancedPush` cases.

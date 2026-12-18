@@ -27,43 +27,43 @@
 
 import Foundation
 
-internal enum MSALNativeAuthSASLegacyActivationOperation: String {
+internal enum MSALNativeAuthSASActivationOperation: String {
     static let envelopeName = "Envelope"
 
     case activateNew = "ActivateNew"
     case confirmActivation = "ConfirmActivation"
 }
 
-internal class MSALNativeAuthSASLegacyActivationRequest: MSALNativeAuthMFASASRequest {
+internal class MSALNativeAuthSASActivationRequest: MSALNativeAuthMFASASRequest {
     private static let namespace = "http://www.phonefactor.com/PfPaWs"
-    private static let soapActionHeader = "SOAPAction"
     private static let activationService = "PfPaWs.asmx"
 
-    private let operation: MSALNativeAuthSASLegacyActivationOperation
+    private let format: any MSALNativeAuthSASResponseHandling
+    private let operation: MSALNativeAuthSASActivationOperation
 
     init(
-        operation: MSALNativeAuthSASLegacyActivationOperation,
+        operation: MSALNativeAuthSASActivationOperation,
         endpoint registrationURL: URL,
         fields: [XML],
-        usesEEID: Bool = false,
+        format: any MSALNativeAuthSASRequestFormat,
         makeSessionManager: SessionFactory
     ) throws {
         self.operation = operation
-        let base = try usesEEID ? registrationURL : MSALNativeAuthSASEndpointValidator.activation(registrationURL.absoluteString)
+        self.format = format.responses
+        let base = try format.activationBase(registrationURL)
         let endpoint = base.lastPathComponent.caseInsensitiveCompare(Self.activationService) == .orderedSame
             ? base : base.appendingPathComponent(Self.activationService)
         let method = XML(name: operation.rawValue, attributes: ["xmlns": Self.namespace], children: fields)
         let envelope = XML(
-            name: "soap:" + MSALNativeAuthSASLegacyActivationOperation.envelopeName,
+            name: "soap:" + MSALNativeAuthSASActivationOperation.envelopeName,
             attributes: ["xmlns:soap": "http://schemas.xmlsoap.org/soap/envelope/"],
             children: [XML(name: "soap:Body", children: [method])]
         )
-        let route: any MSALNativeAuthMFASASRoute = usesEEID ? MSALNativeAuthSASEEIDRoute.activation : MSALNativeAuthSASLegacyRoute.activation
         try super.init(
             endpoint: endpoint,
             envelope: envelope,
-            headers: usesEEID ? [:] : [Self.soapActionHeader: Self.namespace + "/" + operation.rawValue],
-            route: route,
+            headers: format.activationHeaders(action: Self.namespace + "/" + operation.rawValue),
+            route: format.activationRoute,
             correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
             makeSessionManager: makeSessionManager
         )
@@ -71,6 +71,6 @@ internal class MSALNativeAuthSASLegacyActivationRequest: MSALNativeAuthMFASASReq
 
     func sendSASRequest(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFASASResponse {
         let response = try await sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self, isolation: isolation)
-        return try response.activationResponse(for: operation)
+        return try format.activationResponse(response, operation: operation)
     }
 }

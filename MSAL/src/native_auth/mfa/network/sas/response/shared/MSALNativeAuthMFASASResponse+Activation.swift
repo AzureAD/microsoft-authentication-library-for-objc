@@ -32,8 +32,8 @@ internal extension MSALNativeAuthMFASASResponse {
     private static let maximumErrorCodeLength = 10
     private static let errorElement = "error"
 
-    func activationResponse(for operation: MSALNativeAuthSASLegacyActivationOperation) throws -> MSALNativeAuthMFASASResponse {
-        guard xml.name == MSALNativeAuthSASLegacyActivationOperation.envelopeName else {
+    func activationResponse(for operation: MSALNativeAuthSASActivationOperation) throws -> MSALNativeAuthMFASASResponse {
+        guard xml.name == MSALNativeAuthSASActivationOperation.envelopeName else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
         let body = try xml.child("Body")

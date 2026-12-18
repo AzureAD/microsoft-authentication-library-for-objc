@@ -161,5 +161,5 @@ The manager keeps encoded tokens distinct, including environment-qualified value
 
 - [Device token encoder](../notification/MSALNativeAuthMFADeviceToken.swift) and [validation notification](../notification/MSALNativeAuthSASValidationNotification.swift): local processing, with no SAS request.
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `updateDeviceToken`, `processNotification`, `waitForValidation`, `persistConfirmedTokenChange`.
-- [SAS operations](../network/sas/client/MSALNativeAuthSASClient.swift): `startDeviceTokenChange`, `completeDeviceTokenChange`.
+- [SAS operations](../network/sas/client/shared/MSALNativeAuthSASClient.swift): `startDeviceTokenChange`, `completeDeviceTokenChange`.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): failure recovery and retry, partial persistence, token-update waiting, cancellation, early/duplicate callbacks, and newer-token overlap.

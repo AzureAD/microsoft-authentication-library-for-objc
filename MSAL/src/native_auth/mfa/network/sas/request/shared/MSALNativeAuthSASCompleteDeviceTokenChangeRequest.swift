@@ -27,14 +27,24 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyValidateDeviceTokenRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
+internal final class MSALNativeAuthSASCompleteDeviceTokenChangeRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
-        guid: String, token: String, endpoint: URL,
-        makeSessionManager: SessionFactory
+        account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL,
+        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: .validateDeviceToken, endpoint: endpoint, fields: [
-            Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: true),
-            XML(name: "validationResult", text: "yes"), XML(name: "accounts")
-        ], makeSessionManager: makeSessionManager)
+        try format.validateRotation(account: account, token: token, environment: nil)
+        let proof = try MSALNativeAuthSASOath.getValidationCode(secret: account.secret, counter: counter)
+        let fields = [
+            XML(name: "azureObjectId", text: account.objectId),
+            XML(name: "azureTenantId", text: account.tenantId)
+        ] + format.rotationAccount(
+            account, proof: XML(name: "oathCode", text: proof), registration: XML(name: "phoneAppDetailId", text: account.phoneAppDetailId)
+        )
+        let accounts = XML(name: "accounts", children: [XML(name: "account", children: fields)])
+        let device = [XML(name: "newDeviceToken", text: token)] + Self.versionFields
+        try super.init(
+            operation: .completeDeviceTokenChange, endpoint: endpoint, fields: format.completionFields(accounts: accounts, device: device),
+            headers: Self.routingHeaders(account), format: format, makeSessionManager: makeSessionManager
+        )
     }
 }

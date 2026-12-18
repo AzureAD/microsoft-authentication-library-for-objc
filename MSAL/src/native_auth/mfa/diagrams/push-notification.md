@@ -91,5 +91,5 @@ The handler never presents UI or submits approval/denial. Delivery or tapping a 
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `handlePushNotification`, `processNotification`, `fetchAuthSession`, `completeValidation`.
 - [Shared APNs payload parser](../notification/MSALNativeAuthMFANotification.swift).
-- [SAS endpoint and challenge operations](../network/sas/client/MSALNativeAuthSASClient.swift).
+- [SAS endpoint and challenge operations](../network/sas/client/shared/MSALNativeAuthSASClient.swift).
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): `testHandlePushNotification`, `testEnhancedPush`, and validation-correlation cases.

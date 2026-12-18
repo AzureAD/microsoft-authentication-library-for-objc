@@ -27,17 +27,20 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyStartDeviceTokenChangeRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
+internal final class MSALNativeAuthSASActivateRequest: MSALNativeAuthSASActivationRequest {
     init(
-        account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL,
-        makeSessionManager: SessionFactory
+        code: String, token: String, deviceName: String, endpoint: URL,
+        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: .startDeviceTokenChange, endpoint: endpoint, fields: [
-            XML(name: "newDeviceToken", text: token),
-            XML(name: "version", text: MSALNativeAuthSASLegacyDeviceMetadata.version),
-            XML(name: "osVersion", text: MSALNativeAuthSASLegacyDeviceMetadata.osVersion),
-            XML(name: "appPackageName", text: Bundle.main.bundleIdentifier ?? ""),
-            XML(name: "notificationType", text: environment == .sandbox ? "APNS_SANDBOX" : "APNS2")
-        ], headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
+        try super.init(operation: .activateNew, endpoint: endpoint, fields: [
+            XML(name: "activationParams", children: [
+                XML(name: "ActivationCode", text: code)
+            ] + format.activationBinding(token: token) + [
+                XML(name: "DeviceToken", text: token),
+                XML(name: "DeviceName", text: deviceName),
+                XML(name: "OathCounter", text: MSALNativeAuthSASDeviceMetadata.counter),
+                XML(name: "Version", text: MSALNativeAuthSASDeviceMetadata.version)
+            ])
+        ], format: format, makeSessionManager: makeSessionManager)
     }
 }

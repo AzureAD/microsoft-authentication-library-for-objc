@@ -27,19 +27,18 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyActivateRequest: MSALNativeAuthSASLegacyActivationRequest {
+internal final class MSALNativeAuthSASDecisionRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
-        code: String, token: String, deviceName: String, endpoint: URL,
-        makeSessionManager: SessionFactory
+        challenge: MSALNativeAuthSASAuthenticationResult, token: String, account: MSALNativeAuthMFAAccountRecord,
+        decision: MSALNativeAuthSASDecision, evidence: MSALNativeAuthMFAAppLockEvidence, endpoint: URL,
+        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: .activateNew, endpoint: endpoint, fields: [
-            XML(name: "activationParams", children: [
-                XML(name: "ActivationCode", text: code),
-                XML(name: "DeviceToken", text: token),
-                XML(name: "DeviceName", text: deviceName),
-                XML(name: "OathCounter", text: MSALNativeAuthSASLegacyDeviceMetadata.counter),
-                XML(name: "Version", text: MSALNativeAuthSASLegacyDeviceMetadata.version)
-            ])
-        ], makeSessionManager: makeSessionManager)
+        let fields = try format.decisionFields(
+            decision, challenge: challenge, account: account, endpoint: endpoint, evidence: evidence, token: token
+        )
+        try super.init(
+            operation: decision.operation, endpoint: endpoint, fields: fields,
+            headers: Self.routingHeaders(account), format: format, makeSessionManager: makeSessionManager
+        )
     }
 }

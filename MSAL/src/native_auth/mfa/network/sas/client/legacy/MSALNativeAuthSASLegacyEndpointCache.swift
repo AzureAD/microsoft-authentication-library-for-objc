@@ -27,16 +27,29 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyAuthenticationResultRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
-    init(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord, approved: Bool, appLockUsed: Bool?, endpoint: URL,
-        makeSessionManager: SessionFactory
-    ) throws {
-        try super.init(operation: .authenticationResult, endpoint: endpoint, fields: [
-            Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: false),
-            XML(name: "oathCounter", text: MSALNativeAuthSASLegacyDeviceMetadata.counter), XML(name: "completedInteractively", text: "yes"),
-            XML(name: "authenticationResult", text: approved ? "1" : "2"),
-            XML(name: "newDeviceToken", attributes: ["notificationType": "apns"])
-        ] + Self.appLockFields(used: appLockUsed), headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
+internal final class MSALNativeAuthSASLegacyEndpointCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var endpoints: [String: MSALNativeAuthSASLegacyGetEndpointsResponse] = [:]
+    private var generations: [String: UUID] = [:]
+
+    func snapshot(for key: String) -> (endpoints: MSALNativeAuthSASLegacyGetEndpointsResponse?, generation: UUID?) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (endpoints[key], generations[key])
+    }
+
+    func store(_ value: MSALNativeAuthSASLegacyGetEndpointsResponse, for key: String, generation: UUID?) {
+        lock.lock()
+        defer { lock.unlock() }
+        // An invalidated request may finish, but must not repopulate the cache.
+        guard generations[key] == generation else { return }
+        endpoints[key] = value
+    }
+
+    func invalidate(_ key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        endpoints.removeValue(forKey: key)
+        generations[key] = UUID()
     }
 }

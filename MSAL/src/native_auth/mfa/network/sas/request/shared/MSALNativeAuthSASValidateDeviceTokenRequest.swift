@@ -27,17 +27,19 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyCheckForAuthenticationRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
+internal final class MSALNativeAuthSASValidateDeviceTokenRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
-        account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL,
-        makeSessionManager: SessionFactory
+        guid: String, token: String, endpoint: URL,
+        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: .checkForAuthentication, endpoint: endpoint, fields: [
-            XML(name: "dosPreventer", text: account.dosPreventer),
-            XML(name: "deviceToken", text: account.activatedToken, attributes: ["notificationType": "apns"]),
-            XML(name: "previousDeviceToken", text: previousToken ?? ""),
-            XML(name: "version", text: MSALNativeAuthSASLegacyDeviceMetadata.version),
-            XML(name: "osVersion", text: MSALNativeAuthSASLegacyDeviceMetadata.osVersion)
-        ], headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
+        let fields = [
+            Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: true),
+            XML(name: "validationResult", text: "yes")
+        ]
+        try super.init(
+            operation: .validateDeviceToken, endpoint: endpoint,
+            fields: format.validationFields(guid: guid, token: token, fields: fields, accounts: XML(name: "accounts")),
+            format: format, makeSessionManager: makeSessionManager
+        )
     }
 }
