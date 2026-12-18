@@ -129,7 +129,7 @@ final class MSALMfaSampleModel: ObservableObject
     private var enrollmentPushBufferOwner: UUID?
     private var deletionRevision = 0
     private var registrationDeletionRevisions: [String: Int] = [:]
-    private let handlePush: ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession]
+    private let handlePush: @MainActor ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession]
     private let loadRegistrations: () async throws -> [MSALNativeAuthMFARegistrationResult]
     private var activeOperation: UUID?
     private var challengeOperation: UUID?
@@ -168,7 +168,7 @@ final class MSALMfaSampleModel: ObservableObject
     init(
         registerForPush: @escaping @MainActor () async throws -> MSALMfaSamplePushRegistration.Registration,
         loadChallenges: @escaping () async throws -> [MSALNativeAuthMFAAuthSession],
-        handlePush: @escaping ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in
+        handlePush: @escaping @MainActor ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in
             throw MSALMfaSampleWebTokenProvider.Failure.notConfigured
         },
         respond: @escaping (

@@ -26,6 +26,7 @@
 //------------------------------------------------------------------------------
 
 import XCTest
+import UserNotifications
 @testable import MSAL
 @testable import MSALMfaSdkSample
 
@@ -56,6 +57,34 @@ final class MSALMfaSampleModelTests: XCTestCase
             continuation = nil
             XCTAssertNotNil(pending)
             pending?.resume(returning: value)
+        }
+    }
+
+    @MainActor
+    func testNotificationFromBackground_completesOnMainThreadAfterProcessing() async
+    {
+        for shouldFail in [false, true]
+        {
+            let delegate = MSALMfaSampleAppDelegate()
+            let processed = expectation(description: "Push processed")
+            delegate.model = makeModel(handlePush: { _ in
+                await Task.yield()
+                processed.fulfill()
+                if shouldFail { throw Failure.detailsLookup }
+                return []
+            })
+            let completed = expectation(description: "Notification completion on main thread")
+            completed.assertForOverFulfill = true
+
+            await Task.detached {
+                let request = UNNotificationRequest(identifier: UUID().uuidString, content: UNMutableNotificationContent(), trigger: nil)
+                delegate.processNotification(request) {
+                    XCTAssertTrue(Thread.isMainThread)
+                    completed.fulfill()
+                }
+            }.value
+
+            await fulfillment(of: [processed, completed], timeout: 2, enforceOrder: true)
         }
     }
 
@@ -438,7 +467,7 @@ final class MSALMfaSampleModelTests: XCTestCase
     @MainActor
     private func makeModel(
         loadChallenges: @escaping () async throws -> [MSALNativeAuthMFAAuthSession] = { [] },
-        handlePush: @escaping ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },
+        handlePush: @escaping @MainActor ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },
         activate: ((MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult)? = nil,
         loadRegistrations: @escaping () async throws -> [MSALNativeAuthMFARegistrationResult] = { [] },
         deleteRegistration: @escaping (String) async throws -> Void = { _ in }
