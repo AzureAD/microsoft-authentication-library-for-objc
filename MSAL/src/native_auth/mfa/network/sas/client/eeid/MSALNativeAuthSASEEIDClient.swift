@@ -28,7 +28,7 @@
 import Foundation
 @_implementationOnly import MSAL_Private
 
-internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASOperations {
+internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASBaseClient {
     typealias Failure = MSALNativeAuthMFAError.Reason
     typealias Route = MSALNativeAuthSASEEIDRoute
     let appLockEnabled = true

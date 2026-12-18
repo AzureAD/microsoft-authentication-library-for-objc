@@ -28,13 +28,13 @@
 import Foundation
 @_implementationOnly import MSAL_Private
 
-internal protocol MSALNativeAuthSASOperations: MSALNativeAuthSASClient {
+internal protocol MSALNativeAuthSASBaseClient: MSALNativeAuthSASClient {
     associatedtype Format: MSALNativeAuthSASRequestFormat
     var format: Format { get }
     var makeSessionManager: @Sendable () throws -> MSIDURLSessionManager { get }
 }
 
-internal extension MSALNativeAuthSASOperations {
+internal extension MSALNativeAuthSASBaseClient {
     // MARK: - Enrollment
 
     func activate(code: String, endpoint: URL, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {

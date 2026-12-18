@@ -28,7 +28,7 @@
 import Foundation
 @_implementationOnly import MSAL_Private
 
-internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASOperations {
+internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASBaseClient {
     // MARK: - Dependencies
 
     let makeSessionManager: @Sendable () throws -> MSIDURLSessionManager
