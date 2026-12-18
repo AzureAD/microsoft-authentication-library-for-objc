@@ -35,7 +35,7 @@ internal protocol MSALNativeAuthSASBaseClient: MSALNativeAuthSASClient {
 }
 
 internal extension MSALNativeAuthSASBaseClient {
-    // MARK: - Enrollment
+    // MARK: - MSALNativeAuthSASClient
 
     func activate(code: String, endpoint: URL, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
         let request = try MSALNativeAuthSASActivateRequest(
@@ -76,8 +76,6 @@ internal extension MSALNativeAuthSASBaseClient {
         return try format.responses.validationResult(response)
     }
 
-    // MARK: - Device token rotation
-
     func startDeviceTokenChange(
         account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL
     ) async throws {
@@ -110,8 +108,6 @@ internal extension MSALNativeAuthSASBaseClient {
         try response.validateTokenChangeCompletion(registrationId: account.phoneAppDetailId, format: format.responses)
     }
 
-    // MARK: - Authentication challenge discovery
-
     func checkForAuthentication(
         account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL
     ) async throws -> MSALNativeAuthSASPendingAuthentication? {
@@ -126,24 +122,6 @@ internal extension MSALNativeAuthSASBaseClient {
         let response = try await request.sendSASRequest()
         return try format.responses.pendingAuthentication(response)
     }
-
-    func fetchChallenge(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL
-    ) async throws -> MSALNativeAuthMFASASResponse {
-        let request = try MSALNativeAuthSASAuthenticationChallengeRequest(
-            guid: guid,
-            token: token,
-            account: account,
-            counter: counter,
-            endpoint: endpoint,
-            format: format,
-            makeSessionManager: makeSessionManager
-        )
-
-        return try await request.sendSASRequest()
-    }
-
-    // MARK: - Authentication decisions
 
     func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
@@ -183,5 +161,23 @@ internal extension MSALNativeAuthSASBaseClient {
 
         let response = try await request.sendSASRequest()
         try response.validateAuthenticationResult()
+    }
+
+    // MARK: - Shared helpers
+
+    func fetchChallenge(
+        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL
+    ) async throws -> MSALNativeAuthMFASASResponse {
+        let request = try MSALNativeAuthSASAuthenticationChallengeRequest(
+            guid: guid,
+            token: token,
+            account: account,
+            counter: counter,
+            endpoint: endpoint,
+            format: format,
+            makeSessionManager: makeSessionManager
+        )
+
+        return try await request.sendSASRequest()
     }
 }
