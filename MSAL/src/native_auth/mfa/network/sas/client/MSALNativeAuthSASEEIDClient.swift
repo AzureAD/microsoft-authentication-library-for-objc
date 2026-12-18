@@ -163,7 +163,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
 
     func resolveAuthenticationChallenge(
         guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
-        pushFields: [String: String] = [:], accounts _: [MSALNativeAuthMFAAccountRecord] = []
+        pushFields _: [String: String] = [:], accounts _: [MSALNativeAuthMFAAccountRecord] = []
     ) async throws -> MSALNativeAuthSASAuthenticationResult {
         _ = try MSALNativeAuthMFADeviceToken.environment(of: token)
         let proof: String
@@ -197,7 +197,7 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASClient {
             countryCode: info.optionalValue("countryCode") ?? "", dosPreventer: required(xml, "dosPreventer"),
             requiresNumberMatching: true, policySupported: true, serverContext: JSONEncoder().encode(context),
             accountName: info.optionalValue("phoneAppAccountName"),
-            requiresAppLock: lock || MSALNativeAuthMFANotification.requiresAppLock(pushFields)
+            requiresAppLock: lock
         )
     }
 

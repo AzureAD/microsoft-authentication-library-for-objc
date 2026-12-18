@@ -463,7 +463,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(error as? Failure, .serviceFailure(operation: "CheckForAuthentication", code: "101"))
     }
 
-    func testEEIDChallengeRequiresThreeNumbersAndPreservesAppLockForDecisions() async throws {
+    func testEEIDChallengeRequiresThreeNumbersAndUsesFetchedAppLockPolicy() async throws {
         let session = MSALNativeAuthMFAURLSessionMock()
         let client = eeidClient(session)
         let endpoint = try XCTUnwrap(URL(string: EEIDFixture.mac))
@@ -472,9 +472,16 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let token = self.token
         let numbers = "<firstEntropyChallenge>11</firstEntropyChallenge><secondEntropyChallenge>22</secondEntropyChallenge>"
         let complete = numbers + "<thirdEntropyChallenge>33</thirdEntropyChallenge>"
-        for policy in ["<userCredentialPolicy>EgIoAg==</userCredentialPolicy>", numbers,
-                       complete + "<userCredentialPolicy>!</userCredentialPolicy>", complete + "<pinChangeRequired>yes</pinChangeRequired>",
-                       complete, complete + "<isAppLockRequired>yes</isAppLockRequired>"] {
+        let cases: [(policy: String, expectedLock: Bool?)] = [
+            ("<userCredentialPolicy>EgIoAg==</userCredentialPolicy>", nil),
+            (numbers, nil),
+            (complete + "<userCredentialPolicy>!</userCredentialPolicy>", nil),
+            (complete + "<pinChangeRequired>yes</pinChangeRequired>", nil),
+            (complete, false),
+            (complete + "<isAppLockRequired>no</isAppLockRequired>", false),
+            (complete + "<isAppLockRequired>yes</isAppLockRequired>", true)
+        ]
+        for (policy, expectedLock) in cases {
             session.state.withValue {
                 $0.respondToRequest = { request in
                     try EEIDFixture.response(request, fields: """
@@ -490,8 +497,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                     guid: guid, token: token, account: nil, counter: nil, endpoint: endpoint
                 )
                 XCTAssertTrue(challenge.requiresNumberMatching)
-                XCTAssertTrue(policy == complete || policy.contains("isAppLockRequired"))
-                XCTAssertEqual(challenge.requiresAppLock, policy.contains("isAppLockRequired"))
+                XCTAssertEqual(challenge.requiresAppLock, try XCTUnwrap(expectedLock))
                 guard challenge.requiresAppLock else { continue }
                 let error = await captureMFAOperationError {
                     try await client.submitNumberMatchingResponse(
@@ -512,7 +518,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                 XCTAssertEqual(try denial.value("authenticationResult"), "2")
                 XCTAssertEqual(try denial.value("oathCounter"), "42")
             } catch Failure.unsupportedPolicy {
-                XCTAssertFalse(policy == complete || policy.contains("isAppLockRequired"))
+                XCTAssertNil(expectedLock)
             }
         }
     }
