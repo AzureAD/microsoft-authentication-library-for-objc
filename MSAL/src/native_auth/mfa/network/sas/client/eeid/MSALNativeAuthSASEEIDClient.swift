@@ -31,9 +31,13 @@ import Foundation
 internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASBaseClient {
     typealias Failure = MSALNativeAuthMFAError.Reason
     typealias Route = MSALNativeAuthSASEEIDRoute
-    let appLockEnabled = true
+
+    // MARK: - Dependencies
+
     let format: MSALNativeAuthSASEEIDRequestFormat
     let makeSessionManager: @Sendable () throws -> MSIDURLSessionManager
+
+    // MARK: - Initialization
 
     init(
         clientId: UUID,
@@ -43,11 +47,14 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASBaseClient {
         self.makeSessionManager = makeSessionManager
     }
 
+    // MARK: - MSALNativeAuthSASClient
+
+    let appLockEnabled = true
+    var validationObjectIdKey: String? { "userObjectId" }
+
     func notificationEndpoint(_ value: String) throws -> URL {
         try Route.notification(value)
     }
-
-    var validationObjectIdKey: String? { "userObjectId" }
 
     func applyActivationRouting(_ activation: MSALNativeAuthSASActivationResult, to account: inout MSALNativeAuthMFAAccountRecord) {
         account.replicationScope = activation.replicationScope ?? ""
