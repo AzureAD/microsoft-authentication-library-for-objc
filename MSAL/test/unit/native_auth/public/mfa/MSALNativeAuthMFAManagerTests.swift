@@ -125,7 +125,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let government = "https://sas.microsoft.us:443/pad"
         let china = "https://sas.microsoft.cn/mac/MobileAppCommunicator.svc/"
         let communicator = "https://mobileappcommunicator.auth.microsoft.com/mac/MobileAppCommunicator.svc"
-        let routed = communicator + "?su=test&ignored=value"
+        let routed = communicator + "?su=test&su=other&routingHint=a%2Bb&flag&empty="
         let cases = [
             ("sas.phonefactor.net", legacy),
             ("https://sas.phonefactor.net", legacy),
@@ -165,9 +165,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             "\(service)/pad?su=test",
             "https://sas.phonefactor.net/mac/MobileAppCommunicator.svc",
             "\(communicator)/other",
-            "\(communicator)?su=a&su=b",
-            "\(communicator)?unsupported=test",
-            "\(communicator)?su=",
             "\(communicator)?ignored=%0A"
         ]
 
@@ -197,14 +194,11 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
     func testLegacyRoutes_whenActivationURLHasServicePath_shouldRejectItForPhoneApp() throws {
         // Arrange
-        let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/PfPaWs.asmx"))
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.httpBody = Data("<request/>".utf8)
+        let endpoint = "https://sas.microsoft.com/PfPaWs.asmx"
 
         // Act
-        let activation = Result { try MSALNativeAuthSASLegacyRoute.activation.validate(request) }
-        let phoneApp = Result { try MSALNativeAuthSASLegacyRoute.phoneApp.validate(request) }
+        let activation = Result { try MSALNativeAuthSASLegacyRoute.activation.url(endpoint) }
+        let phoneApp = Result { try MSALNativeAuthSASLegacyRoute.phoneApp.url(endpoint) }
 
         // Assert
         XCTAssertNoThrow(try activation.get())
@@ -239,6 +233,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             envelope: envelope,
             headers: ["x-ms-mac-action": "GetDetails"],
             route: MSALNativeAuthSASLegacyRoute.phoneApp,
+            responses: MSALNativeAuthSASLegacyResponse(),
             correlationId: correlationId
         )
 
@@ -307,10 +302,44 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertThrowsError(try route.activation.url(EEIDFixture.mac))
         XCTAssertThrowsError(try route.phoneApp.url(EEIDFixture.activation))
         XCTAssertThrowsError(try route.phoneApp.url(EEIDFixture.gateway + "/pad"))
-        XCTAssertThrowsError(try route.phoneApp.url(EEIDFixture.mac + "&su=other"))
         XCTAssertThrowsError(try route.activation.url(EEIDFixture.activation.replacingOccurrences(of: "entropy", with: "a%2Fb")))
         XCTAssertThrowsError(try MSALNativeAuthSASLegacyEndpointValidator.activation(EEIDFixture.activation))
         XCTAssertThrowsError(try MSALNativeAuthSASLegacyEndpointValidator.notification(EEIDFixture.mac))
+    }
+
+    func testEEIDRoutesPreserveOpaqueSegmentsAndRoutingParameters() throws {
+        let route = MSALNativeAuthSASEEIDRoute.self
+        let activation = EEIDFixture.activation.replacingOccurrences(of: "entropy/target", with: "a.b~c/region%2B1")
+        let previousURLLimit = 4_096
+        let query = "?ts=true&su=region.1&su=other&routingHint=a%2Bb&flag&empty=&opaque=" + String(repeating: "x", count: previousURLLimit)
+        let callback = EEIDFixture.gateway + "/eeid/mac/MobileAppCommunicator.svc" + query
+
+        XCTAssertEqual(try route.activation.url(activation + query).absoluteString, activation + query)
+        XCTAssertEqual(try route.notification(String(callback.dropFirst("https://".count))).absoluteString, callback)
+    }
+
+    func testEEIDRoutesRejectAmbiguousSegmentsAndControlCharacters() {
+        let route = MSALNativeAuthSASEEIDRoute.self
+        for segment in ["", ".", "..", "%2e%2E", "a%5Cb", "a%252Fb", "%00"] {
+            let input = EEIDFixture.activation.replacingOccurrences(of: "entropy", with: segment)
+            XCTAssertThrowsError(try route.activation.url(input), segment)
+        }
+        XCTAssertThrowsError(try route.phoneApp.url(EEIDFixture.mac + "&hint=%0A"))
+    }
+
+    func testBothActivationRoutesRejectUntrustedAuthorities() {
+        let routes: [(any MSALNativeAuthMFASASRoute, String)] = [
+            (MSALNativeAuthSASLegacyRoute.activation, EEIDFixture.gateway + "/PfPaWs.asmx"),
+            (MSALNativeAuthSASEEIDRoute.activation, EEIDFixture.activation)
+        ]
+        for (route, validURL) in routes {
+            XCTAssertNoThrow(try route.url(validURL))
+            for host in ["%6Dobileappcommunicator.auth.microsoft.com", "user@mobileappcommunicator.auth.microsoft.com",
+                         "mobileappcommunicator.auth.microsoft.com:8443", "mobileappcommunicator.auth.microsoft.com.example.invalid"] {
+                let input = validURL.replacingOccurrences(of: EEIDFixture.gateway, with: "https://" + host)
+                XCTAssertThrowsError(try route.url(input)) { XCTAssertEqual($0 as? Failure, .untrustedEndpoint) }
+            }
+        }
     }
 
     func testValidationCallbackChecksSelectedRouteBeforeRejectingMalformedObjectId() throws {
@@ -1057,10 +1086,31 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    func testSASSerializer_whenContentTypeIsMissingOrMisleading_shouldValidateTheXMLBody() throws {
+        let endpoint = try XCTUnwrap(URL(string: EEIDFixture.mac))
+        let serializer = MSALNativeAuthMFASASResponseSerializer()
+        let xml = Data("<result>accepted</result>".utf8)
+        let malformed = Data("<result>".utf8)
+        let headers: [[String: String]] = [
+            [:],
+            ["Content-Type": "text/plain"],
+            ["Content-Type": "text/xml; charset=utf-8"],
+            ["Content-Type": "application/xml", "X-MS-EEID-Validation-Only": "true"]
+        ]
+        for fields in headers {
+            let response = try XCTUnwrap(HTTPURLResponse(url: endpoint, statusCode: 200, httpVersion: nil, headerFields: fields))
+
+            XCTAssertNoThrow(try serializer.responseObject(for: response, data: xml, context: nil))
+            XCTAssertThrowsError(try serializer.responseObject(for: response, data: malformed, context: nil)) {
+                XCTAssertEqual($0 as? Failure, .invalidResponse)
+            }
+        }
+    }
+
     func testSASSerializer_whenLengthUnknown_shouldRedactDescription() throws {
         let endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
         let response = try XCTUnwrap(HTTPURLResponse(url: endpoint, statusCode: 200, httpVersion: nil, headerFields: nil))
-        let serializer = MSALNativeAuthMFASASResponseSerializer(MSALNativeAuthSASLegacyRoute.phoneApp)
+        let serializer = MSALNativeAuthMFASASResponseSerializer()
         let marker = "private-xml-marker"
         let xml = Data("<result>\(marker)</result>".utf8)
 
@@ -1079,7 +1129,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let response = try XCTUnwrap(HTTPURLResponse(
             url: endpoint, statusCode: 200, httpVersion: nil, headerFields: ["Content-Length": String(xml.count)]
         ))
-        let serializer = MSALNativeAuthMFASASResponseSerializer(MSALNativeAuthSASLegacyRoute.phoneApp)
+        let serializer = MSALNativeAuthMFASASResponseSerializer()
 
         let serialized = try serializer.responseObject(for: response, data: xml, context: nil)
 

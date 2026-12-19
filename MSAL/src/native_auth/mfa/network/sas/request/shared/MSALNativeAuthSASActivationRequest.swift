@@ -36,7 +36,7 @@ internal enum MSALNativeAuthSASActivationOperation: String {
 
 internal class MSALNativeAuthSASActivationRequest: MSALNativeAuthMFASASRequest {
     private static let namespace = "http://www.phonefactor.com/PfPaWs"
-    private static let activationService = "PfPaWs.asmx"
+    static let activationService = "PfPaWs.asmx"
 
     private let format: any MSALNativeAuthSASResponseHandling
     private let operation: MSALNativeAuthSASActivationOperation

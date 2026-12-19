@@ -29,15 +29,13 @@ import Foundation
 @_implementationOnly import MSAL_Private
 
 internal final class MSALNativeAuthMFASASResponseSerializer: NSObject, MSIDResponseSerialization {
-    private let route: any MSALNativeAuthMFASASRoute
-
-    init(_ route: any MSALNativeAuthMFASASRoute) {
-        self.route = route
-    }
+    private static let httpOK = 200
 
     func responseObject(for response: HTTPURLResponse?, data: Data?, context: MSIDRequestContext?) throws -> Any {
         guard let response else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
-        try route.validateSASResponse(response)
+        guard response.statusCode == Self.httpOK else {
+            throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: response.statusCode)
+        }
 
         guard let data else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
         return try MSALNativeAuthMFASASResponse(MSALNativeAuthMFAXMLParser.parse(data))

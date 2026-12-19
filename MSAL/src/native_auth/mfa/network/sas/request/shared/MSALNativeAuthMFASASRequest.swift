@@ -30,30 +30,39 @@ import Foundation
 
 internal protocol MSALNativeAuthMFASASRoute: Sendable {
     func url(_ value: String) throws -> URL
-    func validateHeaders(_ response: HTTPURLResponse) throws
 }
 
-internal extension MSALNativeAuthMFASASRoute {
-    func validate(_ request: URLRequest) throws {
-        guard let endpoint = request.url, request.httpMethod == MSALNativeAuthMFASASRequest.postMethod,
-              request.httpBody != nil else { throw MSALNativeAuthMFAError.Reason.invalidResponse }
-        _ = try url(endpoint.absoluteString)
-    }
+internal struct MSALNativeAuthSASEndpoint {
+    private static let httpsScheme = "https"
+    private static let httpsPort = 443
+    private static let forbiddenCharacters = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
 
-    func validateSASResponse(_ response: HTTPURLResponse) throws {
-        let httpOK = 200
-        guard response.statusCode == httpOK else {
-            throw MSALNativeAuthMFAError.Reason.httpFailure(statusCode: response.statusCode)
+    let url: URL
+    let host: String
+    let components: URLComponents
+
+    init(_ value: String, notification: Bool = false) throws {
+        let absolute = notification && !value.contains("://") ? Self.httpsScheme + "://" + value : value
+        guard !absolute.contains("\\"),
+              !absolute.unicodeScalars.contains(where: Self.forbiddenCharacters.contains),
+              let parts = URLComponents(string: absolute), parts.scheme?.lowercased() == Self.httpsScheme,
+              parts.port == nil || parts.port == Self.httpsPort,
+              parts.user == nil, parts.password == nil, parts.fragment == nil,
+              let host = parts.host?.lowercased(), !host.isEmpty, parts.percentEncodedHost?.lowercased() == host,
+              parts.query?.rangeOfCharacter(from: .controlCharacters) == nil,
+              let url = parts.url else {
+            throw MSALNativeAuthMFAError.Reason.untrustedEndpoint
         }
-        try validateHeaders(response)
+        self.url = url
+        self.host = host
+        self.components = parts
     }
 }
 
 internal class MSALNativeAuthMFASASRequest: MSALNativeAuthMFAHttpRequest {
-    static let maximumURLBytes = 4096
     typealias XML = MSALNativeAuthMFAXMLElement
     typealias SessionFactory = () throws -> MSIDURLSessionManager
-    fileprivate static let postMethod = "POST"
+    private static let postMethod = "POST"
 
     init(
         endpoint: URL,
@@ -63,14 +72,14 @@ internal class MSALNativeAuthMFASASRequest: MSALNativeAuthMFAHttpRequest {
         correlationId: UUID,
         makeSessionManager: SessionFactory = MSALNativeAuthMFARequestConfigurator.makeSessionManager
     ) throws {
-        var urlRequest = URLRequest(url: endpoint)
+        let validatedEndpoint = try route.url(endpoint.absoluteString)
+        var urlRequest = URLRequest(url: validatedEndpoint)
         urlRequest.httpMethod = Self.postMethod
         urlRequest.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
         for (name, value) in headers {
             urlRequest.setValue(value, forHTTPHeaderField: name)
         }
         urlRequest.httpBody = Data(envelope.encoded.utf8)
-        try route.validate(urlRequest)
 
         super.init()
 
@@ -78,7 +87,7 @@ internal class MSALNativeAuthMFASASRequest: MSALNativeAuthMFAHttpRequest {
             self,
             urlRequest: urlRequest,
             correlationId: correlationId,
-            responseSerializer: MSALNativeAuthMFASASResponseSerializer(route),
+            responseSerializer: MSALNativeAuthMFASASResponseSerializer(),
             makeSessionManager: makeSessionManager
         )
     }

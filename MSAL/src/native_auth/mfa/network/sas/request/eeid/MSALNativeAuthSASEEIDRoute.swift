@@ -35,53 +35,33 @@ internal enum MSALNativeAuthSASEEIDRoute: MSALNativeAuthMFASASRoute {
     private static let gateway = "mobileappcommunicator.auth.microsoft.com"
     private static let macPath = "/eeid/mac/MobileAppCommunicator.svc"
     private static let activationPrefix = "/eeid/activatev2/"
-    private static let service = "PfPaWs.asmx"
-    private static let validationOnlyHeader = "X-MS-EEID-Validation-Only"
+    private static let unsafeSegmentCharacters = CharacterSet(charactersIn: "/\\%").union(.controlCharacters)
 
     static func notification(_ value: String) throws -> URL {
-        try phoneApp.url(value.contains("://") ? value : "https://" + value)
+        try phoneApp.url(MSALNativeAuthSASEndpoint(value, notification: true))
     }
 
     func url(_ value: String) throws -> URL {
-        guard value.utf8.count <= MSALNativeAuthMFASASRequest.maximumURLBytes, let parts = URLComponents(string: value),
-              parts.scheme?.lowercased() == "https", parts.host?.lowercased() == Self.gateway,
-              parts.percentEncodedHost?.lowercased() == Self.gateway,
-              parts.port == nil || parts.port == 443, parts.user == nil, parts.password == nil,
-              parts.fragment == nil, let url = parts.url, url.absoluteString == value else {
-            throw Failure.untrustedEndpoint
-        }
-        if let items = parts.queryItems {
-            guard !items.isEmpty, Set(items.map(\.name)).count == items.count,
-                  items.allSatisfy({ item in
-                      guard let value = item.value else { return false }
-                      if item.name == "ts" { return value == "true" || value == "false" }
-                      return item.name == "su" && Self.isSegment(value)
-                  }) else { throw Failure.untrustedEndpoint }
-        }
-        let path = parts.percentEncodedPath
+        try url(MSALNativeAuthSASEndpoint(value))
+    }
+
+    private func url(_ endpoint: MSALNativeAuthSASEndpoint) throws -> URL {
+        guard endpoint.host == Self.gateway else { throw Failure.untrustedEndpoint }
+        let path = endpoint.components.percentEncodedPath
         switch self {
         case .phoneApp:
             guard path == Self.macPath else { throw Failure.untrustedEndpoint }
         case .activation:
             let segments = path.dropFirst(Self.activationPrefix.count).split(separator: "/", omittingEmptySubsequences: false)
-            guard path.hasPrefix(Self.activationPrefix), segments.count == 3, segments[2] == Self.service,
-                  segments.prefix(2).allSatisfy({ Self.isSegment(String($0)) }) else { throw Failure.untrustedEndpoint }
+            guard path.hasPrefix(Self.activationPrefix), segments.count == 3,
+                  segments.last == Substring(MSALNativeAuthSASActivationRequest.activationService),
+                  segments.dropLast().allSatisfy(Self.isSegment) else { throw Failure.untrustedEndpoint }
         }
-        return url
+        return endpoint.url
     }
 
-    private static func isSegment(_ text: String) -> Bool {
-        !text.isEmpty && text.utf8.allSatisfy {
-            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
-        }
-    }
-
-    func validateHeaders(_ response: HTTPURLResponse) throws {
-        if let flag = response.value(forHTTPHeaderField: Self.validationOnlyHeader) {
-            guard ["false", "0"].contains(flag.lowercased()) else { throw Failure.invalidResponse }
-        }
-        guard let mime = response.mimeType, ["text/xml", "application/xml"].contains(mime.lowercased()) else {
-            throw Failure.invalidResponse
-        }
+    private static func isSegment(_ segment: Substring) -> Bool {
+        guard let text = String(segment).removingPercentEncoding, !text.isEmpty, text != ".", text != ".." else { return false }
+        return text.rangeOfCharacter(from: unsafeSegmentCharacters) == nil
     }
 }
