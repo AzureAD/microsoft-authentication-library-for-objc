@@ -47,26 +47,8 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASBaseClient {
 
     // MARK: - MSALNativeAuthSASClient
 
-    var appLockEnabled: Bool { format.appLockEnabled }
-
     func notificationEndpoint(_ value: String) throws -> URL {
         try MSALNativeAuthSASLegacyEndpointValidator.notification(value)
-    }
-
-    func resolveAuthenticationChallenge(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
-        pushFields: [String: String] = [:], accounts: [MSALNativeAuthMFAAccountRecord] = []
-    ) async throws -> MSALNativeAuthSASAuthenticationResult {
-        if !pushFields.isEmpty, let challenge = try authenticationChallenge(
-            from: pushFields, guid: guid, accounts: accounts, endpoint: endpoint
-        ) {
-            return challenge
-        }
-
-        let response = try await fetchChallenge(guid: guid, token: token, account: account, counter: counter, endpoint: endpoint)
-        let challenge = try MSALNativeAuthSASAuthenticationResult(xml: response.xml, expectedGuid: guid)
-        guard appLockEnabled || !challenge.requiresAppLock else { throw MSALNativeAuthMFAError.Reason.unsupportedPolicy }
-        return challenge
     }
 
     func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
@@ -87,17 +69,6 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASBaseClient {
     }
 
     // MARK: - Legacy helpers
-
-    func authenticationChallenge(
-        from fields: [String: String], guid: String,
-        accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
-    ) throws -> MSALNativeAuthSASAuthenticationResult? {
-        _ = try MSALNativeAuthSASLegacyEndpointValidator.phoneApp(endpoint.absoluteString)
-        guard let enhanced = try MSALNativeAuthMFANotification.enhancedChallenge(
-            from: fields, guid: guid, accounts: accounts, allowsAppLock: appLockEnabled
-        ) else { return nil }
-        return MSALNativeAuthSASAuthenticationResult(enhanced: enhanced, guid: guid)
-    }
 
     func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASLegacyGetEndpointsResponse {
         let request = try MSALNativeAuthSASLegacyGetEndpointsRequest(

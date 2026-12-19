@@ -32,14 +32,10 @@ internal struct MSALNativeAuthSASEEIDResponse: MSALNativeAuthSASResponseHandling
     private typealias Route = MSALNativeAuthSASEEIDRoute
     private static let noServiceError = "0"
     private static let maximumErrorDigits = 10
-    private static let entropyFields = ["firstEntropyChallenge", "secondEntropyChallenge", "thirdEntropyChallenge"]
     private static let unsupportedFlags = ["returnLocationData", "pinChangeRequired", "isSilent"]
 
-    struct ChallengeContext: Codable {
-        let sessionId: String
-        let counter: String
-        let endpoint: URL
-    }
+    let allowsDeviceBasedPush = true
+    let numberMatchingOnly = true
 
     func activationResponse(_ result: Response, operation: MSALNativeAuthSASActivationOperation) throws -> Response {
         let response: Response
@@ -102,7 +98,7 @@ internal struct MSALNativeAuthSASEEIDResponse: MSALNativeAuthSASResponseHandling
     }
 
     func fetchedChallenge(
-        _ response: Response, guid: String, account: MSALNativeAuthMFAAccountRecord?, endpoint: URL
+        _ response: Response, guid: String, account: MSALNativeAuthMFAAccountRecord?
     ) throws -> MSALNativeAuthSASAuthenticationResult {
         let xml = response.xml
         let returnedGuid = try identifier(xml.value("guid"))
@@ -117,13 +113,11 @@ internal struct MSALNativeAuthSASEEIDResponse: MSALNativeAuthSASResponseHandling
             }
         }
         let lock = try validatePolicy(info)
-        let context = try ChallengeContext(sessionId: required(info, "sasSessionId"), counter: required(xml, "oathCounter"), endpoint: endpoint)
-        guard UInt64(context.counter) != nil else { throw Failure.invalidResponse }
         return try MSALNativeAuthSASAuthenticationResult(
             guid: returnedGuid, registrationId: registrationId, tenantId: tenantId, objectId: objectId,
             replicationScope: info.optionalValue("replicationScope") ?? "", routingHint: info.optionalValue("routingHint") ?? "",
             countryCode: info.optionalValue("countryCode") ?? "", dosPreventer: required(xml, "dosPreventer"),
-            requiresNumberMatching: true, policySupported: true, serverContext: JSONEncoder().encode(context),
+            requiresNumberMatching: numberMatchingOnly, policySupported: true, serverContext: nil,
             accountName: info.optionalValue("phoneAppAccountName"),
             requiresAppLock: lock
         )
@@ -131,7 +125,7 @@ internal struct MSALNativeAuthSASEEIDResponse: MSALNativeAuthSASResponseHandling
 
     private func validatePolicy(_ info: XML) throws -> Bool {
         guard info.attributes["mode"] == "standard" else { throw Failure.unsupportedPolicy }
-        for field in Self.entropyFields {
+        for field in MSALNativeAuthMFANotification.entropyFields {
             guard let value = try info.optionalValue(field), MSALNativeAuthMFANotification.isEntropyNumber(value) else {
                 throw Failure.unsupportedPolicy
             }
@@ -141,7 +135,8 @@ internal struct MSALNativeAuthSASEEIDResponse: MSALNativeAuthSASResponseHandling
         }
         let lock = try info.optionalValue(MSALNativeAuthMFANotification.appLockKey) ?? "no"
         guard lock == "yes" || lock == "no" else { throw Failure.unsupportedPolicy }
-        _ = try MSALNativeAuthMFACredentialPolicy(encoded: info.optionalValue("userCredentialPolicy") ?? "", allowsDeviceBasedPush: true)
+        let policy = try info.optionalValue(MSALNativeAuthSASNotification.Key.policy) ?? ""
+        _ = try MSALNativeAuthMFACredentialPolicy(encoded: policy, allowsDeviceBasedPush: allowsDeviceBasedPush)
         return lock == "yes"
     }
 

@@ -59,6 +59,7 @@ internal enum MSALNativeAuthSASDecision {
 internal protocol MSALNativeAuthSASRequestFormat: Sendable {
     associatedtype Responses: MSALNativeAuthSASResponseHandling
     var responses: Responses { get }
+    var appLockEnabled: Bool { get }
     typealias XML = MSALNativeAuthMFAXMLElement
     typealias PhoneApp = MSALNativeAuthSASPhoneAppRequest
     var activationRoute: any MSALNativeAuthMFASASRoute { get }
@@ -78,11 +79,23 @@ internal protocol MSALNativeAuthSASRequestFormat: Sendable {
     func completionFields(accounts: XML, device: [XML]) -> [XML]
     func decisionFields(
         _ decision: MSALNativeAuthSASDecision, challenge: MSALNativeAuthSASAuthenticationResult, account: MSALNativeAuthMFAAccountRecord,
-        endpoint: URL, evidence: MSALNativeAuthMFAAppLockEvidence, token: String
+        evidence: MSALNativeAuthMFAAppLockEvidence, token: String
     ) throws -> [XML]
 }
 
 internal extension MSALNativeAuthSASRequestFormat {
+    func appLockUsage(
+        _ evidence: MSALNativeAuthMFAAppLockEvidence,
+        challenge: MSALNativeAuthSASAuthenticationResult,
+        approving: Bool
+    ) throws -> Bool? {
+        let used = try evidence.validatedUsage(for: challenge, approving: approving)
+        guard appLockEnabled || (!challenge.requiresAppLock && !used) else {
+            throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
+        }
+        return appLockEnabled ? used : nil
+    }
+
     func activationBase(_ url: URL) throws -> URL { url }
     func activationHeaders(action: String) -> [String: String] { [:] }
     func activationBinding(token: String) throws -> [XML] { [] }

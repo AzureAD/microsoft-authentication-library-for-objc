@@ -70,10 +70,10 @@ internal struct MSALNativeAuthSASLegacyRequestFormat: MSALNativeAuthSASRequestFo
 
     func decisionFields(
         _ decision: MSALNativeAuthSASDecision, challenge: MSALNativeAuthSASAuthenticationResult, account: MSALNativeAuthMFAAccountRecord,
-        endpoint: URL, evidence: MSALNativeAuthMFAAppLockEvidence, token: String
+        evidence: MSALNativeAuthMFAAppLockEvidence, token: String
     ) throws -> [XML] {
         let used = try appLockUsage(evidence, challenge: challenge, approving: decision.approving)
-        var fields = PhoneApp.decisionContext(guid: challenge.guid, token: token, counter: MSALNativeAuthSASDeviceMetadata.counter)
+        var fields = PhoneApp.decisionContext(guid: challenge.guid, token: token)
         switch decision {
         case .number:
             fields.append(XML(name: "pin", attributes: ["stored": "no"]))
@@ -83,17 +83,5 @@ internal struct MSALNativeAuthSASLegacyRequestFormat: MSALNativeAuthSASRequestFo
             fields.append(XML(name: "newDeviceToken", attributes: ["notificationType": "apns"]))
         }
         return fields + PhoneApp.appLockFields(used: used)
-    }
-
-    private func appLockUsage(
-        _ evidence: MSALNativeAuthMFAAppLockEvidence,
-        challenge: MSALNativeAuthSASAuthenticationResult,
-        approving: Bool
-    ) throws -> Bool? {
-        let used = try evidence.validatedUsage(for: challenge, approving: approving)
-        guard appLockEnabled || (!challenge.requiresAppLock && !used) else {
-            throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
-        }
-        return appLockEnabled ? used : nil
     }
 }

@@ -30,6 +30,12 @@ import Foundation
 private typealias Failure = MSALNativeAuthMFAError.Reason
 
 internal struct MSALNativeAuthSASLegacyResponse: MSALNativeAuthSASResponseHandling {
+    func fetchedChallenge(
+        _ response: Response, guid: String, account _: MSALNativeAuthMFAAccountRecord?
+    ) throws -> MSALNativeAuthSASAuthenticationResult {
+        try MSALNativeAuthSASAuthenticationResult(xml: response.xml, expectedGuid: guid)
+    }
+
     func pendingAuthentication(_ response: Response) throws -> MSALNativeAuthSASPendingAuthentication? {
         let dosPreventerRejected = "100"
         let noPendingAuthentication = "101"
@@ -105,24 +111,5 @@ internal extension MSALNativeAuthSASAuthenticationResult {
            try registrationId.isEmpty || info.optionalValue("groupKey") == "" {
             throw Failure.expiredAuthenticationChallenge
         }
-    }
-
-    init(enhanced: MSALNativeAuthMFANotification.EnhancedChallenge, guid: String) {
-        let account = enhanced.account
-        self.init(
-            guid: guid,
-            registrationId: account.phoneAppDetailId,
-            tenantId: account.tenantId,
-            objectId: account.objectId,
-            replicationScope: enhanced.replicationScope,
-            routingHint: enhanced.routingHint,
-            countryCode: enhanced.countryCode,
-            dosPreventer: enhanced.dosPreventer,
-            requiresNumberMatching: enhanced.requiresNumberMatching,
-            policySupported: true,
-            serverContext: nil,
-            expiresAt: enhanced.expiresAt,
-            requiresAppLock: enhanced.requiresAppLock
-        )
     }
 }

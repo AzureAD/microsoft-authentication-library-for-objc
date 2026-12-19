@@ -62,6 +62,27 @@ internal struct MSALNativeAuthSASAuthenticationResult: Sendable {
     var requiresAppLock: Bool = false
 }
 
+internal extension MSALNativeAuthSASAuthenticationResult {
+    init(enhanced: MSALNativeAuthMFANotification.EnhancedChallenge, guid: String) {
+        let account = enhanced.account
+        self.init(
+            guid: guid,
+            registrationId: account.phoneAppDetailId,
+            tenantId: account.tenantId,
+            objectId: account.objectId,
+            replicationScope: enhanced.replicationScope,
+            routingHint: enhanced.routingHint,
+            countryCode: enhanced.countryCode,
+            dosPreventer: enhanced.dosPreventer,
+            requiresNumberMatching: enhanced.requiresNumberMatching,
+            policySupported: true,
+            serverContext: nil,
+            expiresAt: enhanced.expiresAt,
+            requiresAppLock: enhanced.requiresAppLock
+        )
+    }
+}
+
 /// Ephemeral proof of host verification for a single approval, never stored with the challenge.
 internal enum MSALNativeAuthMFAAppLockEvidence: Equatable, Sendable {
     case notUsed

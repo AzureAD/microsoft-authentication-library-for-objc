@@ -32,6 +32,7 @@ internal struct MSALNativeAuthSASEEIDRequestFormat: MSALNativeAuthSASRequestForm
     private typealias Route = MSALNativeAuthSASEEIDRoute
     let responses = MSALNativeAuthSASEEIDResponse()
     let clientId: UUID
+    let appLockEnabled: Bool
     private static let maximumRoutingBytes = 4096
     var activationRoute: any MSALNativeAuthMFASASRoute { Route.activation }
     var phoneAppRoute: any MSALNativeAuthMFASASRoute { Route.phoneApp }
@@ -92,7 +93,7 @@ internal struct MSALNativeAuthSASEEIDRequestFormat: MSALNativeAuthSASRequestForm
 
     func decisionFields(
         _ decision: MSALNativeAuthSASDecision, challenge: MSALNativeAuthSASAuthenticationResult, account: MSALNativeAuthMFAAccountRecord,
-        endpoint: URL, evidence: MSALNativeAuthMFAAppLockEvidence, token: String
+        evidence: MSALNativeAuthMFAAppLockEvidence, token: String
     ) throws -> [XML] {
         switch decision {
         case .number(let number):
@@ -100,12 +101,10 @@ internal struct MSALNativeAuthSASEEIDRequestFormat: MSALNativeAuthSASRequestForm
         case .result(let approved):
             guard !approved else { throw Failure.unsupportedPolicy }
         }
-        let used = try evidence.validatedUsage(for: challenge, approving: decision.approving)
+        let used = try appLockUsage(evidence, challenge: challenge, approving: decision.approving)
         guard challenge.policySupported, challenge.requiresNumberMatching, challenge.registrationId == account.phoneAppDetailId,
-              challenge.tenantId == account.tenantId, challenge.objectId == account.objectId, let data = challenge.serverContext,
-              let context = try? JSONDecoder().decode(MSALNativeAuthSASEEIDResponse.ChallengeContext.self, from: data),
-              context.endpoint == endpoint, !context.sessionId.isEmpty, UInt64(context.counter) != nil else { throw Failure.invalidSession }
-        return PhoneApp.decisionContext(guid: challenge.guid, token: token, counter: context.counter)
+              challenge.tenantId == account.tenantId, challenge.objectId == account.objectId else { throw Failure.invalidSession }
+        return PhoneApp.decisionContext(guid: challenge.guid, token: token)
             + PhoneApp.appLockFields(used: used) + decision.fields(authenticate: false)
     }
 }

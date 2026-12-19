@@ -29,7 +29,6 @@ import Foundation
 @_implementationOnly import MSAL_Private
 
 internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASBaseClient {
-    typealias Failure = MSALNativeAuthMFAError.Reason
     typealias Route = MSALNativeAuthSASEEIDRoute
 
     // MARK: - Dependencies
@@ -41,37 +40,17 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASBaseClient {
 
     init(
         clientId: UUID,
+        appLockEnabled: Bool = true,
         makeSessionManager: @escaping @Sendable () throws -> MSIDURLSessionManager = { try MSALNativeAuthMFARequestConfigurator.makeSessionManager() }
     ) {
-        format = MSALNativeAuthSASEEIDRequestFormat(clientId: clientId)
+        format = MSALNativeAuthSASEEIDRequestFormat(clientId: clientId, appLockEnabled: appLockEnabled)
         self.makeSessionManager = makeSessionManager
     }
 
     // MARK: - MSALNativeAuthSASClient
 
-    let appLockEnabled = true
-    var validationObjectIdKey: String? { "userObjectId" }
-
     func notificationEndpoint(_ value: String) throws -> URL {
         try Route.notification(value)
-    }
-
-    func applyActivationRouting(_ activation: MSALNativeAuthSASActivationResult, to account: inout MSALNativeAuthMFAAccountRecord) {
-        account.replicationScope = activation.replicationScope ?? ""
-        account.routingHint = activation.routingHint ?? ""
-        account.countryCode = activation.countryCode ?? ""
-    }
-
-    func resolveAuthenticationChallenge(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
-        pushFields _: [String: String] = [:], accounts _: [MSALNativeAuthMFAAccountRecord] = []
-    ) async throws -> MSALNativeAuthSASAuthenticationResult {
-        _ = try MSALNativeAuthMFADeviceToken.environment(of: token)
-        let polling = account != nil && counter != nil && guid.isEmpty
-        let push = account == nil && counter == nil && UUID(uuidString: guid) != nil
-        guard polling || push else { throw Failure.invalidSession }
-        let response = try await fetchChallenge(guid: guid, token: token, account: account, counter: counter, endpoint: endpoint)
-        return try format.responses.fetchedChallenge(response, guid: guid, account: account, endpoint: endpoint)
     }
 
     func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {

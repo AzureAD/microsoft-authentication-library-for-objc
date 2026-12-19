@@ -34,7 +34,7 @@ internal final class MSALNativeAuthSASDecisionRequest: MSALNativeAuthSASPhoneApp
         format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
         let fields = try format.decisionFields(
-            decision, challenge: challenge, account: account, endpoint: endpoint, evidence: evidence, token: token
+            decision, challenge: challenge, account: account, evidence: evidence, token: token
         )
         try super.init(
             operation: decision.operation, endpoint: endpoint, fields: fields,

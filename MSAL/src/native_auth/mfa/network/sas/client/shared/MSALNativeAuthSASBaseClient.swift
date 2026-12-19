@@ -37,6 +37,8 @@ internal protocol MSALNativeAuthSASBaseClient: MSALNativeAuthSASClient {
 internal extension MSALNativeAuthSASBaseClient {
     // MARK: - MSALNativeAuthSASClient
 
+    var appLockEnabled: Bool { format.appLockEnabled }
+
     func activate(code: String, endpoint: URL, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
         let request = try MSALNativeAuthSASActivateRequest(
             code: code,
@@ -123,6 +125,26 @@ internal extension MSALNativeAuthSASBaseClient {
         return try format.responses.pendingAuthentication(response)
     }
 
+    func resolveAuthenticationChallenge(
+        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
+        pushFields: [String: String] = [:], accounts: [MSALNativeAuthMFAAccountRecord] = []
+    ) async throws -> MSALNativeAuthSASAuthenticationResult {
+        _ = try MSALNativeAuthMFADeviceToken.environment(of: token)
+        let polling = account != nil && counter != nil && guid.isEmpty
+        let push = account == nil && counter == nil && UUID(uuidString: guid) != nil
+        guard polling || push else { throw MSALNativeAuthMFAError.Reason.invalidSession }
+
+        if push, !pushFields.isEmpty,
+           let challenge = try authenticationChallenge(from: pushFields, guid: guid, accounts: accounts, endpoint: endpoint) {
+            return challenge
+        }
+
+        let response = try await fetchChallenge(guid: guid, token: token, account: account, counter: counter, endpoint: endpoint)
+        let challenge = try format.responses.fetchedChallenge(response, guid: guid, account: account)
+        guard appLockEnabled || !challenge.requiresAppLock else { throw MSALNativeAuthMFAError.Reason.unsupportedPolicy }
+        return challenge
+    }
+
     func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL,
@@ -164,6 +186,18 @@ internal extension MSALNativeAuthSASBaseClient {
     }
 
     // MARK: - Shared helpers
+
+    func authenticationChallenge(
+        from fields: [String: String], guid: String, accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
+    ) throws -> MSALNativeAuthSASAuthenticationResult? {
+        _ = try format.phoneAppRoute.url(endpoint.absoluteString)
+        guard let enhanced = try MSALNativeAuthMFANotification.enhancedChallenge(
+            from: fields, guid: guid, accounts: accounts,
+            allowsDeviceBasedPush: format.responses.allowsDeviceBasedPush,
+            allowsAppLock: appLockEnabled, numberMatchingOnly: format.responses.numberMatchingOnly
+        ) else { return nil }
+        return MSALNativeAuthSASAuthenticationResult(enhanced: enhanced, guid: guid)
+    }
 
     func fetchChallenge(
         guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL

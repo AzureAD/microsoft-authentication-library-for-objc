@@ -49,7 +49,7 @@ Required matching numbers must contain 1-10 ASCII digits. Malformed required num
 
 A confirmed wrong number returns `.denied` and completes the session without a second denial request. Other service rejections and transport failures throw rather than becoming `.denied`. A decision is not proof that hosted sign-in finished or a token was issued.
 
-Legacy `PhoneAppPinValidation` retains `authenticate=yes`. Both decision requests send `isAppLockUsed=yes` only after successful verification for that approval, and `no` for unprotected approvals and denials. Verification is never cached.
+Legacy `PhoneAppPinValidation` retains `authenticate=yes`. Both clients enable App Lock support by default. They send `isAppLockUsed=yes` only after successful verification for that approval, and `no` for unprotected approvals and denials. With support disabled, both clients reject challenges requiring App Lock and omit `isAppLockUsed` from permitted decisions. Verification is never cached.
 
 ## Failed submission
 

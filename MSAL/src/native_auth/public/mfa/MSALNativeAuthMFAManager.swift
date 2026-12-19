@@ -799,7 +799,7 @@ public actor MSALNativeAuthMFAManager {
             endpoint: activationURL
         )
 
-        var account = MSALNativeAuthMFAAccountRecord(
+        let account = MSALNativeAuthMFAAccountRecord(
             phoneAppDetailId: registrationId,
             name: validationResponse.accountName,
             username: activation.username,
@@ -808,14 +808,12 @@ public actor MSALNativeAuthMFAManager {
             tenantId: activation.tenantId,
             objectId: activation.objectId,
             endpoint: notification.endpoint,
-            replicationScope: "",
-            routingHint: "",
-            countryCode: "",
+            replicationScope: activation.replicationScope ?? "",
+            routingHint: activation.routingHint ?? "",
+            countryCode: activation.countryCode ?? "",
             activatedToken: deviceToken,
             dosPreventer: validationResponse.dosPreventer
         )
-
-        sasClient.applyActivationRouting(activation, to: &account)
 
         // Confirmation supersedes old credentials even if persisting their replacement fails.
         registrationGenerations[account.phoneAppDetailId] = UUID()

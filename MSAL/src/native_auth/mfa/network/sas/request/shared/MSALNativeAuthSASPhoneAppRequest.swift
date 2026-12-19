@@ -99,10 +99,11 @@ internal class MSALNativeAuthSASPhoneAppRequest: MSALNativeAuthMFASASRequest {
         )
     }
 
-    static func decisionContext(guid: String, token: String, counter: String) -> [XML] {
+    static func decisionContext(guid: String, token: String) -> [XML] {
         [
             phoneAppContext(guid: guid, token: token, proof: "", needsDos: false),
-            XML(name: "oathCounter", text: counter), XML(name: "completedInteractively", text: "yes")
+            XML(name: "oathCounter", text: MSALNativeAuthSASDeviceMetadata.counter),
+            XML(name: "completedInteractively", text: "yes")
         ]
     }
 
