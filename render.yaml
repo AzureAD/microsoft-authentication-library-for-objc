@@ -1,0 +1,68 @@
+# Render Blueprint for AuthPlatform's Swift/Vapor API.
+# Free-tier deployment is for validation only, not production.
+services:
+  - type: web
+    name: authplatform-api
+    runtime: docker
+    plan: free
+    region: ohio
+    branch: feature/secure-auth-platform-vapor
+    dockerfilePath: ./AuthPlatform/Server/Dockerfile
+    dockerContext: ./AuthPlatform/Server
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 10000
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_PUBLIC_URL
+        value: https://authplatform-api.onrender.com
+      - key: AUTH_WEB_ORIGIN
+        value: https://authplatform-web.onrender.com
+      - key: AUTH_WEB_APP_URL
+        value: https://authplatform-web.onrender.com/
+      - key: WEBAUTHN_RP_ID
+        value: authplatform-web.onrender.com
+      - key: WEBAUTHN_RP_NAME
+        value: Moredesa AuthPlatform
+      - key: WEBAUTHN_ORIGIN
+        value: https://authplatform-web.onrender.com
+      - key: MICROSOFT_CLIENT_ID
+        sync: false
+      - key: MICROSOFT_CLIENT_SECRET
+        sync: false
+      - key: MICROSOFT_TENANT_ID
+        value: organizations
+      - key: MICROSOFT_REDIRECT_URI
+        value: https://authplatform-api.onrender.com/v1/oidc/microsoft/callback
+      - key: MICROSOFT_SPA_CLIENT_ID
+        sync: false
+      - key: MICROSOFT_SPA_REDIRECT_URI
+        value: https://authplatform-web.onrender.com/
+      - key: AUTH_DEVICE_CLIENT_ID
+        value: authplatform-cli
+      - key: AUTH_DEVICE_VERIFICATION_URI
+        value: https://authplatform-web.onrender.com/
+      - key: OPENAI_CLIENT_ID
+        sync: false
+      - key: OPENAI_TOKEN_ENDPOINT_AUTH_METHOD
+        value: none
+      - key: OPENAI_REDIRECT_URI
+        value: https://authplatform-api.onrender.com/v1/oidc/openai/callback
+      - key: WORKOS_CLIENT_ID
+        sync: false
+      - key: WORKOS_API_KEY
+        sync: false
+      - key: WORKOS_WEB_REDIRECT_URI
+        value: https://authplatform-web.onrender.com/
+      - key: WORKOS_ISSUER
+        value: https://api.workos.com/
+      - key: WORKOS_JWKS_URL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: AUTH_EMAIL_FROM
+        sync: false

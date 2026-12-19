@@ -1,0 +1,7 @@
+{
+  "deploy": {
+    "install": "npm ci --prefix AuthPlatform/web",
+    "build": "npm run build --prefix AuthPlatform/web && bash scripts/package-authplatform-amplify.sh",
+    "output_directory": ".amplify"
+  }
+}
