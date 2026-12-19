@@ -113,7 +113,8 @@ internal enum MSALNativeAuthSASNotification: Sendable {
 internal enum MSALNativeAuthMFANotification {
     private typealias Key = MSALNativeAuthSASNotification.Key
     static let appLockKey = "isAppLockRequired"
-    static let entropyFields = ["firstEntropyChallenge", "secondEntropyChallenge", "thirdEntropyChallenge"]
+    static let firstEntropyField = "firstEntropyChallenge"
+    static let entropyFields = [firstEntropyField, "secondEntropyChallenge", "thirdEntropyChallenge"]
 
     static func requiresAppLock(_ fields: [String: String]) -> Bool {
         fields[appLockKey]?.lowercased() == "true"
@@ -121,6 +122,12 @@ internal enum MSALNativeAuthMFANotification {
 
     static func isEntropyNumber(_ value: String) -> Bool {
         !value.isEmpty && value.utf8.count <= 10 && value.utf8.allSatisfy({ (48...57).contains($0) })
+    }
+
+    static func matchesIdentifier(_ received: String, _ expected: String) -> Bool {
+        if received == expected { return true }
+        guard let id = UUID(uuidString: received) else { return false }
+        return id == UUID(uuidString: expected)
     }
 
     static func matchesObjectIdHash(_ hash: String, objectId: String) -> Bool {
@@ -143,7 +150,7 @@ internal enum MSALNativeAuthMFANotification {
 
     private static func validatedPushPolicy(
         _ fields: [String: String], allowsDeviceBasedPush: Bool, allowsAppLock: Bool
-    ) throws -> (requiresNumberMatching: Bool, entropyCount: Int) {
+    ) throws -> Bool {
         guard fields.values.allSatisfy({ $0.utf8.count <= 4096 }) else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
@@ -163,15 +170,18 @@ internal enum MSALNativeAuthMFANotification {
             }
         }
 
-        let policy = try MSALNativeAuthMFACredentialPolicy(
-            encoded: fields[Key.policy] ?? "",
-            allowsDeviceBasedPush: allowsDeviceBasedPush
+        return try requiresNumberMatching(
+            entropy: entropyFields.compactMap { fields[$0] }, policy: fields[Key.policy] ?? "", allowsDeviceBasedPush: allowsDeviceBasedPush
         )
-        let entropy = entropyFields.compactMap { nonblank(fields[$0]) }
-        guard entropy.allSatisfy(isEntropyNumber) else {
+    }
+
+    static func requiresNumberMatching(entropy: [String], policy: String, allowsDeviceBasedPush: Bool) throws -> Bool {
+        let numbers = entropy.filter { !$0.isEmpty }
+        guard numbers.isEmpty || (numbers.count == entropyFields.count && numbers.allSatisfy(isEntropyNumber)) else {
             throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
         }
-        return (policy.requiresNumberMatching || !entropy.isEmpty, entropy.count)
+        let credentials = try MSALNativeAuthMFACredentialPolicy(encoded: policy, allowsDeviceBasedPush: allowsDeviceBasedPush)
+        return credentials.requiresNumberMatching || !numbers.isEmpty
     }
 
     static func enhancedChallenge(
@@ -179,14 +189,9 @@ internal enum MSALNativeAuthMFANotification {
         guid: String,
         accounts: [MSALNativeAuthMFAAccountRecord],
         allowsDeviceBasedPush: Bool = false,
-        allowsAppLock: Bool = false,
-        numberMatchingOnly: Bool = false
+        allowsAppLock: Bool = false
     ) throws -> EnhancedChallenge? {
-        let policy = try validatedPushPolicy(fields, allowsDeviceBasedPush: allowsDeviceBasedPush, allowsAppLock: allowsAppLock)
-        if numberMatchingOnly && policy.entropyCount != entropyFields.count { return nil }
-        guard policy.entropyCount == 0 || policy.entropyCount == entropyFields.count else {
-            throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
-        }
+        let requiresNumber = try validatedPushPolicy(fields, allowsDeviceBasedPush: allowsDeviceBasedPush, allowsAppLock: allowsAppLock)
         let required = [
             Key.guid, Key.url, "expiration", "mode", Key.counter, "pinChangeRequired", "userCanChangePin",
             "pinRetries", "fraudAllowed", "fraudBlock", "oathTokenEnabled"
@@ -216,7 +221,7 @@ internal enum MSALNativeAuthMFANotification {
             account: account,
             expiresAt: Date(timeIntervalSince1970: TimeInterval(expiration)),
             counter: counter,
-            requiresNumberMatching: policy.requiresNumberMatching,
+            requiresNumberMatching: requiresNumber,
             requiresAppLock: requiresAppLock(fields),
             replicationScope: nonblank(fields["replicationScope"]) ?? account.replicationScope,
             routingHint: nonblank(fields["routingHint"]) ?? account.routingHint,

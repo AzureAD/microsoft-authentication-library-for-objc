@@ -32,12 +32,10 @@ internal protocol MSALNativeAuthSASResponseHandling: Sendable {
     typealias Response = MSALNativeAuthMFASASResponse
 
     var allowsDeviceBasedPush: Bool { get }
-    var numberMatchingOnly: Bool { get }
 
     func activationResponse(_ result: Response, operation: MSALNativeAuthSASActivationOperation) throws -> Response
     func validateStatus(_ status: XML, response: XML, operation: MSALNativeAuthSASPhoneAppOperation, requestId: String) throws
     func activationResult(_ response: Response) throws -> MSALNativeAuthSASActivationResult
-    func confirmationId(_ response: Response) throws -> String
     func validationResult(_ response: Response) throws -> MSALNativeAuthSASValidationResult
     func validateAccountResults(_ results: [XML]) throws
     func pendingAuthentication(_ response: Response) throws -> MSALNativeAuthSASPendingAuthentication?
@@ -48,14 +46,9 @@ internal protocol MSALNativeAuthSASResponseHandling: Sendable {
 
 internal extension MSALNativeAuthSASResponseHandling {
     var allowsDeviceBasedPush: Bool { false }
-    var numberMatchingOnly: Bool { false }
 
     func activationResult(_ response: Response) throws -> MSALNativeAuthSASActivationResult {
         try MSALNativeAuthSASActivationResult(xml: response.xml)
-    }
-
-    func confirmationId(_ response: Response) throws -> String {
-        try response.registrationId()
     }
 
     func validationResult(_ response: Response) throws -> MSALNativeAuthSASValidationResult {

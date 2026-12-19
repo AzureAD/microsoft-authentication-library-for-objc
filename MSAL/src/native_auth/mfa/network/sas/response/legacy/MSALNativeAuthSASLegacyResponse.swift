@@ -33,7 +33,16 @@ internal struct MSALNativeAuthSASLegacyResponse: MSALNativeAuthSASResponseHandli
     func fetchedChallenge(
         _ response: Response, guid: String, account _: MSALNativeAuthMFAAccountRecord?
     ) throws -> MSALNativeAuthSASAuthenticationResult {
-        try MSALNativeAuthSASAuthenticationResult(xml: response.xml, expectedGuid: guid)
+        let info = try response.xml.child("phoneAppInfo")
+        let challenge = try MSALNativeAuthSASAuthenticationResult(
+            xml: response.xml, info: info, expectedGuid: guid, replicationScope: info.value("replicationScope"),
+            allowsDeviceBasedPush: allowsDeviceBasedPush
+        )
+        if try info.optionalValue("username") == "",
+           try challenge.registrationId.isEmpty || info.optionalValue("groupKey") == "" {
+            throw Failure.expiredAuthenticationChallenge
+        }
+        return challenge
     }
 
     func pendingAuthentication(_ response: Response) throws -> MSALNativeAuthSASPendingAuthentication? {
@@ -60,56 +69,5 @@ internal struct MSALNativeAuthSASLegacyResponse: MSALNativeAuthSASResponseHandli
             endpoint: MSALNativeAuthSASLegacyEndpointValidator.notification(host),
             username: xml.value("username")
         )
-    }
-}
-
-internal extension MSALNativeAuthSASAuthenticationResult {
-    private typealias Failure = MSALNativeAuthMFAError.Reason
-    private static let standardMode = "standard"
-    private static let disabled = "no"
-    private static let enabled = "yes"
-
-    init(xml: MSALNativeAuthMFAXMLElement, expectedGuid: String) throws {
-        let guid = try xml.value("guid")
-        guard let responseID = UUID(uuidString: guid),
-              expectedGuid.isEmpty || UUID(uuidString: expectedGuid) == responseID else {
-            throw Failure.invalidResponse
-        }
-
-        let info = try xml.child("phoneAppInfo")
-        var requiresNumber = !(try info.value("firstEntropyChallenge")).isEmpty
-        let policy = try info.optionalValue("userCredentialPolicy") ?? ""
-        let appLock = try info.optionalValue(MSALNativeAuthMFANotification.appLockKey) ?? Self.disabled
-        var policySupported = try info.attributes["mode"] == Self.standardMode
-            && info.value("returnLocationData") == Self.disabled
-            && info.value("isSilent") == Self.disabled
-            && (appLock == Self.disabled || appLock == Self.enabled)
-        do {
-            let credentialPolicy = try MSALNativeAuthMFACredentialPolicy(encoded: policy)
-            requiresNumber = requiresNumber || credentialPolicy.requiresNumberMatching
-        } catch Failure.unsupportedPolicy {
-            policySupported = false
-        }
-
-        try self.init(
-            guid: guid,
-            registrationId: info.value("phoneAppDetailId"),
-            tenantId: info.value("tenantId"),
-            objectId: info.value("azureObjectId"),
-            replicationScope: info.value("replicationScope"),
-            routingHint: info.optionalValue("routingHint") ?? "",
-            countryCode: info.optionalValue("countryCode") ?? "",
-            dosPreventer: xml.value("dosPreventer"),
-            requiresNumberMatching: requiresNumber,
-            policySupported: policySupported,
-            serverContext: nil,
-            accountName: info.optionalValue("phoneAppAccountName"),
-            requiresAppLock: appLock == Self.enabled
-        )
-
-        if try info.optionalValue("username") == "",
-           try registrationId.isEmpty || info.optionalValue("groupKey") == "" {
-            throw Failure.expiredAuthenticationChallenge
-        }
     }
 }

@@ -36,14 +36,14 @@ internal final class MSALNativeAuthSASCompleteDeviceTokenChangeRequest: MSALNati
         let proof = try MSALNativeAuthSASOath.getValidationCode(secret: account.secret, counter: counter)
         let fields = [
             XML(name: "azureObjectId", text: account.objectId),
-            XML(name: "azureTenantId", text: account.tenantId)
-        ] + format.rotationAccount(
-            account, proof: XML(name: "oathCode", text: proof), registration: XML(name: "phoneAppDetailId", text: account.phoneAppDetailId)
-        )
+            XML(name: "azureTenantId", text: account.tenantId),
+            XML(name: "phoneAppDetailId", text: account.phoneAppDetailId),
+            XML(name: "oathCode", text: proof)
+        ]
         let accounts = XML(name: "accounts", children: [XML(name: "account", children: fields)])
         let device = [XML(name: "newDeviceToken", text: token)] + Self.versionFields
         try super.init(
-            operation: .completeDeviceTokenChange, endpoint: endpoint, fields: format.completionFields(accounts: accounts, device: device),
+            operation: .completeDeviceTokenChange, endpoint: endpoint, fields: device + [accounts] + format.rotationBinding,
             headers: Self.routingHeaders(account), format: format, makeSessionManager: makeSessionManager
         )
     }

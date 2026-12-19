@@ -37,9 +37,7 @@ internal final class MSALNativeAuthSASStartDeviceTokenChangeRequest: MSALNativeA
             XML(name: "appPackageName", text: try format.packageName()),
             XML(name: "notificationType", text: environment == .sandbox ? "APNS_SANDBOX" : "APNS2")
         ]
-        let fields = format.startFields(
-            device: XML(name: "newDeviceToken", text: token), package: package, version: Self.versionFields
-        )
+        let fields = format.rotationBinding + [XML(name: "newDeviceToken", text: token)] + Self.versionFields + package
         try super.init(
             operation: .startDeviceTokenChange, endpoint: endpoint, fields: fields,
             headers: Self.routingHeaders(account), format: format, makeSessionManager: makeSessionManager

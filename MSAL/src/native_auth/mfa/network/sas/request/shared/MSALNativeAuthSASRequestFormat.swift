@@ -67,38 +67,43 @@ internal protocol MSALNativeAuthSASRequestFormat: Sendable {
     func activationBase(_ url: URL) throws -> URL
     func activationHeaders(action: String) -> [String: String]
     func activationBinding(token: String) throws -> [XML]
-    var phoneAppHeader: XML { get }
-    var requestAttributes: [String: String] { get }
+    var rotationBinding: [XML] { get }
     func routingHeaders(_ headers: [String: String]) throws -> [String: String]
-    func validationFields(guid: String, token: String, fields: [XML], accounts: XML) throws -> [XML]
+    func validateDevice(guid: String, token: String) throws
     func validateDiscovery(_ account: MSALNativeAuthMFAAccountRecord) throws
     func packageName() throws -> String
-    func startFields(device: XML, package: [XML], version: [XML]) -> [XML]
     func validateRotation(account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment?) throws
-    func rotationAccount(_ account: MSALNativeAuthMFAAccountRecord, proof: XML, registration: XML) -> [XML]
-    func completionFields(accounts: XML, device: [XML]) -> [XML]
-    func decisionFields(
-        _ decision: MSALNativeAuthSASDecision, challenge: MSALNativeAuthSASAuthenticationResult, account: MSALNativeAuthMFAAccountRecord,
-        evidence: MSALNativeAuthMFAAppLockEvidence, token: String
-    ) throws -> [XML]
+    func decisionPayload(_ decision: MSALNativeAuthSASDecision) -> [XML]
 }
 
 internal extension MSALNativeAuthSASRequestFormat {
-    func appLockUsage(
-        _ evidence: MSALNativeAuthMFAAppLockEvidence,
-        challenge: MSALNativeAuthSASAuthenticationResult,
-        approving: Bool
-    ) throws -> Bool? {
-        let used = try evidence.validatedUsage(for: challenge, approving: approving)
-        guard appLockEnabled || (!challenge.requiresAppLock && !used) else {
-            throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
+    func decisionFields(
+        _ decision: MSALNativeAuthSASDecision, challenge: MSALNativeAuthSASAuthenticationResult, account: MSALNativeAuthMFAAccountRecord,
+        evidence: MSALNativeAuthMFAAppLockEvidence, token: String
+    ) throws -> [XML] {
+        typealias Failure = MSALNativeAuthMFAError.Reason
+        guard challenge.matches(account) else { throw Failure.invalidSession }
+        guard challenge.policySupported else { throw Failure.unsupportedPolicy }
+        switch decision {
+        case .number(let number):
+            guard challenge.requiresNumberMatching else { throw Failure.unsupportedPolicy }
+            guard MSALNativeAuthMFANotification.isEntropyNumber(number) else { throw Failure.invalidNumber }
+        case .result(let approved):
+            guard !approved || !challenge.requiresNumberMatching else { throw Failure.unsupportedPolicy }
         }
-        return appLockEnabled ? used : nil
+        let used = try evidence.validatedUsage(for: challenge, approving: decision.approving)
+        guard appLockEnabled || (!challenge.requiresAppLock && !used) else {
+            throw Failure.unsupportedPolicy
+        }
+        return PhoneApp.decisionContext(guid: challenge.guid, token: token)
+            + decisionPayload(decision) + PhoneApp.appLockFields(used: appLockEnabled ? used : nil)
     }
 
     func activationBase(_ url: URL) throws -> URL { url }
     func activationHeaders(action: String) -> [String: String] { [:] }
     func activationBinding(token: String) throws -> [XML] { [] }
+    var rotationBinding: [XML] { [] }
+    func validateDevice(guid: String, token: String) throws {}
     func routingHeaders(_ headers: [String: String]) throws -> [String: String] { headers }
     func validateDiscovery(_ account: MSALNativeAuthMFAAccountRecord) throws {}
     func validateRotation(account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment?) throws {}

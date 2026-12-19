@@ -62,7 +62,7 @@ internal extension MSALNativeAuthSASBaseClient {
         )
 
         let response = try await request.sendSASRequest()
-        return try format.responses.confirmationId(response)
+        return try response.registrationId()
     }
 
     func validateDeviceToken(guid: String, token: String, endpoint: URL) async throws -> MSALNativeAuthSASValidationResult {
@@ -194,7 +194,7 @@ internal extension MSALNativeAuthSASBaseClient {
         guard let enhanced = try MSALNativeAuthMFANotification.enhancedChallenge(
             from: fields, guid: guid, accounts: accounts,
             allowsDeviceBasedPush: format.responses.allowsDeviceBasedPush,
-            allowsAppLock: appLockEnabled, numberMatchingOnly: format.responses.numberMatchingOnly
+            allowsAppLock: appLockEnabled
         ) else { return nil }
         return MSALNativeAuthSASAuthenticationResult(enhanced: enhanced, guid: guid)
     }

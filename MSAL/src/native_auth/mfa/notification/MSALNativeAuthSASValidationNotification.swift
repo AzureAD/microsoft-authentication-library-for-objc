@@ -54,15 +54,9 @@ internal struct MSALNativeAuthSASValidationNotification: Sendable {
             MSALNativeAuthMFANotification.matchesObjectIdHash(objectId, objectId: expected)
     }
 
-    static func matchesTenant(_ received: String, _ expected: String) -> Bool {
-        if received == expected { return true }
-        guard let id = UUID(uuidString: received) else { return false }
-        return id == UUID(uuidString: expected)
-    }
-
     /// Checks the captured account context without treating local attempt IDs as server correlation.
     func validateTokenChange(for account: MSALNativeAuthMFAAccountRecord, startEndpoint: URL? = nil) throws {
-        guard scenario == .tokenChange, counter != nil, let tenantId, Self.matchesTenant(tenantId, account.tenantId),
+        guard scenario == .tokenChange, counter != nil, let tenantId, MSALNativeAuthMFANotification.matchesIdentifier(tenantId, account.tenantId),
               matchesObjectId(account.objectId) else {
             throw MSALNativeAuthMFAError.Reason.unexpectedNotification
         }

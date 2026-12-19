@@ -42,9 +42,6 @@ internal struct MSALNativeAuthSASEEIDRequestFormat: MSALNativeAuthSASRequestForm
         return [XML(name: "BundleId", text: try packageName())]
     }
 
-    var phoneAppHeader: XML { XML(name: "header") }
-    var requestAttributes: [String: String] { ["language": "en_us", "synthetic": "0"] }
-
     func routingHeaders(_ headers: [String: String]) throws -> [String: String] {
         let headers = headers.filter { !$0.value.isEmpty }
         guard headers.values.allSatisfy({ $0.utf8.count <= Self.maximumRoutingBytes && $0.utf8.allSatisfy { (33...126).contains($0) } }) else {
@@ -53,28 +50,23 @@ internal struct MSALNativeAuthSASEEIDRequestFormat: MSALNativeAuthSASRequestForm
         return headers
     }
 
-    func validationFields(guid: String, token: String, fields: [XML], accounts: XML) throws -> [XML] {
+    func validateDevice(guid: String, token: String) throws {
         guard UUID(uuidString: guid) != nil else { throw Failure.unexpectedNotification }
         _ = try MSALNativeAuthMFADeviceToken.environment(of: token)
-        return [accounts] + fields
     }
 
     func validateDiscovery(_ account: MSALNativeAuthMFAAccountRecord) throws {
         guard !account.dosPreventer.isEmpty else { throw Failure.invalidResponse }
     }
 
-    private var customerAppId: XML {
-        XML(name: "customerAppId", text: clientId.uuidString.lowercased())
+    var rotationBinding: [XML] {
+        [XML(name: "customerAppId", text: clientId.uuidString.lowercased())]
     }
 
     func packageName() throws -> String {
         guard let identifier = Bundle.main.bundleIdentifier,
               !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.invalidActivationInput }
         return identifier
-    }
-
-    func startFields(device: XML, package: [XML], version: [XML]) -> [XML] {
-        [customerAppId, device] + package + version
     }
 
     func validateRotation(account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment?) throws {
@@ -85,26 +77,7 @@ internal struct MSALNativeAuthSASEEIDRequestFormat: MSALNativeAuthSASRequestForm
         }
     }
 
-    func rotationAccount(_ account: MSALNativeAuthMFAAccountRecord, proof: XML, registration: XML) -> [XML] {
-        [XML(name: "groupKey", text: account.groupKey), proof, registration, XML(name: "username", text: account.username)]
-    }
-
-    func completionFields(accounts: XML, device: [XML]) -> [XML] { [accounts] + device + [customerAppId] }
-
-    func decisionFields(
-        _ decision: MSALNativeAuthSASDecision, challenge: MSALNativeAuthSASAuthenticationResult, account: MSALNativeAuthMFAAccountRecord,
-        evidence: MSALNativeAuthMFAAppLockEvidence, token: String
-    ) throws -> [XML] {
-        switch decision {
-        case .number(let number):
-            guard MSALNativeAuthMFANotification.isEntropyNumber(number) else { throw Failure.invalidNumber }
-        case .result(let approved):
-            guard !approved else { throw Failure.unsupportedPolicy }
-        }
-        let used = try appLockUsage(evidence, challenge: challenge, approving: decision.approving)
-        guard challenge.policySupported, challenge.requiresNumberMatching, challenge.registrationId == account.phoneAppDetailId,
-              challenge.tenantId == account.tenantId, challenge.objectId == account.objectId else { throw Failure.invalidSession }
-        return PhoneApp.decisionContext(guid: challenge.guid, token: token)
-            + PhoneApp.appLockFields(used: used) + decision.fields(authenticate: false)
+    func decisionPayload(_ decision: MSALNativeAuthSASDecision) -> [XML] {
+        decision.fields(authenticate: false)
     }
 }

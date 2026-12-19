@@ -32,10 +32,8 @@ internal struct MSALNativeAuthSASEEIDResponse: MSALNativeAuthSASResponseHandling
     private typealias Route = MSALNativeAuthSASEEIDRoute
     private static let noServiceError = "0"
     private static let maximumErrorDigits = 10
-    private static let unsupportedFlags = ["returnLocationData", "pinChangeRequired", "isSilent"]
 
     let allowsDeviceBasedPush = true
-    let numberMatchingOnly = true
 
     func activationResponse(_ result: Response, operation: MSALNativeAuthSASActivationOperation) throws -> Response {
         let response: Response
@@ -61,25 +59,15 @@ internal struct MSALNativeAuthSASEEIDResponse: MSALNativeAuthSASResponseHandling
 
     func activationResult(_ response: Response) throws -> MSALNativeAuthSASActivationResult {
         let parsed = try MSALNativeAuthSASActivationResult(xml: response.xml)
-        guard !parsed.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !parsed.confirmationCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.invalidResponse }
-        return try MSALNativeAuthSASActivationResult(
-            username: parsed.username, secret: parsed.secret, confirmationCode: parsed.confirmationCode,
-            tenantId: identifier(parsed.tenantId), objectId: identifier(parsed.objectId),
-            replicationScope: parsed.replicationScope, routingHint: parsed.routingHint, countryCode: parsed.countryCode
-        )
-    }
-
-    func confirmationId(_ response: Response) throws -> String {
-        return try required(response.xml, "phoneAppDetailId")
+        try validateIdentity(tenantId: parsed.tenantId, objectId: parsed.objectId)
+        return parsed
     }
 
     func validationResult(_ response: Response) throws -> MSALNativeAuthSASValidationResult {
         let results = response.xml.children.filter { $0.name == "accountValidationResults" }
         guard results.count <= 1, results.first?.children.isEmpty ?? true else { throw Failure.invalidResponse }
         let validation = try MSALNativeAuthSASValidationResult(xml: response.xml)
-        guard !validation.dosPreventer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !validation.accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.invalidResponse }
+        guard !validation.dosPreventer.isEmpty else { throw Failure.invalidResponse }
         return validation
     }
 
@@ -91,9 +79,11 @@ internal struct MSALNativeAuthSASEEIDResponse: MSALNativeAuthSASResponseHandling
         // A device lookup failure is not evidence of an empty inbox.
         try response.requireSuccess(field: "checkForAuthenticationResult", operation: "CheckForAuthentication")
         let xml = response.xml
+        let username = try xml.value("username")
+        guard !username.isEmpty else { throw Failure.invalidResponse }
         return try MSALNativeAuthSASPendingAuthentication(
-            xml: xml, registrationId: required(xml, "phoneAppDetailId"),
-            endpoint: Route.notification(required(xml, "padUrl")), username: required(xml, "username")
+            xml: xml, registrationId: response.registrationId(),
+            endpoint: Route.notification(xml.value("padUrl")), username: username
         )
     }
 
@@ -101,53 +91,20 @@ internal struct MSALNativeAuthSASEEIDResponse: MSALNativeAuthSASResponseHandling
         _ response: Response, guid: String, account: MSALNativeAuthMFAAccountRecord?
     ) throws -> MSALNativeAuthSASAuthenticationResult {
         let xml = response.xml
-        let returnedGuid = try identifier(xml.value("guid"))
-        guard guid.isEmpty || guid.lowercased() == returnedGuid else { throw Failure.invalidResponse }
         let info = try xml.child("phoneAppInfo")
-        let registrationId = try required(info, "phoneAppDetailId")
-        let tenantId = try identifier(info.value("tenantId"))
-        let objectId = try identifier(info.value("azureObjectId"))
-        if let account {
-            guard registrationId == account.phoneAppDetailId, tenantId == account.tenantId, objectId == account.objectId else {
-                throw Failure.unknownAccount
-            }
-        }
-        let lock = try validatePolicy(info)
-        return try MSALNativeAuthSASAuthenticationResult(
-            guid: returnedGuid, registrationId: registrationId, tenantId: tenantId, objectId: objectId,
-            replicationScope: info.optionalValue("replicationScope") ?? "", routingHint: info.optionalValue("routingHint") ?? "",
-            countryCode: info.optionalValue("countryCode") ?? "", dosPreventer: required(xml, "dosPreventer"),
-            requiresNumberMatching: numberMatchingOnly, policySupported: true, serverContext: nil,
-            accountName: info.optionalValue("phoneAppAccountName"),
-            requiresAppLock: lock
+        let challenge = try MSALNativeAuthSASAuthenticationResult(
+            xml: xml, info: info, expectedGuid: guid, replicationScope: info.optionalValue("replicationScope") ?? "",
+            allowsDeviceBasedPush: allowsDeviceBasedPush
         )
+        try validateIdentity(tenantId: challenge.tenantId, objectId: challenge.objectId)
+        guard !challenge.registrationId.isEmpty, !challenge.dosPreventer.isEmpty else { throw Failure.invalidResponse }
+        if let account, !challenge.matches(account) { throw Failure.unknownAccount }
+        return challenge
     }
 
-    private func validatePolicy(_ info: XML) throws -> Bool {
-        guard info.attributes["mode"] == "standard" else { throw Failure.unsupportedPolicy }
-        for field in MSALNativeAuthMFANotification.entropyFields {
-            guard let value = try info.optionalValue(field), MSALNativeAuthMFANotification.isEntropyNumber(value) else {
-                throw Failure.unsupportedPolicy
-            }
+    private func validateIdentity(tenantId: String, objectId: String) throws {
+        guard UUID(uuidString: tenantId) != nil, UUID(uuidString: objectId) != nil else {
+            throw Failure.invalidResponse
         }
-        for field in Self.unsupportedFlags {
-            guard try (info.optionalValue(field) ?? "no") == "no" else { throw Failure.unsupportedPolicy }
-        }
-        let lock = try info.optionalValue(MSALNativeAuthMFANotification.appLockKey) ?? "no"
-        guard lock == "yes" || lock == "no" else { throw Failure.unsupportedPolicy }
-        let policy = try info.optionalValue(MSALNativeAuthSASNotification.Key.policy) ?? ""
-        _ = try MSALNativeAuthMFACredentialPolicy(encoded: policy, allowsDeviceBasedPush: allowsDeviceBasedPush)
-        return lock == "yes"
-    }
-
-    private func identifier(_ value: String) throws -> String {
-        guard let id = UUID(uuidString: value) else { throw Failure.invalidResponse }
-        return id.uuidString.lowercased()
-    }
-
-    private func required(_ xml: XML, _ field: String) throws -> String {
-        let value = try xml.value(field)
-        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.invalidResponse }
-        return value
     }
 }

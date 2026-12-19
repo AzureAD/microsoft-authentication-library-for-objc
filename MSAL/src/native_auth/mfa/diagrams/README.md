@@ -79,7 +79,7 @@ Legacy endpoint discovery sends `PhoneAppGetEndpoints` only on a cache miss with
 
 The iOS MFA sample starts in Legacy mode. To enable the Accounts selector, set `MSAL_MFA_EEID_CLIENT_ID` to the enrolled customer application's Entra client ID and sign the app with its registered bundle ID and matching APNs environment. Do not substitute a user object ID or the legacy sample client ID. Switching is unavailable during active work or a pending prompt. Only the selected client receives callbacks. Each client has its own manager, registration storage, token state and UI model.
 
-EEID enrollment uses the activation URL for SOAP and the validated callback URL for PhoneApp requests. The activation identity and routing metadata are retained after confirmation. Both V2 rotation operations carry the same customer client ID. Polling uses the discovery counter proof and an empty GUID. An ambiguous device lookup failure is not treated as an empty inbox. Approval requires standard mode, three entropy challenges and any required App Lock verification. A successful denial acknowledges processing, not approval.
+EEID enrollment uses the activation URL for SOAP and the validated callback URL for PhoneApp requests. The SDK preserves the original identifier strings for hashing and requests. Both V2 rotation operations carry the same `customerAppId`. Completion uses the same account proof as Legacy, without `groupKey` or `username`. Polling uses the discovery counter proof and an empty GUID. An ambiguous device lookup failure is not treated as an empty inbox. Approval requires standard mode and any required App Lock verification. A successful denial acknowledges processing, not approval.
 
 ## Pending-notification polling
 
@@ -105,7 +105,9 @@ Complete Authenticator-shaped enhanced pushes can provide challenge details with
 
 Both Legacy and EEID treat a complete push as a snapshot, not proof that the request is still pending or approved. `PhoneAppAuthentication` reads the stored challenge, not the latest directory policy. SAS checks server-side state when the app submits its decision.
 
-EEID uses the same enhanced fields and registration matching as Legacy, but requires all three entropy challenges for number matching. Neither client requires `sasSessionId`. Both submit the challenge GUID and current device `oathCounter` to the endpoint retained by the manager. The discovery counter is used separately for polling proof.
+For both enhanced pushes and fetched `PhoneAppAuthentication` responses, three valid values in `firstEntropyChallenge`, `secondEntropyChallenge` and `thirdEntropyChallenge` require number matching. The user enters a number rather than choosing from those values. Empty values allow ordinary approval unless `userCredentialPolicy` explicitly requires number matching. Both clients reject partial or malformed numbers. Fetched `phoneAppInfo` must explicitly set `returnLocationData` and `isSilent` to `no`.
+
+Neither client requires `sasSessionId`. Both submit the challenge GUID and current device `oathCounter` to the endpoint retained by the manager. The discovery counter is used separately for polling proof.
 
 New challenge retrieval uses the current APNs observation, with a lazy global activated fallback when no observation exists. A restarted manager has no prior in-memory observation and falls back to persisted global history.
 

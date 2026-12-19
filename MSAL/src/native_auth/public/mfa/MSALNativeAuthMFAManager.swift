@@ -780,7 +780,7 @@ public actor MSALNativeAuthMFAManager {
         }
 
         if let validationTenantId = notification.tenantId,
-           !MSALNativeAuthSASValidationNotification.matchesTenant(validationTenantId, activation.tenantId) {
+           !MSALNativeAuthMFANotification.matchesIdentifier(validationTenantId, activation.tenantId) {
             throw Failure.invalidResponse
         }
         guard notification.matchesObjectId(activation.objectId) else {
@@ -1467,9 +1467,7 @@ public actor MSALNativeAuthMFAManager {
         }
         if let challenge {
             // We assume SAS keeps App Lock consistent for a GUID, so the issued session retains its original requirement.
-            guard challenge.registrationId == existingContext.challenge.registrationId,
-                  challenge.tenantId == existingContext.challenge.tenantId,
-                  challenge.objectId == existingContext.challenge.objectId,
+            guard challenge.matches(existingContext.account),
                   challenge.requiresNumberMatching == existingContext.challenge.requiresNumberMatching,
                   challenge.policySupported else {
                 throw Failure.invalidResponse
@@ -1492,11 +1490,7 @@ public actor MSALNativeAuthMFAManager {
         var updatedState = try (cachedState ?? storage.load())
 
         let registrationId = challenge.registrationId
-        let tenantId = challenge.tenantId
-        let objectId = challenge.objectId
-        guard var matchingAccount = updatedState.accounts.first(where: { storedAccount in
-            storedAccount.phoneAppDetailId == registrationId && storedAccount.tenantId == tenantId && storedAccount.objectId == objectId
-        }) else {
+        guard var matchingAccount = updatedState.accounts.first(where: challenge.matches) else {
             throw Failure.unknownAccount
         }
 

@@ -63,6 +63,51 @@ internal struct MSALNativeAuthSASAuthenticationResult: Sendable {
 }
 
 internal extension MSALNativeAuthSASAuthenticationResult {
+    private static let standardMode = "standard"
+    private static let disabled = "no"
+    private static let enabled = "yes"
+
+    func matches(_ account: MSALNativeAuthMFAAccountRecord) -> Bool {
+        registrationId == account.phoneAppDetailId
+            && MSALNativeAuthMFANotification.matchesIdentifier(tenantId, account.tenantId)
+            && MSALNativeAuthMFANotification.matchesIdentifier(objectId, account.objectId)
+    }
+
+    init(
+        xml: MSALNativeAuthMFAXMLElement, info: MSALNativeAuthMFAXMLElement, expectedGuid: String,
+        replicationScope: String, allowsDeviceBasedPush: Bool
+    ) throws {
+        typealias Notification = MSALNativeAuthMFANotification
+        let guid = try xml.value("guid")
+        guard let responseID = UUID(uuidString: guid),
+              expectedGuid.isEmpty || UUID(uuidString: expectedGuid) == responseID else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
+
+        let location = try info.value("returnLocationData")
+        let silent = try info.value("isSilent")
+        let pinChange = try info.optionalValue("pinChangeRequired")
+        let appLock = try info.optionalValue(Notification.appLockKey) ?? Self.disabled
+        guard info.attributes["mode"] == Self.standardMode, location == Self.disabled, silent == Self.disabled,
+              pinChange == nil || pinChange == Self.disabled, appLock == Self.disabled || appLock == Self.enabled else {
+            throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
+        }
+        let first = try info.value(Notification.firstEntropyField)
+        let remaining = try Notification.entropyFields.dropFirst().compactMap { try info.optionalValue($0) }
+        let requiresNumber = try Notification.requiresNumberMatching(
+            entropy: [first] + remaining, policy: info.optionalValue(MSALNativeAuthSASNotification.Key.policy) ?? "",
+            allowsDeviceBasedPush: allowsDeviceBasedPush
+        )
+
+        try self.init(
+            guid: guid, registrationId: info.value("phoneAppDetailId"), tenantId: info.value("tenantId"),
+            objectId: info.value("azureObjectId"), replicationScope: replicationScope,
+            routingHint: info.optionalValue("routingHint") ?? "", countryCode: info.optionalValue("countryCode") ?? "",
+            dosPreventer: xml.value("dosPreventer"), requiresNumberMatching: requiresNumber, policySupported: true,
+            serverContext: nil, accountName: info.optionalValue("phoneAppAccountName"), requiresAppLock: appLock == Self.enabled
+        )
+    }
+
     init(enhanced: MSALNativeAuthMFANotification.EnhancedChallenge, guid: String) {
         let account = enhanced.account
         self.init(

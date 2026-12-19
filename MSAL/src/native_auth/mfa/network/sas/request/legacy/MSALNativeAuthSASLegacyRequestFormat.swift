@@ -40,48 +40,15 @@ internal struct MSALNativeAuthSASLegacyRequestFormat: MSALNativeAuthSASRequestFo
 
     func activationHeaders(action: String) -> [String: String] { ["SOAPAction": action] }
 
-    var phoneAppHeader: XML {
-        XML(name: "header", children: [
-            XML(name: "source", children: [
-                XML(name: "component", attributes: ["type": "pfsvc", "role": "master"], children: [
-                    XML(name: "host", attributes: ["ip": "", "hostname": "", "serverId": ""])
-                ])
-            ])
-        ])
-    }
-
-    var requestAttributes: [String: String] { ["language": "en"] }
-
-    func validationFields(guid: String, token: String, fields: [XML], accounts: XML) -> [XML] {
-        fields + [accounts]
-    }
-
     func packageName() -> String { Bundle.main.bundleIdentifier ?? "" }
 
-    func startFields(device: XML, package: [XML], version: [XML]) -> [XML] {
-        [device] + version + package
-    }
-
-    func rotationAccount(_ account: MSALNativeAuthMFAAccountRecord, proof: XML, registration: XML) -> [XML] {
-        [registration, proof]
-    }
-
-    func completionFields(accounts: XML, device: [XML]) -> [XML] { device + [accounts] }
-
-    func decisionFields(
-        _ decision: MSALNativeAuthSASDecision, challenge: MSALNativeAuthSASAuthenticationResult, account: MSALNativeAuthMFAAccountRecord,
-        evidence: MSALNativeAuthMFAAppLockEvidence, token: String
-    ) throws -> [XML] {
-        let used = try appLockUsage(evidence, challenge: challenge, approving: decision.approving)
-        var fields = PhoneApp.decisionContext(guid: challenge.guid, token: token)
+    func decisionPayload(_ decision: MSALNativeAuthSASDecision) -> [XML] {
+        let fields = decision.fields(authenticate: true)
         switch decision {
         case .number:
-            fields.append(XML(name: "pin", attributes: ["stored": "no"]))
-            fields += decision.fields(authenticate: true)
+            return [XML(name: "pin", attributes: ["stored": "no"])] + fields
         case .result:
-            fields += decision.fields(authenticate: true)
-            fields.append(XML(name: "newDeviceToken", attributes: ["notificationType": "apns"]))
+            return fields + [XML(name: "newDeviceToken", attributes: ["notificationType": "apns"])]
         }
-        return fields + PhoneApp.appLockFields(used: used)
     }
 }

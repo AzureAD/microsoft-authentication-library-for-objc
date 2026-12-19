@@ -75,7 +75,7 @@ internal class MSALNativeAuthSASPhoneAppRequest: MSALNativeAuthMFASASRequest {
 
         try super.init(
             endpoint: endpoint,
-            envelope: Self.makeEnvelope(for: request, requestId: requestId, format: format),
+            envelope: Self.makeEnvelope(for: request, requestId: requestId),
             headers: requestHeaders,
             route: format.phoneAppRoute,
             correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
@@ -88,14 +88,18 @@ internal class MSALNativeAuthSASPhoneAppRequest: MSALNativeAuthMFASASRequest {
         return try response.phoneAppResponse(for: operation, requestId: requestId, format: format)
     }
 
-    private static func makeEnvelope(for request: XML, requestId: String, format: any MSALNativeAuthSASRequestFormat) -> XML {
-        var attributes = format.requestAttributes
-        attributes[requestIdKey] = requestId
-        attributes["async"] = "0"
-        attributes["response-url"] = ""
+    private static func makeEnvelope(for request: XML, requestId: String) -> XML {
+        let header = XML(name: "header", children: [
+            XML(name: "source", children: [
+                XML(name: "component", attributes: ["type": "pfsvc", "role": "master"], children: [
+                    XML(name: "host", attributes: ["ip": "", "hostname": "", "serverId": ""])
+                ])
+            ])
+        ])
+        let attributes = [requestIdKey: requestId, "language": "en", "async": "0", "response-url": ""]
         return XML(
             name: MSALNativeAuthSASPhoneAppOperation.envelopeName, attributes: ["version": protocolVersion],
-            children: [format.phoneAppHeader, XML(name: "request", attributes: attributes, children: [request])]
+            children: [header, XML(name: "request", attributes: attributes, children: [request])]
         )
     }
 
