@@ -38,8 +38,6 @@ internal struct MSALNativeAuthSASLegacyRequestFormat: MSALNativeAuthSASRequestFo
         try activationRoute.url(url.absoluteString)
     }
 
-    func activationHeaders(action: String) -> [String: String] { ["SOAPAction": action] }
-
     func packageName() -> String { Bundle.main.bundleIdentifier ?? "" }
 
     func decisionPayload(_ decision: MSALNativeAuthSASDecision) -> [XML] {

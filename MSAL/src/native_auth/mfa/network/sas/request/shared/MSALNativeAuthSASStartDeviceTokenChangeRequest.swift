@@ -32,7 +32,6 @@ internal final class MSALNativeAuthSASStartDeviceTokenChangeRequest: MSALNativeA
         account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL,
         format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
-        try format.validateRotation(account: account, token: token, environment: environment)
         let package = [
             XML(name: "appPackageName", text: try format.packageName()),
             XML(name: "notificationType", text: environment == .sandbox ? "APNS_SANDBOX" : "APNS2")

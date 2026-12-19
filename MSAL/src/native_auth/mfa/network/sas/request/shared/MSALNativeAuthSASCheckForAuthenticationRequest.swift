@@ -32,7 +32,6 @@ internal final class MSALNativeAuthSASCheckForAuthenticationRequest: MSALNativeA
         account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL,
         format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
-        try format.validateDiscovery(account)
         try super.init(operation: .checkForAuthentication, endpoint: endpoint, fields: [
             XML(name: "dosPreventer", text: account.dosPreventer),
             XML(name: "deviceToken", text: account.activatedToken, attributes: ["notificationType": "apns"]),

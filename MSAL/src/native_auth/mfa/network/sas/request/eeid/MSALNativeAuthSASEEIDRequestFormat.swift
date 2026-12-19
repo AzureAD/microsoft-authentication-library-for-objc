@@ -33,30 +33,11 @@ internal struct MSALNativeAuthSASEEIDRequestFormat: MSALNativeAuthSASRequestForm
     let responses = MSALNativeAuthSASEEIDResponse()
     let clientId: UUID
     let appLockEnabled: Bool
-    private static let maximumRoutingBytes = 4096
     var activationRoute: any MSALNativeAuthMFASASRoute { Route.activation }
     var phoneAppRoute: any MSALNativeAuthMFASASRoute { Route.phoneApp }
 
-    func activationBinding(token: String) throws -> [XML] {
-        _ = try MSALNativeAuthMFADeviceToken.environment(of: token)
-        return [XML(name: "BundleId", text: try packageName())]
-    }
-
-    func routingHeaders(_ headers: [String: String]) throws -> [String: String] {
-        let headers = headers.filter { !$0.value.isEmpty }
-        guard headers.values.allSatisfy({ $0.utf8.count <= Self.maximumRoutingBytes && $0.utf8.allSatisfy { (33...126).contains($0) } }) else {
-            throw Failure.invalidResponse
-        }
-        return headers
-    }
-
-    func validateDevice(guid: String, token: String) throws {
-        guard UUID(uuidString: guid) != nil else { throw Failure.unexpectedNotification }
-        _ = try MSALNativeAuthMFADeviceToken.environment(of: token)
-    }
-
-    func validateDiscovery(_ account: MSALNativeAuthMFAAccountRecord) throws {
-        guard !account.dosPreventer.isEmpty else { throw Failure.invalidResponse }
+    func activationBinding() throws -> [XML] {
+        [XML(name: "BundleId", text: try packageName())]
     }
 
     var rotationBinding: [XML] {
@@ -67,14 +48,6 @@ internal struct MSALNativeAuthSASEEIDRequestFormat: MSALNativeAuthSASRequestForm
         guard let identifier = Bundle.main.bundleIdentifier,
               !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.invalidActivationInput }
         return identifier
-    }
-
-    func validateRotation(account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment?) throws {
-        let replacement = try MSALNativeAuthMFADeviceToken.environment(of: token)
-        guard environment == nil || environment == replacement,
-              try MSALNativeAuthMFADeviceToken.environment(of: account.activatedToken) == replacement else {
-            throw Failure.invalidDeviceToken
-        }
     }
 
     func decisionPayload(_ decision: MSALNativeAuthSASDecision) -> [XML] {

@@ -35,7 +35,7 @@ internal final class MSALNativeAuthSASActivateRequest: MSALNativeAuthSASActivati
         try super.init(operation: .activateNew, endpoint: endpoint, fields: [
             XML(name: "activationParams", children: [
                 XML(name: "ActivationCode", text: code)
-            ] + format.activationBinding(token: token) + [
+            ] + format.activationBinding() + [
                 XML(name: "DeviceToken", text: token),
                 XML(name: "DeviceName", text: deviceName),
                 XML(name: "OathCounter", text: MSALNativeAuthSASDeviceMetadata.counter),

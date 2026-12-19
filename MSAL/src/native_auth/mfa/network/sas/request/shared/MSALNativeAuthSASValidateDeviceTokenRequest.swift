@@ -32,7 +32,6 @@ internal final class MSALNativeAuthSASValidateDeviceTokenRequest: MSALNativeAuth
         guid: String, token: String, endpoint: URL,
         format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
-        try format.validateDevice(guid: guid, token: token)
         let fields = [
             Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: true),
             XML(name: "validationResult", text: "yes"),

@@ -20,6 +20,7 @@ sequenceDiagram
         SAS-->>SDK: Endpoint map
     end
     SDK->>SDK: Select validated destination and capture live attempt
+    Note over SDK,SAS: Both clients use the replacement token's APNs environment
     SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request
     SAS-->>SDK: Success
     Note over App,SDK: Caller stays pending with no local validation deadline
@@ -35,7 +36,7 @@ sequenceDiagram
     SDK-->>App: updatePushRegistration succeeds
 ```
 
-Validation can also finish before the start request returns. The manager retains that early result and consumes it after the start succeeds.
+Completion uses the account and token captured at Start, even if a newer APNs observation arrives. Validation can also finish before the start request returns. The manager retains that early result and consumes it after the start succeeds.
 
 ## Validation-push correlation
 

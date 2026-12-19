@@ -70,7 +70,10 @@ internal class MSALNativeAuthSASPhoneAppRequest: MSALNativeAuthMFASASRequest {
         let requestId = UUID().uuidString.lowercased()
         self.requestId = requestId
         let request = XML(name: operation.xmlTags.request, children: fields)
-        var requestHeaders = try format.routingHeaders(headers)
+        var requestHeaders = headers.filter { !$0.value.isEmpty }
+        guard requestHeaders.values.allSatisfy({ $0.rangeOfCharacter(from: .controlCharacters) == nil }) else {
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
+        }
         requestHeaders[Self.phoneAppActionHeader] = operation.rawValue
 
         try super.init(

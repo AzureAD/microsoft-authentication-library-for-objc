@@ -450,6 +450,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         session.state.withValue {
             $0.respondToRequest = { request in
                 if request.url?.absoluteString == EEIDFixture.mac {
+                    XCTAssertNil(request.value(forHTTPHeaderField: "SOAPAction"))
                     let root = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
                     let validation = try root.child("request").child("phoneAppValidateDeviceTokenRequest")
                     XCTAssertEqual(validation.children.map(\.name), ["phoneAppContext", "validationResult", "accounts"])
@@ -460,6 +461,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                 XCTAssertEqual(request.url?.absoluteString, EEIDFixture.activation)
                 let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
                 let method = try XCTUnwrap(xml.child("Body").children.first)
+                XCTAssertEqual(request.value(forHTTPHeaderField: "SOAPAction"), "http://www.phonefactor.com/PfPaWs/" + method.name)
                 let fields: String
                 if method.name == "ActivateNew" {
                     XCTAssertEqual(try method.child("activationParams").value("BundleId"), Bundle.main.bundleIdentifier)
@@ -494,6 +496,65 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(saved.endpoint.absoluteString, EEIDFixture.mac)
         XCTAssertEqual(saved.name, "Display")
         XCTAssertEqual(session.state.snapshot.requests.count, 3)
+    }
+
+    func testPhoneAppRoutingHeaders_shouldRejectControlsButPreserveOpaqueValuesForBothClients() async throws {
+        let session = MSALNativeAuthMFAURLSessionMock()
+        let clients: [(any MSALNativeAuthSASClient, URL)] = [
+            (MSALNativeAuthSASLegacyClient(mockSession: session), try XCTUnwrap(endpoint)),
+            (eeidClient(session), try XCTUnwrap(URL(string: EEIDFixture.mac)))
+        ]
+        let previousLimit = 4_096
+        let hint = "region A " + String(repeating: "x", count: previousLimit)
+        let replacement = "apns2-11"
+        session.state.withValue {
+            $0.respondToRequest = { request in
+                try EEIDFixture.response(request, fields: "<deviceTokenChangeResult>1</deviceTokenChangeResult>")
+            }
+        }
+
+        for (client, url) in clients {
+            var account = try XCTUnwrap(self.account)
+            account.endpoint = url
+            account.routingHint = hint
+
+            try await client.startDeviceTokenChange(account: account, token: replacement, environment: .production, endpoint: url)
+
+            let request = try XCTUnwrap(session.state.snapshot.requests.last)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-routing-hint"), hint)
+            XCTAssertNil(request.value(forHTTPHeaderField: "x-ms-client-tenant-country-code"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "x-ms-client-replication-scope"))
+
+            let sent = session.state.snapshot.requests.count
+            account.routingHint = "region\r\nother"
+            let error = await captureMFAOperationError { [account] in
+                try await client.startDeviceTokenChange(account: account, token: replacement, environment: .production, endpoint: url)
+            }
+            XCTAssertEqual(error as? Failure, .invalidResponse)
+            XCTAssertEqual(session.state.snapshot.requests.count, sent)
+        }
+    }
+
+    func testEEIDRotation_whenEnvironmentChanges_shouldSendReplacementEnvironment() async throws {
+        let session = MSALNativeAuthMFAURLSessionMock()
+        let client: any MSALNativeAuthSASClient = eeidClient(session)
+        let account = try XCTUnwrap(self.account)
+        let endpoint = try XCTUnwrap(URL(string: EEIDFixture.mac))
+        let sandboxToken = "sb-apns2-11"
+
+        session.state.withValue {
+            $0.respondToRequest = { request in
+                try EEIDFixture.response(request, fields: "<deviceTokenChangeResult>1</deviceTokenChangeResult>")
+            }
+        }
+
+        try await client.startDeviceTokenChange(account: account, token: sandboxToken, environment: .sandbox, endpoint: endpoint)
+
+        let request = try XCTUnwrap(session.state.snapshot.requests.first)
+        let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
+        let fields = try xml.child("request").child("phoneAppStartDeviceTokenChangeV2Request")
+        XCTAssertEqual(try fields.value("newDeviceToken"), sandboxToken)
+        XCTAssertEqual(try fields.value("notificationType"), "APNS_SANDBOX")
     }
 
     func testEEIDRotationUsesEnrolledClientAndRequiresMatchingAccountSuccess() async throws {

@@ -32,7 +32,6 @@ internal final class MSALNativeAuthSASCompleteDeviceTokenChangeRequest: MSALNati
         account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL,
         format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
-        try format.validateRotation(account: account, token: token, environment: nil)
         let proof = try MSALNativeAuthSASOath.getValidationCode(secret: account.secret, counter: counter)
         let fields = [
             XML(name: "azureObjectId", text: account.objectId),

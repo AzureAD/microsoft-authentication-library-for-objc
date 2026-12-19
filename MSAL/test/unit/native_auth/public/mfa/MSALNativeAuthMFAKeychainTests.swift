@@ -117,6 +117,18 @@ final class MSALNativeAuthMFAKeychainTests: XCTestCase {
         XCTAssertEqual(services[1], services[3])
     }
 
+    func testEEIDLoad_preservesTokensWithoutInterpretingTheirFormat() throws {
+        let spy = KeychainSpy()
+        let keychain = MSALNativeAuthMFAKeychain(operations: spy.operations, eeidClientId: UUID())
+        let original = MSALNativeAuthMFAStoredState(accounts: [], activatedToken: "token-2", previousToken: "token-1")
+        try keychain.save(original)
+
+        let restored = try keychain.load()
+
+        XCTAssertEqual(restored.activatedToken, original.activatedToken)
+        XCTAssertEqual(restored.previousToken, original.previousToken)
+    }
+
     func testLoadUpdateAndAddUseExpectedQueryAttributes() throws {
         let spy = KeychainSpy()
         let keychain = MSALNativeAuthMFAKeychain(operations: spy.operations)

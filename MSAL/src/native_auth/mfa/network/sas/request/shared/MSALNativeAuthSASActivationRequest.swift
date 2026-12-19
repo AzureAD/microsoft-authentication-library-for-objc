@@ -36,6 +36,7 @@ internal enum MSALNativeAuthSASActivationOperation: String {
 
 internal class MSALNativeAuthSASActivationRequest: MSALNativeAuthMFASASRequest {
     private static let namespace = "http://www.phonefactor.com/PfPaWs"
+    private static let soapActionHeader = "SOAPAction"
     static let activationService = "PfPaWs.asmx"
 
     private let format: any MSALNativeAuthSASResponseHandling
@@ -62,7 +63,7 @@ internal class MSALNativeAuthSASActivationRequest: MSALNativeAuthMFASASRequest {
         try super.init(
             endpoint: endpoint,
             envelope: envelope,
-            headers: format.activationHeaders(action: Self.namespace + "/" + operation.rawValue),
+            headers: [Self.soapActionHeader: Self.namespace + "/" + operation.rawValue],
             route: format.activationRoute,
             correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
             makeSessionManager: makeSessionManager

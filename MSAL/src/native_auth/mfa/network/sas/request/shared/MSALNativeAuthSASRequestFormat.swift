@@ -65,14 +65,9 @@ internal protocol MSALNativeAuthSASRequestFormat: Sendable {
     var activationRoute: any MSALNativeAuthMFASASRoute { get }
     var phoneAppRoute: any MSALNativeAuthMFASASRoute { get }
     func activationBase(_ url: URL) throws -> URL
-    func activationHeaders(action: String) -> [String: String]
-    func activationBinding(token: String) throws -> [XML]
+    func activationBinding() throws -> [XML]
     var rotationBinding: [XML] { get }
-    func routingHeaders(_ headers: [String: String]) throws -> [String: String]
-    func validateDevice(guid: String, token: String) throws
-    func validateDiscovery(_ account: MSALNativeAuthMFAAccountRecord) throws
     func packageName() throws -> String
-    func validateRotation(account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment?) throws
     func decisionPayload(_ decision: MSALNativeAuthSASDecision) -> [XML]
 }
 
@@ -100,11 +95,6 @@ internal extension MSALNativeAuthSASRequestFormat {
     }
 
     func activationBase(_ url: URL) throws -> URL { url }
-    func activationHeaders(action: String) -> [String: String] { [:] }
-    func activationBinding(token: String) throws -> [XML] { [] }
+    func activationBinding() throws -> [XML] { [] }
     var rotationBinding: [XML] { [] }
-    func validateDevice(guid: String, token: String) throws {}
-    func routingHeaders(_ headers: [String: String]) throws -> [String: String] { headers }
-    func validateDiscovery(_ account: MSALNativeAuthMFAAccountRecord) throws {}
-    func validateRotation(account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment?) throws {}
 }
