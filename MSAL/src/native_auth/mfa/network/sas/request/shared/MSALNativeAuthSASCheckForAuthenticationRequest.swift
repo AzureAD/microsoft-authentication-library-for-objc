@@ -27,11 +27,16 @@
 
 import Foundation
 
-internal enum MSALNativeAuthSASLegacyDeviceMetadata {
-    private static let counterInterval: TimeInterval = 30
-    private static let fallbackVersion = "0"
-
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? fallbackVersion
-    static var counter: String { String(UInt64(Date().timeIntervalSince1970 / counterInterval)) }
-    static var osVersion: String { ProcessInfo.processInfo.operatingSystemVersionString }
+internal final class MSALNativeAuthSASCheckForAuthenticationRequest: MSALNativeAuthSASPhoneAppRequest {
+    init(
+        account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL,
+        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
+    ) throws {
+        try format.validateDiscovery(account)
+        try super.init(operation: .checkForAuthentication, endpoint: endpoint, fields: [
+            XML(name: "dosPreventer", text: account.dosPreventer),
+            XML(name: "deviceToken", text: account.activatedToken, attributes: ["notificationType": "apns"]),
+            XML(name: "previousDeviceToken", text: previousToken ?? "")
+        ] + Self.versionFields, headers: Self.routingHeaders(account), format: format, makeSessionManager: makeSessionManager)
+    }
 }

@@ -2,7 +2,7 @@
 
 The host passes Apple's unmodified `userInfo` to `handlePushNotification(payload:isolation:)`, normally omitting the defaulted `isolation` argument. The parser validates the callback URL against the selected service's endpoint rules on the caller's actor, before the manager processes the notification. Never log the payload.
 
-The SDK participant includes the concrete legacy SAS client. Parsing and enhanced projection are local SDK operations; arrows to SAS show exact wire-operation names. Keychain storage is implemented, while concrete EEID support is outside this layer. These sequences describe manager orchestration, not live-service or APNs delivery guarantees.
+The SDK participant includes the selected Legacy or EEID SAS client. Parsing and enhanced projection are local SDK operations; arrows to SAS show exact wire-operation names. These sequences describe manager orchestration, not live-service or APNs delivery guarantees.
 
 ```mermaid
 sequenceDiagram
@@ -42,6 +42,8 @@ sequenceDiagram
     end
 ```
 
+For both Legacy and EEID, `userObjectId` is optional on validation pushes. When supplied, it must match the pending account's object ID or its SHA-256 hash for enrollment or token rotation.
+
 Malformed recognized payloads, failed state reads and invalid callback context throw rather than following a success arrow. An unrelated notification still passes cancellation/storage checks. A validation failure settles an active waiter with a failure; it is not an authentication session. Completed or mismatched callbacks are rejected, not treated as the in-flight duplicate case shown above. A confirmed account-token save is best-effort: failure logs a sanitized warning and retains the update in memory, without failing the callback solely for that write. Global-token publication belongs to the initiating update loop.
 
 See [enrollment](enrollment.md) for the activation-response boundary and grace period, and [token updates](token-update.md) for delayed completion after cancellation. Those initiating calls and the callback can resume independently; no completion order is promised.
@@ -63,10 +65,10 @@ sequenceDiagram
     else No cached session
         SDK->>SDK: Require current observation or global activated fallback
         opt Enhanced fields present
-            SDK->>SDK: Project enhanced fields locally into a bound challenge when supported
+            SDK->>SDK: Validate policy and bind the account
         end
         alt Complete supported projection
-            Note over SDK,SAS: No initial details request
+            Note over SDK,SAS: Use the snapshot locally, SAS still validates the decision
         else Incomplete, unmatched or absent fields
             SDK->>SAS: PhoneAppAuthentication
             SAS-->>SDK: Validated challenge details
@@ -83,7 +85,7 @@ sequenceDiagram
 
 Pushes for an active session already issued by push or [polling](pending-notifications.md) return `[]`. Overlapping requests can both fetch details, but only the first to issue the session returns it. Expired, completed or submitting sessions still produce `isInvalidChallenge` rather than an empty success.
 
-Unsupported policy and binding failures throw; they do not trigger a weaker fallback. Enhanced projection is an opt-in SAS contract whose default returns no projection. The concrete legacy client supports complete Authenticator-shaped enhanced pushes, validates their endpoint and account binding, and leaves device-based pushes disabled. Incomplete or unmatched fields fall back to `PhoneAppAuthentication`. A concurrent response cannot replace an issued context with conflicting identity or policy. Known expiration is checked at issuance and reuse without inventing a deadline or extending it on duplicate delivery.
+Both clients can skip `PhoneAppAuthentication` for a [complete enhanced push](README.md#enhanced-authentication-pushes). Legacy leaves device-based pushes disabled. Both clients support ordinary approval and number matching. Partial or malformed entropy values fail rather than falling back to ordinary approval. Incomplete metadata or an unmatched registration triggers a fetch using the server's policy, including App Lock. Unsupported policy or conflicting tenant identity fails. Known expiration is checked at issuance and reuse without extending it on duplicate delivery.
 
 The handler never presents UI or submits approval/denial. Delivery or tapping a notification is not consent. The host interprets explicit actions and invokes [`respond(authSession:action:)`](decision.md) separately with the original session object. Forwarding/awaiting this call does not extend iOS background execution or system callback deadlines. Active sessions are not persisted.
 
@@ -91,5 +93,5 @@ The handler never presents UI or submits approval/denial. Delivery or tapping a 
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `handlePushNotification`, `processNotification`, `fetchAuthSession`, `completeValidation`.
 - [Shared APNs payload parser](../notification/MSALNativeAuthMFANotification.swift).
-- [SAS endpoint and challenge operations](../network/sas/client/MSALNativeAuthSASClient.swift).
-- [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): `testHandlePushNotification`, `testEnhancedPush`, and validation-correlation cases.
+- [SAS endpoint and challenge operations](../network/sas/client/shared/MSALNativeAuthSASClient.swift).
+- [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): `testHandlePushNotification`, `testLegacyEnhancedPush`, `testEEIDEnhancedPush`, `testEnhancedPush`, and validation-correlation cases.

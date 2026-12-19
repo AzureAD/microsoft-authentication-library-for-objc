@@ -27,19 +27,18 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyAuthenticationChallengeRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
+internal final class MSALNativeAuthSASDecisionRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
-        makeSessionManager: SessionFactory
+        challenge: MSALNativeAuthSASAuthenticationResult, token: String, account: MSALNativeAuthMFAAccountRecord,
+        decision: MSALNativeAuthSASDecision, evidence: MSALNativeAuthMFAAppLockEvidence, endpoint: URL,
+        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
-        let proof: String
-        if let account, let counter {
-            proof = try MSALNativeAuthSASOath.getValidationCode(secret: account.secret, counter: counter)
-        } else {
-            proof = ""
-        }
-        try super.init(operation: .authentication, endpoint: endpoint, fields: [
-            Self.phoneAppContext(guid: guid, token: token, proof: proof, needsDos: true)
-        ], headers: account.map(Self.routingHeaders) ?? [:], makeSessionManager: makeSessionManager)
+        let fields = try format.decisionFields(
+            decision, challenge: challenge, account: account, evidence: evidence, token: token
+        )
+        try super.init(
+            operation: decision.operation, endpoint: endpoint, fields: fields,
+            headers: Self.routingHeaders(account), format: format, makeSessionManager: makeSessionManager
+        )
     }
 }

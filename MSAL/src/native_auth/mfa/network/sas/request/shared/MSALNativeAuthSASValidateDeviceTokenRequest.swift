@@ -27,16 +27,21 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyAuthenticationResultRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
+internal final class MSALNativeAuthSASValidateDeviceTokenRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord, approved: Bool, appLockUsed: Bool?, endpoint: URL,
-        makeSessionManager: SessionFactory
+        guid: String, token: String, endpoint: URL,
+        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: .authenticationResult, endpoint: endpoint, fields: [
-            Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: false),
-            XML(name: "oathCounter", text: MSALNativeAuthSASLegacyDeviceMetadata.counter), XML(name: "completedInteractively", text: "yes"),
-            XML(name: "authenticationResult", text: approved ? "1" : "2"),
-            XML(name: "newDeviceToken", attributes: ["notificationType": "apns"])
-        ] + Self.appLockFields(used: appLockUsed), headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
+        try format.validateDevice(guid: guid, token: token)
+        let fields = [
+            Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: true),
+            XML(name: "validationResult", text: "yes"),
+            XML(name: "accounts")
+        ]
+        try super.init(
+            operation: .validateDeviceToken, endpoint: endpoint,
+            fields: fields,
+            format: format, makeSessionManager: makeSessionManager
+        )
     }
 }

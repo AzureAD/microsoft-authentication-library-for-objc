@@ -47,6 +47,8 @@ struct MSALMfaSampleAccountsView: View
     @ObservedObject private var pushRegistration: MSALMfaSamplePushRegistration
     @State private var path: [MSALMfaSampleRoute] = []
     @State private var deletionCandidate: MSALMfaSampleRegistration?
+    private let client: Binding<MSALMfaSampleAppDelegate.Client>?
+    private let hasEEID: Bool
 
     init(sdk: MSALNativeAuthMFAManager, pushRegistration: MSALMfaSamplePushRegistration)
     {
@@ -58,8 +60,11 @@ struct MSALMfaSampleAccountsView: View
         )
     }
 
-    init(model: MSALMfaSampleModel, pushRegistration: MSALMfaSamplePushRegistration? = nil)
+    init(model: MSALMfaSampleModel, pushRegistration: MSALMfaSamplePushRegistration? = nil,
+         client: Binding<MSALMfaSampleAppDelegate.Client>? = nil, hasEEID: Bool = false)
     {
+        self.client = client
+        self.hasEEID = hasEEID
         _model = StateObject(wrappedValue: model)
         self.pushRegistration = pushRegistration ?? MSALMfaSamplePushRegistration()
     }
@@ -70,6 +75,24 @@ struct MSALMfaSampleAccountsView: View
         {
             VStack(spacing: 0)
             {
+                if let client
+                {
+                    Picker("SAS client", selection: client)
+                    {
+                        Text("Legacy").tag(MSALMfaSampleAppDelegate.Client.legacy)
+                        Text("EEID").tag(MSALMfaSampleAppDelegate.Client.eeid)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal)
+                    .disabled(!hasEEID || !model.canSwitchClient || pushRegistration.isBusy || deletionCandidate != nil || !path.isEmpty)
+                    .accessibilityIdentifier("mfa.sasClient")
+                    if !hasEEID
+                    {
+                        Text("Set MSAL_MFA_EEID_CLIENT_ID to the enrolled app's client ID to enable EEID.")
+                            .font(.footnote)
+                            .padding(.horizontal)
+                    }
+                }
                 Toggle("Require App Lock for approvals", isOn: $model.requiresAppLock)
                     .padding()
                     .disabled(model.isRespondingToChallenge)

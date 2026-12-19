@@ -27,17 +27,33 @@
 
 import Foundation
 
-internal extension MSALNativeAuthMFASASResponse {
-    private static let successDisposition = "success"
+/// Discovery result identifying a pending authentication and the registration to which it belongs.
+///
+/// This is not yet an actionable session. The manager matches registration identity and then retrieves
+/// authoritative challenge details through `authentication`.
+internal struct MSALNativeAuthSASPendingAuthentication: Sendable {
+    /// Challenge identifier supplied by discovery.
+    let guid: String
+    /// Identifier used to locate the corresponding local registration.
+    let registrationId: String
+    /// Grouping value checked against the matched registration.
+    let groupKey: String
+    /// Destination used to retrieve the challenge, subject to client endpoint validation.
+    let endpoint: URL
+    /// Username checked alongside the registration identifier and grouping value.
+    let username: String
+    /// Optional server counter passed to challenge retrieval when supplied by the protocol.
+    let counter: UInt64?
+}
 
-    func phoneAppResponse(for operation: MSALNativeAuthSASLegacyPhoneAppOperation) throws -> MSALNativeAuthMFASASResponse {
-        guard xml.name == MSALNativeAuthSASLegacyPhoneAppOperation.envelopeName else {
+internal extension MSALNativeAuthSASPendingAuthentication {
+    init(xml: MSALNativeAuthMFAXMLElement, registrationId: String, endpoint: URL, username: String) throws {
+        guard let counter = UInt64(try xml.value("oathCounter")) else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
-        let response = try xml.child("response")
-        guard try response.child("status").attributes["disposition"] == Self.successDisposition else {
-            throw MSALNativeAuthMFAError.Reason.serviceFailure(operation: operation.rawValue, code: Self.rejectedCode)
-        }
-        return try MSALNativeAuthMFASASResponse(response.child(operation.xmlTags.response))
+        try self.init(
+            guid: "", registrationId: registrationId, groupKey: xml.optionalValue("groupKey") ?? "",
+            endpoint: endpoint, username: username, counter: counter
+        )
     }
 }

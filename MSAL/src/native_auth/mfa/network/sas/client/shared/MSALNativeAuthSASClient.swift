@@ -38,6 +38,8 @@ import Foundation
 /// rejection may use `enrollmentRejected`; cancellation or transport failure does not establish a safe-to-retry outcome.
 /// Unsupported operations must fail explicitly rather than fabricate success or silently use another SAS protocol.
 internal protocol MSALNativeAuthSASClient: Sendable {
+    func notificationEndpoint(_ value: String) throws -> URL
+
     /// Gates both host verification and protocol support for App Lock.
     var appLockEnabled: Bool { get }
 
@@ -108,13 +110,13 @@ internal protocol MSALNativeAuthSASClient: Sendable {
 
     /// Resolves challenge details for account binding and decision submission.
     /// - Parameters:
-    ///   - guid: Expected challenge identifier; empty lookup is permitted only when supported by the SAS protocol.
+    ///   - guid: Challenge UUID for a push, or an empty string for polling.
     ///   - token: Current encoded APNs token.
-    ///   - account: Expected registration, when known from discovery; may be absent for a push lookup.
-    ///   - counter: Optional server counter from discovery.
+    ///   - account: Registration matched during polling; nil for a push.
+    ///   - counter: Server counter from polling discovery; nil for a push.
     ///   - endpoint: Validated challenge-retrieval destination.
-    ///   - pushFields: Notification fields, empty for polling. Only legacy SAS can use them instead of fetching details.
-    ///   - accounts: Stored registrations available for legacy enhanced-push binding.
+    ///   - pushFields: A complete push can supply the challenge snapshot, never the decision. Empty for polling.
+    ///   - accounts: Stored registrations available for enhanced-push binding.
     /// - Returns: Challenge identity, policy, routing metadata, and opaque context to retain for the decision.
     /// - Throws: Invalid or unsupported lookup data, an invalid response, or an operation error.
     func resolveAuthenticationChallenge(
@@ -154,12 +156,6 @@ internal protocol MSALNativeAuthSASClient: Sendable {
         account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL,
         appLockEvidence: MSALNativeAuthMFAAppLockEvidence
     ) async throws
-
-    /// Retrieves a replication-scope routing map when supported by this SAS protocol.
-    /// - Parameter endpoint: The account's existing destination used for discovery.
-    /// - Returns: A server-provided routing map.
-    /// - Throws: Unsupported discovery, invalid routing data, or an operation error.
-    func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASGetEndpointsResponse
 
     /// Resolves the validated destination for a new operation, using this protocol's discovery/cache policy.
     /// Legacy may contact SAS on a cache miss; resolution does not always send a request.

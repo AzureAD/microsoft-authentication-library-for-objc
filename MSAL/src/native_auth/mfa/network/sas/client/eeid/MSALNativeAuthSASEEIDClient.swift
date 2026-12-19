@@ -26,17 +26,37 @@
 //------------------------------------------------------------------------------
 
 import Foundation
+@_implementationOnly import MSAL_Private
 
-internal final class MSALNativeAuthSASLegacyPinValidationRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
+internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASBaseClient {
+    typealias Route = MSALNativeAuthSASEEIDRoute
+
+    // MARK: - Dependencies
+
+    let format: MSALNativeAuthSASEEIDRequestFormat
+    let makeSessionManager: @Sendable () throws -> MSIDURLSessionManager
+
+    // MARK: - Initialization
+
     init(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord, number: String, appLockUsed: Bool?, endpoint: URL,
-        makeSessionManager: SessionFactory
-    ) throws {
-        try super.init(operation: .pinValidation, endpoint: endpoint, fields: [
-            Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: false),
-            XML(name: "oathCounter", text: MSALNativeAuthSASLegacyDeviceMetadata.counter), XML(name: "completedInteractively", text: "yes"),
-            XML(name: "pin", attributes: ["stored": "no"]),
-            XML(name: "authenticate", text: "yes"), XML(name: "selectedEntropyNumber", text: number)
-        ] + Self.appLockFields(used: appLockUsed), headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
+        clientId: UUID,
+        appLockEnabled: Bool = true,
+        makeSessionManager: @escaping @Sendable () throws -> MSIDURLSessionManager = { try MSALNativeAuthMFARequestConfigurator.makeSessionManager() }
+    ) {
+        format = MSALNativeAuthSASEEIDRequestFormat(clientId: clientId, appLockEnabled: appLockEnabled)
+        self.makeSessionManager = makeSessionManager
     }
+
+    // MARK: - MSALNativeAuthSASClient
+
+    func notificationEndpoint(_ value: String) throws -> URL {
+        try Route.notification(value)
+    }
+
+    func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
+        try Task.checkCancellation()
+        return try Route.phoneApp.url(account.endpoint.absoluteString)
+    }
+
+    func invalidateEndpoints(for _: MSALNativeAuthMFAAccountRecord) {}
 }

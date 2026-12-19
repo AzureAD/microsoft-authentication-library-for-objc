@@ -28,42 +28,36 @@
 import Foundation
 @_implementationOnly import MSAL_Private
 
-internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
-    // MARK: - Dependencies
+internal protocol MSALNativeAuthSASBaseClient: MSALNativeAuthSASClient {
+    associatedtype Format: MSALNativeAuthSASRequestFormat
+    var format: Format { get }
+    var makeSessionManager: @Sendable () throws -> MSIDURLSessionManager { get }
+}
 
-    private let makeSessionManager: @Sendable () throws -> MSIDURLSessionManager
-    private let endpointCache = MSALNativeAuthSASEndpointCache()
-    let appLockEnabled: Bool
+internal extension MSALNativeAuthSASBaseClient {
+    // MARK: - MSALNativeAuthSASClient
 
-    // MARK: - Initialization
-
-    init(
-        appLockEnabled: Bool = true,
-        makeSessionManager: @escaping @Sendable () throws -> MSIDURLSessionManager = { try MSALNativeAuthMFARequestConfigurator.makeSessionManager() }
-    ) {
-        self.appLockEnabled = appLockEnabled
-        self.makeSessionManager = makeSessionManager
-    }
-
-    // MARK: - Enrollment
+    var appLockEnabled: Bool { format.appLockEnabled }
 
     func activate(code: String, endpoint: URL, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
-        let request = try MSALNativeAuthSASLegacyActivateRequest(
+        let request = try MSALNativeAuthSASActivateRequest(
             code: code,
             token: token,
             deviceName: deviceName,
             endpoint: endpoint,
+            format: format,
             makeSessionManager: makeSessionManager
         )
 
         let response = try await request.sendSASRequest()
-        return try MSALNativeAuthSASActivationResult(xml: response.xml)
+        return try format.responses.activationResult(response)
     }
 
     func confirmActivation(code: String, endpoint: URL) async throws -> String {
-        let request = try MSALNativeAuthSASLegacyConfirmActivationRequest(
+        let request = try MSALNativeAuthSASConfirmActivationRequest(
             code: code,
             endpoint: endpoint,
+            format: format,
             makeSessionManager: makeSessionManager
         )
 
@@ -72,27 +66,27 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
     }
 
     func validateDeviceToken(guid: String, token: String, endpoint: URL) async throws -> MSALNativeAuthSASValidationResult {
-        let request = try MSALNativeAuthSASLegacyValidateDeviceTokenRequest(
+        let request = try MSALNativeAuthSASValidateDeviceTokenRequest(
             guid: guid,
             token: token,
             endpoint: endpoint,
+            format: format,
             makeSessionManager: makeSessionManager
         )
 
         let response = try await request.sendSASRequest()
-        return try MSALNativeAuthSASValidationResult(xml: response.xml)
+        return try format.responses.validationResult(response)
     }
-
-    // MARK: - Device token rotation
 
     func startDeviceTokenChange(
         account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL
     ) async throws {
-        let request = try MSALNativeAuthSASLegacyStartDeviceTokenChangeRequest(
+        let request = try MSALNativeAuthSASStartDeviceTokenChangeRequest(
             account: account,
             token: token,
             environment: environment,
             endpoint: endpoint,
+            format: format,
             makeSessionManager: makeSessionManager
         )
 
@@ -103,84 +97,67 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
     func completeDeviceTokenChange(
         account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL
     ) async throws {
-        let request = try MSALNativeAuthSASLegacyCompleteDeviceTokenChangeRequest(
+        let request = try MSALNativeAuthSASCompleteDeviceTokenChangeRequest(
             account: account,
             token: token,
             counter: counter,
             endpoint: endpoint,
+            format: format,
             makeSessionManager: makeSessionManager
         )
 
         let response = try await request.sendSASRequest()
-        try response.validateTokenChangeCompletion(registrationId: account.phoneAppDetailId)
+        try response.validateTokenChangeCompletion(registrationId: account.phoneAppDetailId, format: format.responses)
     }
-
-    // MARK: - Authentication challenge discovery
 
     func checkForAuthentication(
         account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL
     ) async throws -> MSALNativeAuthSASPendingAuthentication? {
-        let request = try MSALNativeAuthSASLegacyCheckForAuthenticationRequest(
+        let request = try MSALNativeAuthSASCheckForAuthenticationRequest(
             account: account,
             previousToken: previousToken,
             endpoint: endpoint,
+            format: format,
             makeSessionManager: makeSessionManager
         )
 
         let response = try await request.sendSASRequest()
-        return try MSALNativeAuthSASPendingAuthentication(response: response)
+        return try format.responses.pendingAuthentication(response)
     }
 
     func resolveAuthenticationChallenge(
         guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
         pushFields: [String: String] = [:], accounts: [MSALNativeAuthMFAAccountRecord] = []
     ) async throws -> MSALNativeAuthSASAuthenticationResult {
-        if !pushFields.isEmpty, let challenge = try authenticationChallenge(
-            from: pushFields, guid: guid, accounts: accounts, endpoint: endpoint
-        ) {
+        _ = try MSALNativeAuthMFADeviceToken.environment(of: token)
+        let polling = account != nil && counter != nil && guid.isEmpty
+        let push = account == nil && counter == nil && UUID(uuidString: guid) != nil
+        guard polling || push else { throw MSALNativeAuthMFAError.Reason.invalidSession }
+
+        if push, !pushFields.isEmpty,
+           let challenge = try authenticationChallenge(from: pushFields, guid: guid, accounts: accounts, endpoint: endpoint) {
             return challenge
         }
 
-        let request = try MSALNativeAuthSASLegacyAuthenticationChallengeRequest(
-            guid: guid,
-            token: token,
-            account: account,
-            counter: counter,
-            endpoint: endpoint,
-            makeSessionManager: makeSessionManager
-        )
-
-        let response = try await request.sendSASRequest()
-        let challenge = try MSALNativeAuthSASAuthenticationResult(xml: response.xml, expectedGuid: guid)
+        let response = try await fetchChallenge(guid: guid, token: token, account: account, counter: counter, endpoint: endpoint)
+        let challenge = try format.responses.fetchedChallenge(response, guid: guid, account: account)
         guard appLockEnabled || !challenge.requiresAppLock else { throw MSALNativeAuthMFAError.Reason.unsupportedPolicy }
         return challenge
     }
-
-    func authenticationChallenge(
-        from fields: [String: String], guid: String,
-        accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
-    ) throws -> MSALNativeAuthSASAuthenticationResult? {
-        _ = try MSALNativeAuthSASEndpointValidator.phoneApp(endpoint.absoluteString)
-        guard let enhanced = try MSALNativeAuthMFANotification.enhancedChallenge(
-            from: fields, guid: guid, accounts: accounts, allowsAppLock: appLockEnabled
-        ) else { return nil }
-        return MSALNativeAuthSASAuthenticationResult(enhanced: enhanced, guid: guid)
-    }
-
-    // MARK: - Authentication decisions
 
     func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
         account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL,
         appLockEvidence: MSALNativeAuthMFAAppLockEvidence = .notUsed
     ) async throws -> MSALNativeAuthMFADecision {
-        let request = try MSALNativeAuthSASLegacyPinValidationRequest(
-            guid: challenge.guid,
+        let request = try MSALNativeAuthSASDecisionRequest(
+            challenge: challenge,
             token: token,
             account: account,
-            number: number,
-            appLockUsed: appLockUsage(appLockEvidence, challenge: challenge, approving: true),
+            decision: .number(number),
+            evidence: appLockEvidence,
             endpoint: endpoint,
+            format: format,
             makeSessionManager: makeSessionManager
         )
 
@@ -193,13 +170,14 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL,
         appLockEvidence: MSALNativeAuthMFAAppLockEvidence = .notUsed
     ) async throws {
-        let request = try MSALNativeAuthSASLegacyAuthenticationResultRequest(
-            guid: challenge.guid,
+        let request = try MSALNativeAuthSASDecisionRequest(
+            challenge: challenge,
             token: token,
             account: account,
-            approved: approved,
-            appLockUsed: appLockUsage(appLockEvidence, challenge: challenge, approving: approved),
+            decision: .result(approved: approved),
+            evidence: appLockEvidence,
             endpoint: endpoint,
+            format: format,
             makeSessionManager: makeSessionManager
         )
 
@@ -207,48 +185,33 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         try response.validateAuthenticationResult()
     }
 
-    private func appLockUsage(
-        _ evidence: MSALNativeAuthMFAAppLockEvidence,
-        challenge: MSALNativeAuthSASAuthenticationResult,
-        approving: Bool
-    ) throws -> Bool? {
-        let used = try evidence.validatedUsage(for: challenge, approving: approving)
-        guard appLockEnabled || (!challenge.requiresAppLock && !used) else {
-            throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
-        }
-        return appLockEnabled ? used : nil
+    // MARK: - Shared helpers
+
+    func authenticationChallenge(
+        from fields: [String: String], guid: String, accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
+    ) throws -> MSALNativeAuthSASAuthenticationResult? {
+        _ = try format.phoneAppRoute.url(endpoint.absoluteString)
+        guard let enhanced = try MSALNativeAuthMFANotification.enhancedChallenge(
+            from: fields, guid: guid, accounts: accounts,
+            allowsDeviceBasedPush: format.responses.allowsDeviceBasedPush,
+            allowsAppLock: appLockEnabled
+        ) else { return nil }
+        return MSALNativeAuthSASAuthenticationResult(enhanced: enhanced, guid: guid)
     }
 
-    // MARK: - Endpoint resolution
-
-    func getEndpoints(endpoint: URL) async throws -> MSALNativeAuthSASGetEndpointsResponse {
-        let request = try MSALNativeAuthSASLegacyGetEndpointsRequest(
+    func fetchChallenge(
+        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL
+    ) async throws -> MSALNativeAuthMFASASResponse {
+        let request = try MSALNativeAuthSASAuthenticationChallengeRequest(
+            guid: guid,
+            token: token,
+            account: account,
+            counter: counter,
             endpoint: endpoint,
+            format: format,
             makeSessionManager: makeSessionManager
         )
 
-        let response = try await request.sendSASRequest()
-        return try MSALNativeAuthSASGetEndpointsResponse(xml: response.xml)
-    }
-
-    func resolveEndpoint(for account: MSALNativeAuthMFAAccountRecord) async throws -> URL {
-        let key = account.endpoint.absoluteString
-        let snapshot = endpointCache.snapshot(for: key)
-        if let endpoints = snapshot.endpoints {
-            return try endpoint(for: account.replicationScope, in: endpoints)
-        }
-        guard !account.replicationScope.isEmpty else { return account.endpoint }
-        let endpoints = try await getEndpoints(endpoint: account.endpoint)
-        let selected = try endpoint(for: account.replicationScope, in: endpoints)
-        endpointCache.store(endpoints, for: key, generation: snapshot.generation)
-        return selected
-    }
-
-    func invalidateEndpoints(for account: MSALNativeAuthMFAAccountRecord) {
-        endpointCache.invalidate(account.endpoint.absoluteString)
-    }
-
-    private func endpoint(for scope: String, in endpoints: MSALNativeAuthSASGetEndpointsResponse) throws -> URL {
-        try MSALNativeAuthSASEndpointValidator.phoneApp(endpoints.urlsByReplicationScope[scope] ?? endpoints.defaultURL)
+        return try await request.sendSASRequest()
     }
 }

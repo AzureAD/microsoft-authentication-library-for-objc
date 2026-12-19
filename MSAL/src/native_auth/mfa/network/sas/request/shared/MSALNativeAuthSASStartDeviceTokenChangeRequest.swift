@@ -27,19 +27,20 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyActivateRequest: MSALNativeAuthSASLegacyActivationRequest {
+internal final class MSALNativeAuthSASStartDeviceTokenChangeRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
-        code: String, token: String, deviceName: String, endpoint: URL,
-        makeSessionManager: SessionFactory
+        account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL,
+        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: .activateNew, endpoint: endpoint, fields: [
-            XML(name: "activationParams", children: [
-                XML(name: "ActivationCode", text: code),
-                XML(name: "DeviceToken", text: token),
-                XML(name: "DeviceName", text: deviceName),
-                XML(name: "OathCounter", text: MSALNativeAuthSASLegacyDeviceMetadata.counter),
-                XML(name: "Version", text: MSALNativeAuthSASLegacyDeviceMetadata.version)
-            ])
-        ], makeSessionManager: makeSessionManager)
+        try format.validateRotation(account: account, token: token, environment: environment)
+        let package = [
+            XML(name: "appPackageName", text: try format.packageName()),
+            XML(name: "notificationType", text: environment == .sandbox ? "APNS_SANDBOX" : "APNS2")
+        ]
+        let fields = format.rotationBinding + [XML(name: "newDeviceToken", text: token)] + Self.versionFields + package
+        try super.init(
+            operation: .startDeviceTokenChange, endpoint: endpoint, fields: fields,
+            headers: Self.routingHeaders(account), format: format, makeSessionManager: makeSessionManager
+        )
     }
 }

@@ -30,14 +30,14 @@ import Foundation
 /// Server-provided SAS destinations indexed by replication scope.
 ///
 /// Values remain strings until the SAS client selects and validates a destination for an operation.
-internal struct MSALNativeAuthSASGetEndpointsResponse: Sendable {
+internal struct MSALNativeAuthSASLegacyGetEndpointsResponse: Sendable {
     /// Default destination supplied by discovery; its use depends on the client's routing rules.
     let defaultURL: String
     /// Mapping from replication-scope identifiers to destination strings.
     let urlsByReplicationScope: [String: String]
 }
 
-internal extension MSALNativeAuthSASGetEndpointsResponse {
+internal extension MSALNativeAuthSASLegacyGetEndpointsResponse {
     init(xml: MSALNativeAuthMFAXMLElement) throws {
         _ = try xml.value("version")
         let defaultURL = try xml.value("defaultUrl")

@@ -62,75 +62,50 @@ internal struct MSALNativeAuthSASAuthenticationResult: Sendable {
     var requiresAppLock: Bool = false
 }
 
-/// Ephemeral proof of host verification for a single approval, never stored with the challenge.
-internal enum MSALNativeAuthMFAAppLockEvidence: Equatable, Sendable {
-    case notUsed
-    case verified(guid: String, registrationId: String)
-
-    func validatedUsage(for challenge: MSALNativeAuthSASAuthenticationResult, approving: Bool) throws -> Bool {
-        switch self {
-        case .notUsed:
-            guard !approving || !challenge.requiresAppLock else {
-                throw MSALNativeAuthMFAError.Reason.appLockVerificationRequired
-            }
-            return false
-        case .verified(let guid, let registrationId):
-            guard approving, guid == challenge.guid, registrationId == challenge.registrationId else {
-                throw MSALNativeAuthMFAError.Reason.invalidSession
-            }
-            return true
-        }
-    }
-}
-
 internal extension MSALNativeAuthSASAuthenticationResult {
-    private typealias Failure = MSALNativeAuthMFAError.Reason
     private static let standardMode = "standard"
     private static let disabled = "no"
     private static let enabled = "yes"
 
-    init(xml: MSALNativeAuthMFAXMLElement, expectedGuid: String) throws {
+    func matches(_ account: MSALNativeAuthMFAAccountRecord) -> Bool {
+        registrationId == account.phoneAppDetailId
+            && MSALNativeAuthMFANotification.matchesIdentifier(tenantId, account.tenantId)
+            && MSALNativeAuthMFANotification.matchesIdentifier(objectId, account.objectId)
+    }
+
+    init(
+        xml: MSALNativeAuthMFAXMLElement, info: MSALNativeAuthMFAXMLElement, expectedGuid: String,
+        replicationScope: String, allowsDeviceBasedPush: Bool
+    ) throws {
+        typealias Notification = MSALNativeAuthMFANotification
         let guid = try xml.value("guid")
         guard let responseID = UUID(uuidString: guid),
               expectedGuid.isEmpty || UUID(uuidString: expectedGuid) == responseID else {
-            throw Failure.invalidResponse
+            throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
 
-        let info = try xml.child("phoneAppInfo")
-        var requiresNumber = !(try info.value("firstEntropyChallenge")).isEmpty
-        let policy = try info.optionalValue("userCredentialPolicy") ?? ""
-        let appLock = try info.optionalValue(MSALNativeAuthMFANotification.appLockKey) ?? Self.disabled
-        var policySupported = try info.attributes["mode"] == Self.standardMode
-            && info.value("returnLocationData") == Self.disabled
-            && info.value("isSilent") == Self.disabled
-            && (appLock == Self.disabled || appLock == Self.enabled)
-        do {
-            let credentialPolicy = try MSALNativeAuthMFACredentialPolicy(encoded: policy)
-            requiresNumber = requiresNumber || credentialPolicy.requiresNumberMatching
-        } catch Failure.unsupportedPolicy {
-            policySupported = false
+        let location = try info.value("returnLocationData")
+        let silent = try info.value("isSilent")
+        let pinChange = try info.optionalValue("pinChangeRequired")
+        let appLock = try info.optionalValue(Notification.appLockKey) ?? Self.disabled
+        guard info.attributes["mode"] == Self.standardMode, location == Self.disabled, silent == Self.disabled,
+              pinChange == nil || pinChange == Self.disabled, appLock == Self.disabled || appLock == Self.enabled else {
+            throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
         }
-
-        try self.init(
-            guid: guid,
-            registrationId: info.value("phoneAppDetailId"),
-            tenantId: info.value("tenantId"),
-            objectId: info.value("azureObjectId"),
-            replicationScope: info.value("replicationScope"),
-            routingHint: info.optionalValue("routingHint") ?? "",
-            countryCode: info.optionalValue("countryCode") ?? "",
-            dosPreventer: xml.value("dosPreventer"),
-            requiresNumberMatching: requiresNumber,
-            policySupported: policySupported,
-            serverContext: nil,
-            accountName: info.optionalValue("phoneAppAccountName"),
-            requiresAppLock: appLock == Self.enabled
+        let first = try info.value(Notification.firstEntropyField)
+        let remaining = try Notification.entropyFields.dropFirst().compactMap { try info.optionalValue($0) }
+        let requiresNumber = try Notification.requiresNumberMatching(
+            entropy: [first] + remaining, policy: info.optionalValue(MSALNativeAuthSASNotification.Key.policy) ?? "",
+            allowsDeviceBasedPush: allowsDeviceBasedPush
         )
 
-        if try info.optionalValue("username") == "",
-           try registrationId.isEmpty || info.optionalValue("groupKey") == "" {
-            throw Failure.expiredAuthenticationChallenge
-        }
+        try self.init(
+            guid: guid, registrationId: info.value("phoneAppDetailId"), tenantId: info.value("tenantId"),
+            objectId: info.value("azureObjectId"), replicationScope: replicationScope,
+            routingHint: info.optionalValue("routingHint") ?? "", countryCode: info.optionalValue("countryCode") ?? "",
+            dosPreventer: xml.value("dosPreventer"), requiresNumberMatching: requiresNumber, policySupported: true,
+            serverContext: nil, accountName: info.optionalValue("phoneAppAccountName"), requiresAppLock: appLock == Self.enabled
+        )
     }
 
     init(enhanced: MSALNativeAuthMFANotification.EnhancedChallenge, guid: String) {
@@ -150,5 +125,26 @@ internal extension MSALNativeAuthSASAuthenticationResult {
             expiresAt: enhanced.expiresAt,
             requiresAppLock: enhanced.requiresAppLock
         )
+    }
+}
+
+/// Ephemeral proof of host verification for a single approval, never stored with the challenge.
+internal enum MSALNativeAuthMFAAppLockEvidence: Equatable, Sendable {
+    case notUsed
+    case verified(guid: String, registrationId: String)
+
+    func validatedUsage(for challenge: MSALNativeAuthSASAuthenticationResult, approving: Bool) throws -> Bool {
+        switch self {
+        case .notUsed:
+            guard !approving || !challenge.requiresAppLock else {
+                throw MSALNativeAuthMFAError.Reason.appLockVerificationRequired
+            }
+            return false
+        case .verified(let guid, let registrationId):
+            guard approving, guid == challenge.guid, registrationId == challenge.registrationId else {
+                throw MSALNativeAuthMFAError.Reason.invalidSession
+            }
+            return true
+        }
     }
 }

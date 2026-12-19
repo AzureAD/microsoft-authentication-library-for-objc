@@ -106,6 +106,17 @@ final class MSALNativeAuthMFAKeychainTests: XCTestCase {
         #endif
     }
 
+    func testEEIDStateIsScopedToClientAndSeparateFromLegacy() throws {
+        let spy = KeychainSpy()
+        let clientId = UUID()
+        for id in [nil, clientId, UUID(), clientId] {
+            _ = try MSALNativeAuthMFAKeychain(operations: spy.operations, eeidClientId: id).load()
+        }
+        let services = try spy.snapshot().copy.map { try XCTUnwrap($0[kSecAttrService as String] as? String) }
+        XCTAssertEqual(Set(services).count, 3)
+        XCTAssertEqual(services[1], services[3])
+    }
+
     func testLoadUpdateAndAddUseExpectedQueryAttributes() throws {
         let spy = KeychainSpy()
         let keychain = MSALNativeAuthMFAKeychain(operations: spy.operations)

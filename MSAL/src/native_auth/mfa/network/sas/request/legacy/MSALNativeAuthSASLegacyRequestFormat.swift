@@ -27,17 +27,28 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyCheckForAuthenticationRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
-    init(
-        account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL,
-        makeSessionManager: SessionFactory
-    ) throws {
-        try super.init(operation: .checkForAuthentication, endpoint: endpoint, fields: [
-            XML(name: "dosPreventer", text: account.dosPreventer),
-            XML(name: "deviceToken", text: account.activatedToken, attributes: ["notificationType": "apns"]),
-            XML(name: "previousDeviceToken", text: previousToken ?? ""),
-            XML(name: "version", text: MSALNativeAuthSASLegacyDeviceMetadata.version),
-            XML(name: "osVersion", text: MSALNativeAuthSASLegacyDeviceMetadata.osVersion)
-        ], headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
+internal struct MSALNativeAuthSASLegacyRequestFormat: MSALNativeAuthSASRequestFormat {
+    let responses = MSALNativeAuthSASLegacyResponse()
+    let appLockEnabled: Bool
+
+    var activationRoute: any MSALNativeAuthMFASASRoute { MSALNativeAuthSASLegacyRoute.activation }
+    var phoneAppRoute: any MSALNativeAuthMFASASRoute { MSALNativeAuthSASLegacyRoute.phoneApp }
+
+    func activationBase(_ url: URL) throws -> URL {
+        try activationRoute.url(url.absoluteString)
+    }
+
+    func activationHeaders(action: String) -> [String: String] { ["SOAPAction": action] }
+
+    func packageName() -> String { Bundle.main.bundleIdentifier ?? "" }
+
+    func decisionPayload(_ decision: MSALNativeAuthSASDecision) -> [XML] {
+        let fields = decision.fields(authenticate: true)
+        switch decision {
+        case .number:
+            return [XML(name: "pin", attributes: ["stored": "no"])] + fields
+        case .result:
+            return fields + [XML(name: "newDeviceToken", attributes: ["notificationType": "apns"])]
+        }
     }
 }

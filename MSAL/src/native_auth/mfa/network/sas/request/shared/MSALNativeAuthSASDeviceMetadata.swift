@@ -27,23 +27,11 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyCompleteDeviceTokenChangeRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
-    init(
-        account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL,
-        makeSessionManager: SessionFactory
-    ) throws {
-        try super.init(operation: .completeDeviceTokenChange, endpoint: endpoint, fields: [
-            XML(name: "newDeviceToken", text: token),
-            XML(name: "version", text: MSALNativeAuthSASLegacyDeviceMetadata.version),
-            XML(name: "osVersion", text: MSALNativeAuthSASLegacyDeviceMetadata.osVersion),
-            XML(name: "accounts", children: [
-                XML(name: "account", children: [
-                    XML(name: "azureObjectId", text: account.objectId),
-                    XML(name: "azureTenantId", text: account.tenantId),
-                    XML(name: "phoneAppDetailId", text: account.phoneAppDetailId),
-                    XML(name: "oathCode", text: try MSALNativeAuthSASOath.getValidationCode(secret: account.secret, counter: counter))
-                ])
-            ])
-        ], headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
-    }
+internal enum MSALNativeAuthSASDeviceMetadata {
+    private static let counterInterval: TimeInterval = 30
+    private static let fallbackVersion = "0"
+
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? fallbackVersion
+    static var counter: String { String(UInt64(Date().timeIntervalSince1970 / counterInterval)) }
+    static var osVersion: String { ProcessInfo.processInfo.operatingSystemVersionString }
 }

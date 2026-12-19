@@ -29,11 +29,9 @@ import Foundation
 
 private typealias Failure = MSALNativeAuthMFAError.Reason
 
-private enum ResultCode {
+internal enum MSALNativeAuthSASResultCode {
     static let maximumLength = 10
     static let success = "1"
-    static let dosPreventerRejected = "100"
-    static let noPendingAuthentication = "101"
 }
 
 private enum PinValidationResult {
@@ -58,7 +56,7 @@ internal extension MSALNativeAuthMFASASResponse {
         try requireSuccess(field: Self.tokenChangeResultField, operation: "DeviceTokenChange")
     }
 
-    func validateTokenChangeCompletion(registrationId: String) throws {
+    func validateTokenChangeCompletion(registrationId: String, format: any MSALNativeAuthSASResponseHandling) throws {
         let operation = "CompleteDeviceTokenChange"
         try requireSuccess(field: Self.tokenChangeResultField, operation: operation)
 
@@ -68,6 +66,7 @@ internal extension MSALNativeAuthMFASASResponse {
         }) else {
             throw Failure.serviceFailure(operation: operation, code: "AccountRejected")
         }
+        try format.validateAccountResults(results)
     }
 
     func numberMatchingDecision() throws -> MSALNativeAuthMFADecision {
@@ -76,54 +75,23 @@ internal extension MSALNativeAuthMFASASResponse {
         case PinValidationResult.completed: throw Failure.completedSession
         case PinValidationResult.approved: return .approved
         case PinValidationResult.denied: return .denied
-        default: throw Failure.serviceFailure(operation: MSALNativeAuthSASLegacyPhoneAppOperation.pinValidation.rawValue, code: code)
+        default: throw Failure.serviceFailure(operation: MSALNativeAuthSASPhoneAppOperation.pinValidation.rawValue, code: code)
         }
     }
 
     func validateAuthenticationResult() throws {
-        try requireSuccess(field: "authenticationResultResult", operation: MSALNativeAuthSASLegacyPhoneAppOperation.authenticationResult.rawValue)
+        try requireSuccess(field: "authenticationResultResult", operation: MSALNativeAuthSASPhoneAppOperation.authenticationResult.rawValue)
     }
 
-    private func requireSuccess(field: String, operation: String) throws {
+    func requireSuccess(field: String, operation: String) throws {
         let code = try resultCode(field: field)
-        guard code == ResultCode.success else { throw Failure.serviceFailure(operation: operation, code: code) }
+        guard code == MSALNativeAuthSASResultCode.success else { throw Failure.serviceFailure(operation: operation, code: code) }
     }
 
-    fileprivate func resultCode(field: String) throws -> String {
+    func resultCode(field: String) throws -> String {
         let code = try xml.value(field)
-        guard Int(code) != nil, code.count <= ResultCode.maximumLength else { throw Failure.invalidResponse }
+        guard Int(code) != nil, code.count <= MSALNativeAuthSASResultCode.maximumLength else { throw Failure.invalidResponse }
         // Compare the original spelling: a zero-padded value is not a recognized result code.
         return code
-    }
-}
-
-internal extension MSALNativeAuthSASPendingAuthentication {
-    init?(response: MSALNativeAuthMFASASResponse) throws {
-        let code = try response.resultCode(field: "checkForAuthenticationResult")
-        switch code {
-        case ResultCode.dosPreventerRejected:
-            MSALNativeAuthLogger.log(level: .error, context: nil, format: "Pending MFA discovery rejected the DOS preventer.")
-            return nil
-        case ResultCode.noPendingAuthentication:
-            return nil
-        case ResultCode.success:
-            break
-        default:
-            throw Failure.serviceFailure(operation: "CheckForAuthentication", code: code)
-        }
-
-        let xml = response.xml
-        let host = try xml.value("padUrl")
-        guard !host.isEmpty else { return nil }
-        let registrationId = try response.registrationId()
-        guard let counter = UInt64(try xml.value("oathCounter")) else { throw Failure.invalidResponse }
-        try self.init(
-            guid: "",
-            registrationId: registrationId,
-            groupKey: xml.optionalValue("groupKey") ?? "",
-            endpoint: MSALNativeAuthSASEndpointValidator.notification(host),
-            username: xml.value("username"),
-            counter: counter
-        )
     }
 }
