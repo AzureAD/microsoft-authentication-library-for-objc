@@ -132,9 +132,7 @@ internal extension MSALNativeAuthSASBaseClient {
         }
 
         let response = try await fetchChallenge(guid: guid, token: token, account: account, counter: counter, endpoint: endpoint)
-        let challenge = try ChallengeResponse.parse(response, guid: guid, account: account)
-        guard appLockEnabled || !challenge.requiresAppLock else { throw MSALNativeAuthMFAError.Reason.unsupportedPolicy }
-        return challenge
+        return try ChallengeResponse.parse(response, guid: guid, account: account)
     }
 
     func submitNumberMatchingResponse(
@@ -165,9 +163,7 @@ internal extension MSALNativeAuthSASBaseClient {
         _ decision: MSALNativeAuthSASDecision, challenge: MSALNativeAuthSASAuthenticationResult, token: String,
         account: MSALNativeAuthMFAAccountRecord, endpoint: URL, evidence: MSALNativeAuthMFAAppLockEvidence
     ) async throws -> MSALNativeAuthMFASASResponse {
-        let appLockUsed = try decision.validatedAppLockUsage(
-            challenge: challenge, account: account, evidence: evidence, appLockEnabled: appLockEnabled
-        )
+        let appLockUsed = try decision.validatedAppLockUsage(challenge: challenge, account: account, evidence: evidence)
         let request = try DecisionRequest(
             decision: decision, guid: challenge.guid, token: token, account: account,
             appLockUsed: appLockUsed, endpoint: endpoint, route: Route.phoneApp, makeSessionManager: makeSessionManager
@@ -181,8 +177,7 @@ internal extension MSALNativeAuthSASBaseClient {
         _ = try Route.phoneApp.url(endpoint.absoluteString)
         guard let enhanced = try MSALNativeAuthMFANotification.enhancedChallenge(
             from: fields, guid: guid, accounts: accounts,
-            allowsDeviceBasedPush: ChallengeResponse.allowsDeviceBasedPush,
-            allowsAppLock: appLockEnabled
+            allowsDeviceBasedPush: ChallengeResponse.allowsDeviceBasedPush
         ) else { return nil }
         return MSALNativeAuthSASAuthenticationResult(enhanced: enhanced, guid: guid)
     }

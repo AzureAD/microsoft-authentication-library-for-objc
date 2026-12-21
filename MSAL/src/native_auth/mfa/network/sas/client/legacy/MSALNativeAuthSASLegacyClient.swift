@@ -45,16 +45,13 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASBaseClient {
 
     let makeSessionManager: @Sendable () throws -> MSIDURLSessionManager
     private let endpointCache = MSALNativeAuthSASLegacyEndpointCache()
-    let appLockEnabled: Bool
     var tokenChangeApplicationFields: [MSALNativeAuthMFAXMLElement] { [] }
 
     // MARK: - Initialization
 
     init(
-        appLockEnabled: Bool = true,
         makeSessionManager: @escaping @Sendable () throws -> MSIDURLSessionManager = { try MSALNativeAuthMFARequestConfigurator.makeSessionManager() }
     ) {
-        self.appLockEnabled = appLockEnabled
         self.makeSessionManager = makeSessionManager
     }
 

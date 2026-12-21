@@ -40,9 +40,6 @@ import Foundation
 internal protocol MSALNativeAuthSASClient: Sendable {
     func notificationEndpoint(_ value: String) throws -> URL
 
-    /// Gates both host verification and protocol support for App Lock.
-    var appLockEnabled: Bool { get }
-
     // MARK: - SAS network operations
 
     /// Starts enrollment and retrieves the account identity and credentials needed for confirmation.

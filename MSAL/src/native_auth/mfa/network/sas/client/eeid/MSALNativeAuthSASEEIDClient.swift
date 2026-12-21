@@ -44,7 +44,6 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASBaseClient {
     // MARK: - Dependencies
 
     private let clientId: UUID
-    let appLockEnabled: Bool
     var tokenChangeApplicationFields: [MSALNativeAuthMFAXMLElement] {
         StartRequest.applicationFields(clientId: clientId)
     }
@@ -54,11 +53,9 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASBaseClient {
 
     init(
         clientId: UUID,
-        appLockEnabled: Bool = true,
         makeSessionManager: @escaping @Sendable () throws -> MSIDURLSessionManager = { try MSALNativeAuthMFARequestConfigurator.makeSessionManager() }
     ) {
         self.clientId = clientId
-        self.appLockEnabled = appLockEnabled
         self.makeSessionManager = makeSessionManager
     }
 

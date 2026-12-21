@@ -51,7 +51,7 @@ A confirmed wrong number returns `.denied` and completes the session without a s
 
 For number matching, `PhoneAppPinValidation` sends `selectedEntropyNumber` with `authenticate=yes` for Legacy and `authenticate=no` for EEID. The EEID flag is not a denial. Both clients use `PhoneAppAuthenticationResult` for ordinary approval and denial.
 
-Both clients enable App Lock support by default. They send `isAppLockUsed=yes` only after successful verification for that approval, and `no` for unprotected approvals and denials. With support disabled, both clients reject challenges requiring App Lock and omit `isAppLockUsed` from permitted decisions. Verification is never cached.
+Both clients send `isAppLockUsed=yes` only after successful verification for that approval, and `no` for unprotected approvals and denials. Verification is never cached.
 
 ## Failed submission
 

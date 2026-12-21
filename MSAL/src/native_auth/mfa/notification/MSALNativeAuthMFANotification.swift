@@ -149,7 +149,7 @@ internal enum MSALNativeAuthMFANotification {
     }
 
     private static func validatedPushPolicy(
-        _ fields: [String: String], allowsDeviceBasedPush: Bool, allowsAppLock: Bool
+        _ fields: [String: String], allowsDeviceBasedPush: Bool
     ) throws -> Bool {
         guard fields.values.allSatisfy({ $0.utf8.count <= 4096 }) else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
@@ -163,7 +163,7 @@ internal enum MSALNativeAuthMFANotification {
                 guard ["true", "false"].contains(value.lowercased()) else {
                     throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
                 }
-                if (["pinChangeRequired", "returnLocationData", "isSilent"].contains(key) || (key == appLockKey && !allowsAppLock)),
+                if ["pinChangeRequired", "returnLocationData", "isSilent"].contains(key),
                    value.lowercased() == "true" {
                     throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
                 }
@@ -188,10 +188,9 @@ internal enum MSALNativeAuthMFANotification {
         from fields: [String: String],
         guid: String,
         accounts: [MSALNativeAuthMFAAccountRecord],
-        allowsDeviceBasedPush: Bool = false,
-        allowsAppLock: Bool = false
+        allowsDeviceBasedPush: Bool = false
     ) throws -> EnhancedChallenge? {
-        let requiresNumber = try validatedPushPolicy(fields, allowsDeviceBasedPush: allowsDeviceBasedPush, allowsAppLock: allowsAppLock)
+        let requiresNumber = try validatedPushPolicy(fields, allowsDeviceBasedPush: allowsDeviceBasedPush)
         let required = [
             Key.guid, Key.url, "expiration", "mode", Key.counter, "pinChangeRequired", "userCanChangePin",
             "pinRetries", "fraudAllowed", "fraudBlock", "oathTokenEnabled"

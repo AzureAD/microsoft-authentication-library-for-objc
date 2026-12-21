@@ -57,8 +57,8 @@ internal enum MSALNativeAuthSASDecision {
 
     func validatedAppLockUsage(
         challenge: MSALNativeAuthSASAuthenticationResult, account: MSALNativeAuthMFAAccountRecord,
-        evidence: MSALNativeAuthMFAAppLockEvidence, appLockEnabled: Bool
-    ) throws -> Bool? {
+        evidence: MSALNativeAuthMFAAppLockEvidence
+    ) throws -> Bool {
         typealias Failure = MSALNativeAuthMFAError.Reason
         guard challenge.matches(account) else { throw Failure.invalidSession }
         guard challenge.policySupported else { throw Failure.unsupportedPolicy }
@@ -69,25 +69,23 @@ internal enum MSALNativeAuthSASDecision {
         case .result(let approved):
             guard !approved || !challenge.requiresNumberMatching else { throw Failure.unsupportedPolicy }
         }
-        let used = try evidence.validatedUsage(for: challenge, approving: approving)
-        guard appLockEnabled || (!challenge.requiresAppLock && !used) else {
-            throw Failure.unsupportedPolicy
-        }
-        return appLockEnabled ? used : nil
+        return try evidence.validatedUsage(for: challenge, approving: approving)
     }
 }
 
 internal class MSALNativeAuthSASDecisionRequest: MSALNativeAuthSASPhoneAppRequest {
+    private static let appLockUsageKey = "isAppLockUsed"
+
     class func decisionPayload(_ decision: MSALNativeAuthSASDecision) throws -> [XML] {
         throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
     }
 
     required init(
         decision: MSALNativeAuthSASDecision, guid: String, token: String, account: MSALNativeAuthMFAAccountRecord,
-        appLockUsed: Bool?, endpoint: URL, route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
+        appLockUsed: Bool, endpoint: URL, route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
     ) throws {
         let fields = try Self.decisionContext(guid: guid, token: token)
-            + Self.decisionPayload(decision) + Self.appLockFields(used: appLockUsed)
+            + Self.decisionPayload(decision) + [XML(name: Self.appLockUsageKey, text: appLockUsed ? "yes" : "no")]
         try super.init(
             operation: decision.operation, endpoint: endpoint, fields: fields,
             headers: Self.routingHeaders(account), route: route, makeSessionManager: makeSessionManager

@@ -26,8 +26,6 @@ import Foundation
 @testable import MSAL
 
 final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
-    let appLockEnabled = true
-
     enum Call: Equatable, Sendable {
         case activate(String, URL, String, String)
         case confirm(String, URL)

@@ -1119,7 +1119,6 @@ public actor MSALNativeAuthMFAManager {
 
         var evidence = MSALNativeAuthMFAAppLockEvidence.notUsed
         if shouldApprove && (session.requiresAppLock || appLock.requiresAppLock) {
-            guard sasClient.appLockEnabled else { throw Failure.unsupportedPolicy }
             guard let verifier = appLock.verifier else { throw Failure.appLockVerificationRequired }
             do {
                 try await verifier.verifyAppLock(for: session)
@@ -1516,7 +1515,7 @@ public actor MSALNativeAuthMFAManager {
         if !challenge.dosPreventer.isEmpty {
             matchingAccount.dosPreventer = challenge.dosPreventer
         }
-        guard challenge.policySupported, sasClient.appLockEnabled || !challenge.requiresAppLock else {
+        guard challenge.policySupported else {
             throw Failure.unsupportedPolicy
         }
 
