@@ -58,12 +58,36 @@ internal struct MSALNativeAuthSASAuthenticationResult: Sendable {
     var expiresAt: Date? = nil
     /// Optional display-name refresh; absent or blank values preserve the stored name.
     var accountName: String? = nil
+    /// A local preference cannot turn off this server requirement.
+    var requiresAppLock: Bool = false
+}
+
+/// Ephemeral proof of host verification for a single approval, never stored with the challenge.
+internal enum MSALNativeAuthMFAAppLockEvidence: Equatable, Sendable {
+    case notUsed
+    case verified(guid: String, registrationId: String)
+
+    func validatedUsage(for challenge: MSALNativeAuthSASAuthenticationResult, approving: Bool) throws -> Bool {
+        switch self {
+        case .notUsed:
+            guard !approving || !challenge.requiresAppLock else {
+                throw MSALNativeAuthMFAError.Reason.appLockVerificationRequired
+            }
+            return false
+        case .verified(let guid, let registrationId):
+            guard approving, guid == challenge.guid, registrationId == challenge.registrationId else {
+                throw MSALNativeAuthMFAError.Reason.invalidSession
+            }
+            return true
+        }
+    }
 }
 
 internal extension MSALNativeAuthSASAuthenticationResult {
     private typealias Failure = MSALNativeAuthMFAError.Reason
     private static let standardMode = "standard"
     private static let disabled = "no"
+    private static let enabled = "yes"
 
     init(xml: MSALNativeAuthMFAXMLElement, expectedGuid: String) throws {
         let guid = try xml.value("guid")
@@ -75,10 +99,11 @@ internal extension MSALNativeAuthSASAuthenticationResult {
         let info = try xml.child("phoneAppInfo")
         var requiresNumber = !(try info.value("firstEntropyChallenge")).isEmpty
         let policy = try info.optionalValue("userCredentialPolicy") ?? ""
+        let appLock = try info.optionalValue(MSALNativeAuthMFANotification.appLockKey) ?? Self.disabled
         var policySupported = try info.attributes["mode"] == Self.standardMode
             && info.value("returnLocationData") == Self.disabled
             && info.value("isSilent") == Self.disabled
-            && (info.optionalValue("isAppLockRequired") ?? Self.disabled) == Self.disabled
+            && (appLock == Self.disabled || appLock == Self.enabled)
         do {
             let credentialPolicy = try MSALNativeAuthMFACredentialPolicy(encoded: policy)
             requiresNumber = requiresNumber || credentialPolicy.requiresNumberMatching
@@ -98,7 +123,8 @@ internal extension MSALNativeAuthSASAuthenticationResult {
             requiresNumberMatching: requiresNumber,
             policySupported: policySupported,
             serverContext: nil,
-            accountName: info.optionalValue("phoneAppAccountName")
+            accountName: info.optionalValue("phoneAppAccountName"),
+            requiresAppLock: appLock == Self.enabled
         )
 
         if try info.optionalValue("username") == "",
@@ -121,7 +147,8 @@ internal extension MSALNativeAuthSASAuthenticationResult {
             requiresNumberMatching: enhanced.requiresNumberMatching,
             policySupported: true,
             serverContext: nil,
-            expiresAt: enhanced.expiresAt
+            expiresAt: enhanced.expiresAt,
+            requiresAppLock: enhanced.requiresAppLock
         )
     }
 }

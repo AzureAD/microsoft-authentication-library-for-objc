@@ -26,6 +26,8 @@ import Foundation
 @testable import MSAL
 
 final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
+    let appLockEnabled = true
+
     enum Call: Equatable, Sendable {
         case activate(String, URL, String, String)
         case confirm(String, URL)
@@ -47,6 +49,7 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
         var resolvedAccounts: [MSALNativeAuthMFAAccountRecord] = []
         var invalidatedEndpoints: [URL] = []
         var decisionEndpoints: [URL] = []
+        var appLockEvidence: [MSALNativeAuthMFAAppLockEvidence] = []
         var activation: Result<MSALNativeAuthSASActivationResult, Error>?
         var confirmation: Result<String, Error>?
         var validation: Result<MSALNativeAuthSASValidationResult, Error>?
@@ -207,11 +210,13 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
 
     func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
-        account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
+        account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL,
+        appLockEvidence: MSALNativeAuthMFAAppLockEvidence
     ) async throws -> MSALNativeAuthMFADecision {
         let snapshot = state.withValue { value in
             value.calls.append(.pin(challenge.guid, number, challenge.serverContext))
             value.decisionEndpoints.append(endpoint)
+            value.appLockEvidence.append(appLockEvidence)
             return value
         }
         try await snapshot.onDecision?()
@@ -220,11 +225,13 @@ final class MSALNativeAuthMFASASClientMock: MSALNativeAuthSASClient {
 
     func authenticationResult(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
-        account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL
+        account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL,
+        appLockEvidence: MSALNativeAuthMFAAppLockEvidence
     ) async throws {
         let snapshot = state.withValue { value in
             value.calls.append(.decision(challenge.guid, approved, challenge.serverContext))
             value.decisionEndpoints.append(endpoint)
+            value.appLockEvidence.append(appLockEvidence)
             return value
         }
         try await snapshot.onDecision?()

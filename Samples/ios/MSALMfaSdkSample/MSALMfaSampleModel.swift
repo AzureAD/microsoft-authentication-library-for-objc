@@ -27,7 +27,64 @@
 
 import Foundation
 import Combine
-import MSAL
+@_spi(MFA) import MSAL
+import LocalAuthentication
+import UIKit
+
+@MainActor
+private final class MSALMfaSampleAppLockVerifier: MSALNativeAuthMFAAppLockVerifying
+{
+    private enum Failure: Error { case unavailable, verificationFailed }
+    private let authenticate: @MainActor (LAContext) async throws -> Void
+    private var pendingContext: LAContext?
+    private(set) var didFail = false
+
+    init(authenticate: @escaping @MainActor (LAContext) async throws -> Void)
+    {
+        self.authenticate = authenticate
+    }
+
+    func verifyAppLock(for session: MSALNativeAuthMFAAuthSession) async throws
+    {
+        do
+        {
+            try Task.checkCancellation()
+            let context = LAContext()
+            pendingContext = context
+            defer { invalidate() }
+            try await withTaskCancellationHandler {
+                try await authenticate(context)
+            } onCancel: {
+                Task { @MainActor in self.invalidate() }
+            }
+            try Task.checkCancellation()
+            // Backgrounding can invalidate a success already queued for delivery.
+            guard pendingContext === context else { throw CancellationError() }
+        }
+        catch
+        {
+            // Only an error from this attempt's verifier proves no decision was dispatched.
+            didFail = true
+            throw error
+        }
+    }
+
+    func invalidate()
+    {
+        pendingContext?.invalidate()
+        pendingContext = nil
+    }
+
+    static func verifyDeviceOwner(_ context: LAContext) async throws
+    {
+        guard UIApplication.shared.applicationState == .active else { throw Failure.unavailable }
+        let verified = try await context.evaluatePolicy(
+            .deviceOwnerAuthentication,
+            localizedReason: String(localized: "Verify your identity to approve this sign-in.")
+        )
+        guard verified else { throw Failure.verificationFailed }
+    }
+}
 
 struct MSALMfaSampleRegistration: Identifiable
 {
@@ -114,6 +171,7 @@ final class MSALMfaSampleModel: ObservableObject
     @Published private(set) var deletingRegistrationId: String?
     @Published private(set) var deletionFailure: String?
     @Published private(set) var isAcquiringDeletionToken = false
+    @Published var requiresAppLock = false
 
     private(set) var registrationRevision = 0
     private let deleteRegistrationRequest: (String) async throws -> Void
@@ -125,11 +183,12 @@ final class MSALMfaSampleModel: ObservableObject
     private var registrationGenerations: [String: UUID] = [:]
     private var registrationRequestSequence = 0
     private var confirmedRegistrationRequests: [String: Int] = [:]
-    private var enrollmentPushes: [(payload: [AnyHashable: Any], registrationIds: Set<String>)] = []
+    private var enrollmentPushes: [(payload: [AnyHashable: Any], sessions: [MSALNativeAuthMFAAuthSession])] = []
     private var enrollmentPushBufferOwner: UUID?
     private var deletionRevision = 0
     private var registrationDeletionRevisions: [String: Int] = [:]
-    private let handlePush: ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession]
+    private let handlePush: @MainActor ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession]
+    private let isActiveSession: @MainActor (MSALNativeAuthMFAAuthSession) async -> Bool
     private let loadRegistrations: () async throws -> [MSALNativeAuthMFARegistrationResult]
     private var activeOperation: UUID?
     private var challengeOperation: UUID?
@@ -139,9 +198,13 @@ final class MSALMfaSampleModel: ObservableObject
     private let waitForDeletionRefresh: @MainActor () async throws -> Void
     private let registerForPush: @MainActor () async throws -> MSALMfaSamplePushRegistration.Registration
     private let loadChallenges: () async throws -> [MSALNativeAuthMFAAuthSession]
-    private let respond: (
-        MSALNativeAuthMFAAuthSession, Bool, String
+    typealias Respond = @MainActor (
+        MSALNativeAuthMFAAuthSession, MSALNativeAuthMFAAction, MSALNativeAuthMFAAppLockConfiguration
     ) async throws -> MSALNativeAuthMFADecision
+    private let respond: Respond
+    private let authenticate: @MainActor (LAContext) async throws -> Void
+    private weak var appLockVerifier: MSALMfaSampleAppLockVerifier?
+    private var backgroundObserver: AnyCancellable?
     private let activate: (MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult
 
     convenience init(
@@ -155,9 +218,8 @@ final class MSALMfaSampleModel: ObservableObject
             registerForPush: registerForPush,
             loadChallenges: { try await sdk.pullPendingNotifications() },
             handlePush: { try await sdk.handlePushNotification(payload: $0) },
-            respond: { session, approve, number in
-                try await sdk.respond(authSession: session, action: approve ? .approve(number: number) : .deny)
-            },
+            isActiveSession: { await sdk.isActiveSession($0) },
+            respond: { try await sdk.respond(authSession: $0, action: $1, appLock: $2) },
             activate: { try await sdk.registerAuthMethod(registrationParameters: $0) },
             loadRegistrations: { try await sdk.registeredAuthMethods() },
             deleteRegistration: { try await sdk.deleteAuthMethod(registrationId: $0, tokenProvider: deletionProvider) }
@@ -168,12 +230,13 @@ final class MSALMfaSampleModel: ObservableObject
     init(
         registerForPush: @escaping @MainActor () async throws -> MSALMfaSamplePushRegistration.Registration,
         loadChallenges: @escaping () async throws -> [MSALNativeAuthMFAAuthSession],
-        handlePush: @escaping ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in
+        handlePush: @escaping @MainActor ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in
             throw MSALMfaSampleWebTokenProvider.Failure.notConfigured
         },
-        respond: @escaping (
-            MSALNativeAuthMFAAuthSession, Bool, String
-        ) async throws -> MSALNativeAuthMFADecision,
+        isActiveSession: @escaping @MainActor (MSALNativeAuthMFAAuthSession) async -> Bool,
+        respond: @escaping Respond,
+        authenticate: @escaping @MainActor (LAContext) async throws -> Void = MSALMfaSampleAppLockVerifier.verifyDeviceOwner,
+        notifications: NotificationCenter = .default,
         activate: @escaping (MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult,
         loadRegistrations: @escaping () async throws -> [MSALNativeAuthMFARegistrationResult] = { [] },
         deleteRegistration: @escaping (String) async throws -> Void = { _ in
@@ -187,11 +250,16 @@ final class MSALMfaSampleModel: ObservableObject
         self.registerForPush = registerForPush
         self.loadChallenges = loadChallenges
         self.handlePush = handlePush
+        self.isActiveSession = isActiveSession
         self.respond = respond
+        self.authenticate = authenticate
         self.activate = activate
         self.loadRegistrations = loadRegistrations
         self.deleteRegistrationRequest = deleteRegistration
         self.waitForDeletionRefresh = waitForDeletionRefresh
+        backgroundObserver = notifications.publisher(for: UIApplication.didEnterBackgroundNotification).sink { [weak self] _ in
+            self?.appLockVerifier?.invalidate()
+        }
     }
 
     func restoreRegistrations() async
@@ -410,13 +478,15 @@ final class MSALMfaSampleModel: ObservableObject
             let sessions = try await handlePush(payload)
             guard !Task.isCancelled else { return false }
             guard revision == deletionRevision else { return true }
-            let affected = Set(sessions.filter {
+            let affected = sessions.filter {
                 generations[$0.registrationId] != registrationGenerations[$0.registrationId]
-            }.map(\.registrationId))
-            receiveAuthenticatedPush(sessions.filter { !affected.contains($0.registrationId) }, payload: payload)
+            }
+            receiveAuthenticatedPush(sessions.filter {
+                generations[$0.registrationId] == registrationGenerations[$0.registrationId]
+            }, payload: payload)
             if !affected.isEmpty
             {
-                return await revalidatePush(payload, registrationIds: affected)
+                return await revalidatePush(payload, originals: affected)
             }
             return true
         }
@@ -439,13 +509,13 @@ final class MSALMfaSampleModel: ObservableObject
                 enrollmentPushes.removeFirst()
                 reportPushFailure()
             }
-            enrollmentPushes.append((payload, Set(sessions.map(\.registrationId))))
+            enrollmentPushes.append((payload, sessions))
         }
         receivePushSessions(sessions)
     }
 
     private func revalidatePush(
-        _ payload: [AnyHashable: Any], registrationIds: Set<String>, operation: UUID? = nil
+        _ payload: [AnyHashable: Any], originals: [MSALNativeAuthMFAAuthSession], operation: UUID? = nil
     ) async -> Bool
     {
         guard !Task.isCancelled, operation == nil || activeOperation == operation else { return false }
@@ -453,13 +523,23 @@ final class MSALMfaSampleModel: ObservableObject
         let revision = deletionRevision
         do
         {
-            let sessions = try await handlePush(payload)
+            var sessions = try await handlePush(payload)
+            // Duplicate delivery returns no session. Only the SDK can distinguish the original
+            // object from one invalidated by replacement, even when both have the same GUID.
+            if sessions.isEmpty
+            {
+                for original in originals
+                {
+                    if await isActiveSession(original) { sessions.append(original) }
+                }
+            }
             guard !Task.isCancelled, operation == nil || activeOperation == operation else { return false }
             guard revision == deletionRevision else { return true }
+            let registrationIds = Set(originals.map(\.registrationId))
             let affected = sessions.filter { registrationIds.contains($0.registrationId) }
             let current = affected.filter { generations[$0.registrationId] == registrationGenerations[$0.registrationId] }
             receiveAuthenticatedPush(current, payload: payload)
-            // Bound recovery to one SDK call, rather than retrying through repeated enrollment changes.
+            // Replay only once, rather than retrying through repeated enrollment changes.
             if current.count != affected.count
             {
                 reportPushFailure()
@@ -657,6 +737,7 @@ final class MSALMfaSampleModel: ObservableObject
         challengePrompt = nil
         challengeStatus = nil
         isRespondingToChallenge = true
+        let requiresAppLock = self.requiresAppLock
         let task = Task { @MainActor in
             defer
             {
@@ -669,10 +750,15 @@ final class MSALMfaSampleModel: ObservableObject
                 }
             }
             guard self.challengeOperation == operation, !Task.isCancelled else { return }
+            let verifier = MSALMfaSampleAppLockVerifier(authenticate: self.authenticate)
+            self.appLockVerifier = verifier
             do
             {
                 self.submittedSessions.insert(prompt.key)
-                let result = try await self.respond(prompt.session, approve, submittedNumber)
+                let result = try await self.respond(
+                    prompt.session, approve ? .approve(number: submittedNumber) : .deny,
+                    .init(requiresAppLock: requiresAppLock, verifier: verifier)
+                )
                 guard self.challengeOperation == operation else { return }
                 switch result
                 {
@@ -688,6 +774,12 @@ final class MSALMfaSampleModel: ObservableObject
                         self.challengeStatus = .denied
                     }
                 }
+            }
+            catch _ where verifier.didFail
+            {
+                guard self.challengeOperation == operation, prompt.key == self.challengeKey(prompt.session) else { return }
+                self.submittedSessions.remove(prompt.key)
+                self.queuedSessions.insert(ChallengePrompt(session: prompt.session, key: prompt.key), at: 0)
             }
             catch let error as MSALNativeAuthMFAError
             {
@@ -829,12 +921,14 @@ final class MSALMfaSampleModel: ObservableObject
                 return false
             }
             enrollmentPushBufferOwner = nil
-            let pushes = enrollmentPushes.filter { $0.registrationIds.contains(result.registrationId) }
+            let pushes = enrollmentPushes
             enrollmentPushes.removeAll()
             for push in pushes
             {
                 guard activeOperation == operation, !Task.isCancelled else { return false }
-                _ = await revalidatePush(push.payload, registrationIds: [result.registrationId], operation: operation)
+                let originals = push.sessions.filter { $0.registrationId == result.registrationId }
+                guard !originals.isEmpty else { continue }
+                _ = await revalidatePush(push.payload, originals: originals, operation: operation)
             }
             await discoverAfterEnrollment(operation: operation)
             return activeOperation == operation && !Task.isCancelled

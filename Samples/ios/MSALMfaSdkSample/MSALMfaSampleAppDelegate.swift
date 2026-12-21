@@ -72,29 +72,46 @@ final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNot
         process(userInfo) { completionHandler($0 ? .newData : .failed) }
     }
 
+    // The async delegate bridge can invoke UIKit's completion off the main thread.
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    )
     {
-        await withCheckedContinuation { continuation in
-            Task { @MainActor in
-                process(notification.request.content.userInfo) { _ in continuation.resume(returning: []) }
-            }
-        }
+        processNotification(notification.request) { completionHandler([]) }
     }
 
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-    ) async
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    )
     {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            Task { @MainActor in
-                process(response.notification.request.content.userInfo) { _ in continuation.resume() }
-            }
+        processNotification(response.notification.request, completionHandler: completionHandler)
+    }
+
+    nonisolated func processNotification(_ request: UNNotificationRequest, completionHandler: @escaping () -> Void)
+    {
+        let delivery = NotificationDelivery(request: request, completionHandler: completionHandler)
+        Task { @MainActor in
+            delivery.process(on: self)
         }
     }
 
-    private func process(_ payload: [AnyHashable: Any], completionHandler: @escaping (Bool) -> Void)
+    // UserNotifications supplies an unannotated callback. Only the main actor consumes
+    // this immutable request and invokes its callback through the single-completion path.
+    private struct NotificationDelivery: @unchecked Sendable
+    {
+        let request: UNNotificationRequest
+        let completionHandler: () -> Void
+
+        @MainActor
+        func process(on delegate: MSALMfaSampleAppDelegate)
+        {
+            delegate.process(request.content.userInfo) { _ in completionHandler() }
+        }
+    }
+
+    private func process(_ payload: [AnyHashable: Any], completionHandler: @escaping @MainActor (Bool) -> Void)
     {
         var completion = Optional(completionHandler)
         let operation = Task { await process(payload) }
