@@ -70,6 +70,13 @@ struct MSALMfaSampleAccountsView: View
         {
             VStack(spacing: 0)
             {
+                Toggle("Require App Lock for approvals", isOn: $model.requiresAppLock)
+                    .padding()
+                    .disabled(model.isRespondingToChallenge)
+                    .accessibilityIdentifier("mfa.appLock")
+                Text("Server-required App Lock always applies, even when this setting is off.")
+                    .font(.footnote)
+                    .padding(.horizontal)
                 if let failure = model.serviceFailure
                 {
                     Text(failure).font(.footnote).padding()

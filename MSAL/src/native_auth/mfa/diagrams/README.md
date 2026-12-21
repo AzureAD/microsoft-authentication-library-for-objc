@@ -10,7 +10,7 @@ These diagrams cover the `MSALNativeAuthMFAManager` foundation, token-update, en
 | `registerAuthMethod(registrationParameters:)` | [QR/manual enrollment](enrollment.md) |
 | `pullPendingNotifications()` | [Pending-session discovery](pending-notifications.md) |
 | `handlePushNotification(payload:isolation:)` | [Push routing and authentication sessions](push-notification.md) |
-| `respond(authSession:action:)` | [Approval and denial](decision.md) |
+| `respond(authSession:action:)`, `respond(authSession:action:appLock:)` | [Approval, App Lock and denial](decision.md) |
 | `deleteAuthMethod(registrationId:tokenProvider:)` | [Remote-first deletion and local cleanup](deletion.md) |
 
 GitHub renders the Mermaid blocks. Xcode displays the Markdown source under the MFA `diagrams` group; these files have no target membership and are not framework resources.
@@ -46,7 +46,7 @@ There is no public initializer or public adapter-selection API. This singleton c
 - The host forwards APNs notifications using `handlePushNotification(payload:)`. The SDK does not receive APNs notifications directly.
 - SAS arrows identify service operations behind the [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift). Each [legacy request](../network/sas/request/legacy/) builds its operation's payload. The shared [SAS XML request](../network/sas/request/MSALNativeAuthMFASASRequest.swift) configures the POST. `MSALNativeAuthSASLegacyRoute` checks the HTTP method and body and delegates destination checks to the [endpoint validator](../network/sas/request/MSALNativeAuthSASEndpointValidator.swift). Only notification and polling inputs can omit the `/pad` path.
 - Requests use the [encoding extension](../network/sas/xml/MSALNativeAuthMFAXMLElement+Encoding.swift) to serialize the [XML element tree](../network/sas/xml/MSALNativeAuthMFAXMLElement.swift). The [response serializer](../network/sas/response_serializer/MSALNativeAuthMFASASResponseSerializer.swift) checks the route's HTTP response policy and uses the [XML parser](../network/sas/xml/MSALNativeAuthMFAXMLParser.swift) to build the response tree.
-- Each request uses its typed operation to validate and unwrap the [SOAP](../network/sas/response/MSALNativeAuthMFASASResponse+Activation.swift) or [PhoneApp](../network/sas/response/MSALNativeAuthMFASASResponse+PhoneApp.swift) envelope. The [legacy SAS client](../network/sas/client/MSALNativeAuthSASLegacyClient.swift) delegates result parsing and validation to the [response models](../network/sas/response/) and stores routing maps in the [endpoint cache](../network/sas/client/MSALNativeAuthSASEndpointCache.swift). Graph uses a DELETE request and status serializer. Both send through `sendMFARequest`. Concrete EEID support and App Lock verification are not supplied in this layer.
+- Each request uses its typed operation to validate and unwrap the [SOAP](../network/sas/response/MSALNativeAuthMFASASResponse+Activation.swift) or [PhoneApp](../network/sas/response/MSALNativeAuthMFASASResponse+PhoneApp.swift) envelope. The [legacy SAS client](../network/sas/client/MSALNativeAuthSASLegacyClient.swift) delegates result parsing and validation to the [response models](../network/sas/response/) and stores routing maps in the [endpoint cache](../network/sas/client/MSALNativeAuthSASEndpointCache.swift). Graph uses a DELETE request and status serializer. Both send through `sendMFARequest`. The host supplies the [App Lock verifier](../../public/mfa/MSALNativeAuthMFAAppLock.swift).
 - Arrows to `SAS` use exact wire-operation names, not abbreviated SDK method names, including the `Request` suffix on V2 token-change operations.
 - Within Mermaid labels, use words or commas instead of literal semicolons: Mermaid treats semicolons as statement separators.
 - The diagrams describe source behavior, not evidence of live service success or an APNs delivery guarantee.
@@ -73,7 +73,7 @@ These names come from the [legacy requests](../network/sas/request/legacy/). Act
 | `submitNumberMatchingResponse` | `PhoneAppPinValidation` |
 | `authenticationResult` | `PhoneAppAuthenticationResult` |
 
-Legacy endpoint discovery sends `PhoneAppGetEndpoints` only on a cache miss with a nonempty replication scope. Concrete EEID wire behavior and App Lock verification remain outside this layer.
+Legacy endpoint discovery sends `PhoneAppGetEndpoints` only on a cache miss with a nonempty replication scope. Concrete EEID wire behavior remains outside this layer.
 
 ## Pending-notification polling
 
@@ -103,7 +103,7 @@ New challenge retrieval uses the current APNs observation, with a lazy global ac
 
 Push `expiration` is a Unix-seconds deadline, checked at issuance, duplicate reuse and response (`now >= expiration` is expired). SAS responses without an expiration retain an unknown deadline; the SDK invents no TTL, countdown or timer. Decisions are still server-validated, even before a known deadline.
 
-Duplicate delivery reuses the exact original object and never refreshes its endpoint, credentials or deadline. Contexts are tied to their registration's in-memory generation and discarded when that registration is replaced. A concurrent details response with conflicting identity or supported policy is rejected without replacing the already-issued context.
+The SAS challenge determines App Lock at issuance. A complete enhanced push supplies the requirement directly. When details are fetched, only the `PhoneAppAuthentication` response supplies it. Duplicate pushes for an active session return `[]` without refreshing policy, endpoint, credentials or deadline. Polling still performs discovery and returns the original object on a match. Contexts are tied to their registration's in-memory generation and discarded when that registration is replaced. A concurrent details response with conflicting identity or number-matching policy is rejected without replacing the already-issued context.
 
 Session contexts, decision reservations and recent-session history use parsed UUID keys, so GUID letter casing does not create another session or permit a concurrent decision. SAS requests and public session objects retain their original GUID text; an empty polling GUID remains a lookup sentinel, not a session key.
 
@@ -131,7 +131,7 @@ Decision reservations are separate from replaceable contexts and remain until th
 
 The sample keys received/submitted prompts by registration, its local enrollment generation, and GUID. Successful enrollment invalidates only that registration's old prompt keys and queued prompts. A pending old decision retains its captured key and cannot suppress a same-GUID replacement prompt when it settles. Polling discards results for registrations whose generation changed during the request; unrelated registrations and pending wrong-number feedback are preserved.
 
-All sample app delegate push paths call `model.processPush`, which forwards immediately to the SDK, including validation callbacks. During enrollment, only payloads that returned authentication sessions are retained in a memory-only buffer of at most 16 entries. After clearing stale prompts for the confirmed registration, the sample reprocesses its buffered authentication pushes through the SDK; it never trusts the old session objects. A push suspended across the local generation transition also gets one SDK revalidation for affected registrations. Validation callbacks are neither buffered nor replayed, and decisions are never replayed. Unrelated registrations keep their prompts, and recovered prompts still wait for wrong-number acknowledgment.
+All sample app delegate push paths call `model.processPush`, which forwards immediately to the SDK, including validation callbacks. During enrollment, the sample buffers up to 16 authentication payloads and their original sessions in memory. After clearing stale prompts for the confirmed registration, it replays the affected pushes through the SDK. A push suspended across the local generation transition also gets one replay. If duplicate suppression returns no session, the sample uses the MFA SPI to check that the exact original object is still active before requeuing it. Matching registration IDs and GUIDs alone cannot distinguish a replaced session. Validation callbacks and decisions are never replayed. Unrelated registrations keep their prompts, and recovered prompts still wait for wrong-number acknowledgment.
 
 Buffering closes when enrollment takes its single recovery snapshot. Replays and new validated sessions still enter the prompt queue, but cannot refill the closed buffer. The buffer is cleared on completion, failure or cancellation; recovery uses a bounded local snapshot, not persistent payload storage or background replay tasks. Overflow, failed revalidation, or another generation change during recovery surfaces the existing push failure message instead of retrying indefinitely. Deletion retains its separate revision guard.
 

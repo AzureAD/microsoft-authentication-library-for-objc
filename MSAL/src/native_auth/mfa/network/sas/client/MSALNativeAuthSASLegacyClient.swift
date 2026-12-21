@@ -33,12 +33,15 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
 
     private let makeSessionManager: @Sendable () throws -> MSIDURLSessionManager
     private let endpointCache = MSALNativeAuthSASEndpointCache()
+    let appLockEnabled: Bool
 
     // MARK: - Initialization
 
     init(
+        appLockEnabled: Bool = true,
         makeSessionManager: @escaping @Sendable () throws -> MSIDURLSessionManager = { try MSALNativeAuthMFARequestConfigurator.makeSessionManager() }
     ) {
+        self.appLockEnabled = appLockEnabled
         self.makeSessionManager = makeSessionManager
     }
 
@@ -148,7 +151,9 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
         )
 
         let response = try await request.sendSASRequest()
-        return try MSALNativeAuthSASAuthenticationResult(xml: response.xml, expectedGuid: guid)
+        let challenge = try MSALNativeAuthSASAuthenticationResult(xml: response.xml, expectedGuid: guid)
+        guard appLockEnabled || !challenge.requiresAppLock else { throw MSALNativeAuthMFAError.Reason.unsupportedPolicy }
+        return challenge
     }
 
     func authenticationChallenge(
@@ -157,7 +162,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
     ) throws -> MSALNativeAuthSASAuthenticationResult? {
         _ = try MSALNativeAuthSASEndpointValidator.phoneApp(endpoint.absoluteString)
         guard let enhanced = try MSALNativeAuthMFANotification.enhancedChallenge(
-            from: fields, guid: guid, accounts: accounts, allowsDeviceBasedPush: false
+            from: fields, guid: guid, accounts: accounts, allowsAppLock: appLockEnabled
         ) else { return nil }
         return MSALNativeAuthSASAuthenticationResult(enhanced: enhanced, guid: guid)
     }
@@ -166,13 +171,15 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
 
     func submitNumberMatchingResponse(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
-        account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL
+        account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL,
+        appLockEvidence: MSALNativeAuthMFAAppLockEvidence = .notUsed
     ) async throws -> MSALNativeAuthMFADecision {
         let request = try MSALNativeAuthSASLegacyPinValidationRequest(
             guid: challenge.guid,
             token: token,
             account: account,
             number: number,
+            appLockUsed: appLockUsage(appLockEvidence, challenge: challenge, approving: true),
             endpoint: endpoint,
             makeSessionManager: makeSessionManager
         )
@@ -183,19 +190,33 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASClient {
 
     func authenticationResult(
         challenge: MSALNativeAuthSASAuthenticationResult, token: String,
-        account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL
+        account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL,
+        appLockEvidence: MSALNativeAuthMFAAppLockEvidence = .notUsed
     ) async throws {
         let request = try MSALNativeAuthSASLegacyAuthenticationResultRequest(
             guid: challenge.guid,
             token: token,
             account: account,
             approved: approved,
+            appLockUsed: appLockUsage(appLockEvidence, challenge: challenge, approving: approved),
             endpoint: endpoint,
             makeSessionManager: makeSessionManager
         )
 
         let response = try await request.sendSASRequest()
         try response.validateAuthenticationResult()
+    }
+
+    private func appLockUsage(
+        _ evidence: MSALNativeAuthMFAAppLockEvidence,
+        challenge: MSALNativeAuthSASAuthenticationResult,
+        approving: Bool
+    ) throws -> Bool? {
+        let used = try evidence.validatedUsage(for: challenge, approving: approving)
+        guard appLockEnabled || (!challenge.requiresAppLock && !used) else {
+            throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
+        }
+        return appLockEnabled ? used : nil
     }
 
     // MARK: - Endpoint resolution
