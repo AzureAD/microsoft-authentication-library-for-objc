@@ -27,30 +27,10 @@
 
 import Foundation
 
-internal struct MSALNativeAuthSASEEIDRequestFormat: MSALNativeAuthSASRequestFormat {
-    private typealias Failure = MSALNativeAuthMFAError.Reason
-    private typealias Route = MSALNativeAuthSASEEIDRoute
-    let responses = MSALNativeAuthSASEEIDResponse()
-    let clientId: UUID
-    let appLockEnabled: Bool
-    var activationRoute: any MSALNativeAuthMFASASRoute { Route.activation }
-    var phoneAppRoute: any MSALNativeAuthMFASASRoute { Route.phoneApp }
+internal class MSALNativeAuthSASActivateResponse {
+    typealias Response = MSALNativeAuthMFASASResponse
 
-    func activationBinding() throws -> [XML] {
-        [XML(name: "BundleId", text: try packageName())]
-    }
-
-    var rotationBinding: [XML] {
-        [XML(name: "customerAppId", text: clientId.uuidString.lowercased())]
-    }
-
-    func packageName() throws -> String {
-        guard let identifier = Bundle.main.bundleIdentifier,
-              !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.invalidActivationInput }
-        return identifier
-    }
-
-    func decisionPayload(_ decision: MSALNativeAuthSASDecision) -> [XML] {
-        decision.fields(authenticate: false)
+    class func parse(_ response: Response) throws -> MSALNativeAuthSASActivationResult {
+        try MSALNativeAuthSASActivationResult(xml: response.xml)
     }
 }

@@ -32,19 +32,17 @@ private typealias Failure = MSALNativeAuthMFAError.Reason
 internal enum MSALNativeAuthSASResultCode {
     static let maximumLength = 10
     static let success = "1"
-}
+    static let noServiceError = "0"
 
-private enum PinValidationResult {
-    static let completed = "5"
-    static let approved = "6"
-    static let denied = "7"
+    static func requireSuccess(_ code: String, operation: String) throws {
+        guard code == success else { throw Failure.serviceFailure(operation: operation, code: code) }
+    }
 }
 
 internal extension MSALNativeAuthMFASASResponse {
-    private static let registrationIdField = "phoneAppDetailId"
-    private static let tokenChangeResultField = "deviceTokenChangeResult"
-    private static let validationResultField = "validationResult"
-    private static let accountAccepted = "Success"
+    static let registrationIdField = "phoneAppDetailId"
+    static let tokenChangeResultField = "deviceTokenChangeResult"
+    static let validationResultField = "validationResult"
 
     func registrationId() throws -> String {
         let registrationId = try xml.value(Self.registrationIdField)
@@ -56,36 +54,8 @@ internal extension MSALNativeAuthMFASASResponse {
         try requireSuccess(field: Self.tokenChangeResultField, operation: "DeviceTokenChange")
     }
 
-    func validateTokenChangeCompletion(registrationId: String, format: any MSALNativeAuthSASResponseHandling) throws {
-        let operation = "CompleteDeviceTokenChange"
-        try requireSuccess(field: Self.tokenChangeResultField, operation: operation)
-
-        let results = try xml.child("accountValidationResults").children
-        guard try results.contains(where: {
-            try $0.value(Self.registrationIdField) == registrationId && $0.value(Self.validationResultField) == Self.accountAccepted
-        }) else {
-            throw Failure.serviceFailure(operation: operation, code: "AccountRejected")
-        }
-        try format.validateAccountResults(results)
-    }
-
-    func numberMatchingDecision() throws -> MSALNativeAuthMFADecision {
-        let code = try resultCode(field: Self.validationResultField)
-        switch code {
-        case PinValidationResult.completed: throw Failure.completedSession
-        case PinValidationResult.approved: return .approved
-        case PinValidationResult.denied: return .denied
-        default: throw Failure.serviceFailure(operation: MSALNativeAuthSASPhoneAppOperation.pinValidation.rawValue, code: code)
-        }
-    }
-
-    func validateAuthenticationResult() throws {
-        try requireSuccess(field: "authenticationResultResult", operation: MSALNativeAuthSASPhoneAppOperation.authenticationResult.rawValue)
-    }
-
     func requireSuccess(field: String, operation: String) throws {
-        let code = try resultCode(field: field)
-        guard code == MSALNativeAuthSASResultCode.success else { throw Failure.serviceFailure(operation: operation, code: code) }
+        try MSALNativeAuthSASResultCode.requireSuccess(resultCode(field: field), operation: operation)
     }
 
     func resultCode(field: String) throws -> String {

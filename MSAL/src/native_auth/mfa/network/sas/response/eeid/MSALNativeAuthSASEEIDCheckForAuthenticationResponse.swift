@@ -27,26 +27,19 @@
 
 import Foundation
 
-internal struct MSALNativeAuthSASLegacyRequestFormat: MSALNativeAuthSASRequestFormat {
-    let responses = MSALNativeAuthSASLegacyResponse()
-    let appLockEnabled: Bool
+internal final class MSALNativeAuthSASEEIDCheckForAuthenticationResponse:
+    MSALNativeAuthSASCheckForAuthenticationResponse, MSALNativeAuthSASDiscoveryParsing {
+    private typealias Failure = MSALNativeAuthMFAError.Reason
 
-    var activationRoute: any MSALNativeAuthMFASASRoute { MSALNativeAuthSASLegacyRoute.activation }
-    var phoneAppRoute: any MSALNativeAuthMFASASRoute { MSALNativeAuthSASLegacyRoute.phoneApp }
-
-    func activationBase(_ url: URL) throws -> URL {
-        try activationRoute.url(url.absoluteString)
-    }
-
-    func packageName() -> String { Bundle.main.bundleIdentifier ?? "" }
-
-    func decisionPayload(_ decision: MSALNativeAuthSASDecision) -> [XML] {
-        let fields = decision.fields(authenticate: true)
-        switch decision {
-        case .number:
-            return [XML(name: "pin", attributes: ["stored": "no"])] + fields
-        case .result:
-            return fields + [XML(name: "newDeviceToken", attributes: ["notificationType": "apns"])]
-        }
+    static func parse(_ response: Response) throws -> MSALNativeAuthSASPendingAuthentication? {
+        // A device lookup failure is not evidence of an empty inbox.
+        try requireSuccess(response.resultCode(field: resultField))
+        let xml = response.xml
+        let username = try xml.value("username")
+        guard !username.isEmpty else { throw Failure.invalidResponse }
+        return try MSALNativeAuthSASPendingAuthentication(
+            xml: xml, registrationId: response.registrationId(),
+            endpoint: MSALNativeAuthSASEEIDRoute.notification(xml.value("padUrl")), username: username
+        )
     }
 }

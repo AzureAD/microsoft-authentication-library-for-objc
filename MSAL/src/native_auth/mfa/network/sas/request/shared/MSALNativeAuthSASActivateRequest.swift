@@ -27,20 +27,25 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASActivateRequest: MSALNativeAuthSASActivationRequest {
-    init(
-        code: String, token: String, deviceName: String, endpoint: URL,
-        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
-    ) throws {
-        try super.init(operation: .activateNew, endpoint: endpoint, fields: [
-            XML(name: "activationParams", children: [
-                XML(name: "ActivationCode", text: code)
-            ] + format.activationBinding() + [
-                XML(name: "DeviceToken", text: token),
-                XML(name: "DeviceName", text: deviceName),
-                XML(name: "OathCounter", text: MSALNativeAuthSASDeviceMetadata.counter),
-                XML(name: "Version", text: MSALNativeAuthSASDeviceMetadata.version)
-            ])
-        ], format: format, makeSessionManager: makeSessionManager)
+internal class MSALNativeAuthSASActivateRequest: MSALNativeAuthSASActivationRequest {
+    static func activationCodeField(_ code: String) -> XML {
+        XML(name: "ActivationCode", text: code)
+    }
+
+    static func deviceFields(token: String, deviceName: String) -> [XML] {
+        [
+            XML(name: "DeviceToken", text: token),
+            XML(name: "DeviceName", text: deviceName),
+            XML(name: "OathCounter", text: MSALNativeAuthSASDeviceMetadata.counter),
+            XML(name: "Version", text: MSALNativeAuthSASDeviceMetadata.version)
+        ]
+    }
+
+    init(endpoint: URL, activationFields: [XML], route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory) throws {
+        try super.init(
+            operation: .activateNew, endpoint: endpoint,
+            fields: [XML(name: "activationParams", children: activationFields)],
+            route: route, makeSessionManager: makeSessionManager
+        )
     }
 }

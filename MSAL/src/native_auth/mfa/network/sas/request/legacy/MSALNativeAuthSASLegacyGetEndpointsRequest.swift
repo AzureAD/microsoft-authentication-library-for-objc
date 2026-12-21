@@ -34,8 +34,11 @@ private extension MSALNativeAuthSASPhoneAppOperation {
 internal final class MSALNativeAuthSASLegacyGetEndpointsRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
         endpoint: URL,
-        format: MSALNativeAuthSASLegacyRequestFormat, makeSessionManager: SessionFactory
+        makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: .getEndpoints, endpoint: endpoint, fields: [], format: format, makeSessionManager: makeSessionManager)
+        try super.init(
+            operation: .getEndpoints, endpoint: endpoint, fields: [],
+            route: MSALNativeAuthSASLegacyRoute.phoneApp, makeSessionManager: makeSessionManager
+        )
     }
 }

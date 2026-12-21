@@ -30,10 +30,10 @@ import Foundation
 internal final class MSALNativeAuthSASConfirmActivationRequest: MSALNativeAuthSASActivationRequest {
     init(
         code: String, endpoint: URL,
-        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
+        route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
     ) throws {
         try super.init(operation: .confirmActivation, endpoint: endpoint, fields: [
             XML(name: "confirmationCode", text: code)
-        ], format: format, makeSessionManager: makeSessionManager)
+        ], route: route, makeSessionManager: makeSessionManager)
     }
 }

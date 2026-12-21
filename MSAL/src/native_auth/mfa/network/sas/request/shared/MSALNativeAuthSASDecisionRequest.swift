@@ -27,18 +27,71 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASDecisionRequest: MSALNativeAuthSASPhoneAppRequest {
+internal enum MSALNativeAuthSASDecision {
+    case number(String)
+    case result(approved: Bool)
+
+    var operation: MSALNativeAuthSASPhoneAppOperation {
+        switch self {
+        case .number: return .pinValidation
+        case .result: return .authenticationResult
+        }
+    }
+
+    var approving: Bool {
+        switch self {
+        case .number: return true
+        case .result(let approved): return approved
+        }
+    }
+
+    func fields(authenticate: Bool) -> [MSALNativeAuthMFAXMLElement] {
+        typealias XML = MSALNativeAuthMFAXMLElement
+        switch self {
+        case .number(let number):
+            return [XML(name: "authenticate", text: authenticate ? "yes" : "no"), XML(name: "selectedEntropyNumber", text: number)]
+        case .result(let approved):
+            return [XML(name: "authenticationResult", text: approved ? "1" : "2")]
+        }
+    }
+
+    func validatedAppLockUsage(
+        challenge: MSALNativeAuthSASAuthenticationResult, account: MSALNativeAuthMFAAccountRecord,
+        evidence: MSALNativeAuthMFAAppLockEvidence, appLockEnabled: Bool
+    ) throws -> Bool? {
+        typealias Failure = MSALNativeAuthMFAError.Reason
+        guard challenge.matches(account) else { throw Failure.invalidSession }
+        guard challenge.policySupported else { throw Failure.unsupportedPolicy }
+        switch self {
+        case .number(let number):
+            guard challenge.requiresNumberMatching else { throw Failure.unsupportedPolicy }
+            guard MSALNativeAuthMFANotification.isEntropyNumber(number) else { throw Failure.invalidNumber }
+        case .result(let approved):
+            guard !approved || !challenge.requiresNumberMatching else { throw Failure.unsupportedPolicy }
+        }
+        let used = try evidence.validatedUsage(for: challenge, approving: approving)
+        guard appLockEnabled || (!challenge.requiresAppLock && !used) else {
+            throw Failure.unsupportedPolicy
+        }
+        return appLockEnabled ? used : nil
+    }
+}
+
+internal protocol MSALNativeAuthSASDecisionBuilding where Self: MSALNativeAuthSASDecisionRequest {
     init(
-        challenge: MSALNativeAuthSASAuthenticationResult, token: String, account: MSALNativeAuthMFAAccountRecord,
-        decision: MSALNativeAuthSASDecision, evidence: MSALNativeAuthMFAAppLockEvidence, endpoint: URL,
-        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
+        decision: MSALNativeAuthSASDecision, guid: String, token: String, account: MSALNativeAuthMFAAccountRecord,
+        appLockUsed: Bool?, endpoint: URL, makeSessionManager: MSALNativeAuthMFASASRequest.SessionFactory
+    ) throws
+}
+
+internal class MSALNativeAuthSASDecisionRequest: MSALNativeAuthSASPhoneAppRequest {
+    init(
+        decision: MSALNativeAuthSASDecision, fields: [XML], account: MSALNativeAuthMFAAccountRecord,
+        endpoint: URL, route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
     ) throws {
-        let fields = try format.decisionFields(
-            decision, challenge: challenge, account: account, evidence: evidence, token: token
-        )
         try super.init(
             operation: decision.operation, endpoint: endpoint, fields: fields,
-            headers: Self.routingHeaders(account), format: format, makeSessionManager: makeSessionManager
+            headers: Self.routingHeaders(account), route: route, makeSessionManager: makeSessionManager
         )
     }
 }

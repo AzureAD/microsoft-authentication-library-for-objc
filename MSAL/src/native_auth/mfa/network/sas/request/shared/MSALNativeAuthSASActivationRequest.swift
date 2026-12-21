@@ -39,19 +39,16 @@ internal class MSALNativeAuthSASActivationRequest: MSALNativeAuthMFASASRequest {
     private static let soapActionHeader = "SOAPAction"
     static let activationService = "PfPaWs.asmx"
 
-    private let format: any MSALNativeAuthSASResponseHandling
     private let operation: MSALNativeAuthSASActivationOperation
 
     init(
         operation: MSALNativeAuthSASActivationOperation,
-        endpoint registrationURL: URL,
+        endpoint base: URL,
         fields: [XML],
-        format: any MSALNativeAuthSASRequestFormat,
+        route: any MSALNativeAuthMFASASRoute,
         makeSessionManager: SessionFactory
     ) throws {
         self.operation = operation
-        self.format = format.responses
-        let base = try format.activationBase(registrationURL)
         let endpoint = base.lastPathComponent.caseInsensitiveCompare(Self.activationService) == .orderedSame
             ? base : base.appendingPathComponent(Self.activationService)
         let method = XML(name: operation.rawValue, attributes: ["xmlns": Self.namespace], children: fields)
@@ -64,14 +61,16 @@ internal class MSALNativeAuthSASActivationRequest: MSALNativeAuthMFASASRequest {
             endpoint: endpoint,
             envelope: envelope,
             headers: [Self.soapActionHeader: Self.namespace + "/" + operation.rawValue],
-            route: format.activationRoute,
+            route: route,
             correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
             makeSessionManager: makeSessionManager
         )
     }
 
-    func sendSASRequest(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFASASResponse {
+    func sendSASRequest(
+        using parser: MSALNativeAuthSASActivationResponse.Type, isolation: isolated (any Actor)? = #isolation
+    ) async throws -> MSALNativeAuthMFASASResponse {
         let response = try await sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self, isolation: isolation)
-        return try format.activationResponse(response, operation: operation)
+        return try parser.parse(response, operation: operation)
     }
 }

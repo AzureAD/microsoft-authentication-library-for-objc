@@ -30,7 +30,7 @@ import Foundation
 internal final class MSALNativeAuthSASValidateDeviceTokenRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
         guid: String, token: String, endpoint: URL,
-        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
+        route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
     ) throws {
         let fields = [
             Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: true),
@@ -40,7 +40,7 @@ internal final class MSALNativeAuthSASValidateDeviceTokenRequest: MSALNativeAuth
         try super.init(
             operation: .validateDeviceToken, endpoint: endpoint,
             fields: fields,
-            format: format, makeSessionManager: makeSessionManager
+            route: route, makeSessionManager: makeSessionManager
         )
     }
 }

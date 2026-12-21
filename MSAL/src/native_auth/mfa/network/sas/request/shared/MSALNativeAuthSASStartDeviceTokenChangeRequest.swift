@@ -27,19 +27,21 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASStartDeviceTokenChangeRequest: MSALNativeAuthSASPhoneAppRequest {
-    init(
-        account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL,
-        format: any MSALNativeAuthSASRequestFormat, makeSessionManager: SessionFactory
-    ) throws {
-        let package = [
-            XML(name: "appPackageName", text: try format.packageName()),
+internal class MSALNativeAuthSASStartDeviceTokenChangeRequest: MSALNativeAuthSASPhoneAppRequest {
+    static func deviceFields(token: String, environment: MSALNativeAuthMFAAPNsEnvironment, packageName: String) -> [XML] {
+        [XML(name: "newDeviceToken", text: token)] + versionFields + [
+            XML(name: "appPackageName", text: packageName),
             XML(name: "notificationType", text: environment == .sandbox ? "APNS_SANDBOX" : "APNS2")
         ]
-        let fields = format.rotationBinding + [XML(name: "newDeviceToken", text: token)] + Self.versionFields + package
+    }
+
+    init(
+        account: MSALNativeAuthMFAAccountRecord, endpoint: URL, fields: [XML],
+        route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
+    ) throws {
         try super.init(
             operation: .startDeviceTokenChange, endpoint: endpoint, fields: fields,
-            headers: Self.routingHeaders(account), format: format, makeSessionManager: makeSessionManager
+            headers: Self.routingHeaders(account), route: route, makeSessionManager: makeSessionManager
         )
     }
 }

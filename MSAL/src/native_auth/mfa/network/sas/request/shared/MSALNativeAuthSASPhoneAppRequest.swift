@@ -54,7 +54,6 @@ internal class MSALNativeAuthSASPhoneAppRequest: MSALNativeAuthMFASASRequest {
     static let protocolVersion = "1.6"
     static let requestIdKey = "request-id"
     private let requestId: String
-    private let format: any MSALNativeAuthSASResponseHandling
     private let operation: MSALNativeAuthSASPhoneAppOperation
 
     init(
@@ -62,11 +61,10 @@ internal class MSALNativeAuthSASPhoneAppRequest: MSALNativeAuthMFASASRequest {
         endpoint: URL,
         fields: [XML],
         headers: [String: String] = [:],
-        format: any MSALNativeAuthSASRequestFormat,
+        route: any MSALNativeAuthMFASASRoute,
         makeSessionManager: SessionFactory
     ) throws {
         self.operation = operation
-        self.format = format.responses
         let requestId = UUID().uuidString.lowercased()
         self.requestId = requestId
         let request = XML(name: operation.xmlTags.request, children: fields)
@@ -80,15 +78,17 @@ internal class MSALNativeAuthSASPhoneAppRequest: MSALNativeAuthMFASASRequest {
             endpoint: endpoint,
             envelope: Self.makeEnvelope(for: request, requestId: requestId),
             headers: requestHeaders,
-            route: format.phoneAppRoute,
+            route: route,
             correlationId: MSALNativeAuthMFAManager.currentOperationCorrelationId ?? UUID(),
             makeSessionManager: makeSessionManager
         )
     }
 
-    func sendSASRequest(isolation: isolated (any Actor)? = #isolation) async throws -> MSALNativeAuthMFASASResponse {
+    func sendSASRequest(
+        using parser: MSALNativeAuthSASPhoneAppResponse.Type, isolation: isolated (any Actor)? = #isolation
+    ) async throws -> MSALNativeAuthMFASASResponse {
         let response = try await sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self, isolation: isolation)
-        return try response.phoneAppResponse(for: operation, requestId: requestId, format: format)
+        return try parser.parse(response, operation: operation, requestId: requestId)
     }
 
     private static func makeEnvelope(for request: XML, requestId: String) -> XML {

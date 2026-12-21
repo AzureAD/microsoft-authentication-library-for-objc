@@ -27,38 +27,20 @@
 
 import Foundation
 
-private typealias Failure = MSALNativeAuthMFAError.Reason
-
-internal struct MSALNativeAuthSASLegacyResponse: MSALNativeAuthSASResponseHandling {
-    func fetchedChallenge(
-        _ response: Response, guid: String, account _: MSALNativeAuthMFAAccountRecord?
-    ) throws -> MSALNativeAuthSASAuthenticationResult {
-        let info = try response.xml.child("phoneAppInfo")
-        let challenge = try MSALNativeAuthSASAuthenticationResult(
-            xml: response.xml, info: info, expectedGuid: guid, replicationScope: info.value("replicationScope"),
-            allowsDeviceBasedPush: allowsDeviceBasedPush
-        )
-        if try info.optionalValue("username") == "",
-           try challenge.registrationId.isEmpty || info.optionalValue("groupKey") == "" {
-            throw Failure.expiredAuthenticationChallenge
-        }
-        return challenge
-    }
-
-    func pendingAuthentication(_ response: Response) throws -> MSALNativeAuthSASPendingAuthentication? {
+internal final class MSALNativeAuthSASLegacyCheckForAuthenticationResponse:
+    MSALNativeAuthSASCheckForAuthenticationResponse, MSALNativeAuthSASDiscoveryParsing {
+    static func parse(_ response: Response) throws -> MSALNativeAuthSASPendingAuthentication? {
         let dosPreventerRejected = "100"
         let noPendingAuthentication = "101"
-        let code = try response.resultCode(field: "checkForAuthenticationResult")
+        let code = try response.resultCode(field: resultField)
         switch code {
         case dosPreventerRejected:
             MSALNativeAuthLogger.log(level: .error, context: nil, format: "Pending MFA discovery rejected the DOS preventer.")
             return nil
         case noPendingAuthentication:
             return nil
-        case MSALNativeAuthSASResultCode.success:
-            break
         default:
-            throw Failure.serviceFailure(operation: "CheckForAuthentication", code: code)
+            try requireSuccess(code)
         }
 
         let xml = response.xml

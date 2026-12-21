@@ -27,12 +27,14 @@
 
 import Foundation
 
-internal extension MSALNativeAuthMFASASResponse {
+internal class MSALNativeAuthSASActivationResponse {
+    typealias Response = MSALNativeAuthMFASASResponse
     private static let soapFaultCode = "SOAPFault"
     private static let maximumErrorCodeLength = 10
     private static let errorElement = "error"
 
-    func activationResponse(for operation: MSALNativeAuthSASActivationOperation) throws -> MSALNativeAuthMFASASResponse {
+    class func parse(_ envelope: Response, operation: MSALNativeAuthSASActivationOperation) throws -> Response {
+        let xml = envelope.xml
         guard xml.name == MSALNativeAuthSASActivationOperation.envelopeName else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
@@ -45,7 +47,7 @@ internal extension MSALNativeAuthMFASASResponse {
         let outcome = try response.value(operation.rawValue + "Result").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch outcome {
         case "true", "1":
-            return MSALNativeAuthMFASASResponse(response)
+            return Response(response)
         case "false", "0":
             let code = try enrollmentRejectionCode(in: response)
             throw MSALNativeAuthMFAError.Reason.enrollmentRejected(code: code)
@@ -54,17 +56,17 @@ internal extension MSALNativeAuthMFASASResponse {
         }
     }
 
-    private func enrollmentRejectionCode(in response: MSALNativeAuthMFAXMLElement) throws -> String {
+    private static func enrollmentRejectionCode(in response: MSALNativeAuthMFAXMLElement) throws -> String {
         guard response.children.contains(where: { $0.name == Self.errorElement }),
               let value = try response.child(Self.errorElement).optionalValue("Code") else {
-            return Self.rejectedCode
+            return Response.rejectedCode
         }
 
         // Only propagate short numeric codes, never arbitrary service text.
         let code = value.trimmingCharacters(in: .whitespacesAndNewlines)
         let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
         guard !code.isEmpty, code.utf8.count <= Self.maximumErrorCodeLength, code.utf8.allSatisfy(digits.contains) else {
-            return Self.rejectedCode
+            return Response.rejectedCode
         }
         return code
     }
