@@ -33,17 +33,27 @@ internal protocol MSALNativeAuthSASStartTokenChangeBuilding where Self: MSALNati
 
 internal class MSALNativeAuthSASStartDeviceTokenChangeRequest: MSALNativeAuthSASPhoneAppRequest {
     required init(
-        account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment,
-        packageName: String, applicationFields: [XML], endpoint: URL,
-        route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
+        account: MSALNativeAuthMFAAccountRecord,
+        token: String,
+        environment: MSALNativeAuthMFAAPNsEnvironment,
+        packageName: String,
+        applicationFields: [XML],
+        endpoint: URL,
+        route: any MSALNativeAuthMFASASRoute,
+        makeSessionManager: SessionFactory
     ) throws {
         let fields = applicationFields + [XML(name: "newDeviceToken", text: token)] + Self.versionFields + [
             XML(name: "appPackageName", text: packageName),
             XML(name: "notificationType", text: environment == .sandbox ? "APNS_SANDBOX" : "APNS2")
         ]
+
         try super.init(
-            operation: .startDeviceTokenChange, endpoint: endpoint, fields: fields,
-            headers: Self.routingHeaders(account), route: route, makeSessionManager: makeSessionManager
+            operation: .startDeviceTokenChange,
+            endpoint: endpoint,
+            fields: fields,
+            headers: Self.routingHeaders(account),
+            route: route,
+            makeSessionManager: makeSessionManager
         )
     }
 }

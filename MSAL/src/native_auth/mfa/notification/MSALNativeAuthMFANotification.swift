@@ -102,8 +102,14 @@ internal enum MSALNativeAuthSASNotification: Sendable {
             default: throw invalid
             }
             return try .validation(MSALNativeAuthSASValidationNotification(
-                guid: guid, endpoint: endpoint, scenario: scenario, counter: counter.flatMap { UInt64($0) }, tenantId: tenant,
-                replicationScope: string(Key.scope), routingHint: string(Key.hint), countryCode: string(Key.country),
+                guid: guid,
+                endpoint: endpoint,
+                scenario: scenario,
+                counter: counter.flatMap { UInt64($0) },
+                tenantId: tenant,
+                replicationScope: string(Key.scope),
+                routingHint: string(Key.hint),
+                countryCode: string(Key.country),
                 objectId: string(Key.objectId, allowsEmpty: false)
             ))
         }
@@ -149,7 +155,8 @@ internal enum MSALNativeAuthMFANotification {
     }
 
     private static func validatedPushPolicy(
-        _ fields: [String: String], allowsDeviceBasedPush: Bool
+        _ fields: [String: String],
+        allowsDeviceBasedPush: Bool
     ) throws -> Bool {
         guard fields.values.allSatisfy({ $0.utf8.count <= 4096 }) else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
@@ -171,7 +178,9 @@ internal enum MSALNativeAuthMFANotification {
         }
 
         return try requiresNumberMatching(
-            entropy: entropyFields.compactMap { fields[$0] }, policy: fields[Key.policy] ?? "", allowsDeviceBasedPush: allowsDeviceBasedPush
+            entropy: entropyFields.compactMap { fields[$0] },
+            policy: fields[Key.policy] ?? "",
+            allowsDeviceBasedPush: allowsDeviceBasedPush
         )
     }
 

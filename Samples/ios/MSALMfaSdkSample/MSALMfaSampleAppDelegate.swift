@@ -48,7 +48,8 @@ final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNot
             })
             push = registration
             model = MSALMfaSampleModel(
-                sdk: sdk, registerForPush: registration.register,
+                sdk: sdk,
+                registerForPush: registration.register,
                 tokenProvider: MSALMfaSampleWebTokenProvider(clientId: clientId)
             )
         }

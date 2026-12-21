@@ -37,7 +37,9 @@ internal final class MSALNativeAuthSASEEIDAuthenticationChallengeResponse: MSALN
     }
 
     override class func validate(
-        _ challenge: MSALNativeAuthSASAuthenticationResult, info _: XML, account: MSALNativeAuthMFAAccountRecord?
+        _ challenge: MSALNativeAuthSASAuthenticationResult,
+        info _: XML,
+        account: MSALNativeAuthMFAAccountRecord?
     ) throws {
         try MSALNativeAuthSASEEIDIdentity.validate(tenantId: challenge.tenantId, objectId: challenge.objectId)
         guard !challenge.registrationId.isEmpty, !challenge.dosPreventer.isEmpty else { throw Failure.invalidResponse }

@@ -29,13 +29,23 @@ import Foundation
 
 internal final class MSALNativeAuthSASCheckForAuthenticationRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
-        account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL,
-        route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
+        account: MSALNativeAuthMFAAccountRecord,
+        previousToken: String?,
+        endpoint: URL,
+        route: any MSALNativeAuthMFASASRoute,
+        makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: .checkForAuthentication, endpoint: endpoint, fields: [
-            XML(name: "dosPreventer", text: account.dosPreventer),
-            XML(name: "deviceToken", text: account.activatedToken, attributes: ["notificationType": "apns"]),
-            XML(name: "previousDeviceToken", text: previousToken ?? "")
-        ] + Self.versionFields, headers: Self.routingHeaders(account), route: route, makeSessionManager: makeSessionManager)
+        try super.init(
+            operation: .checkForAuthentication,
+            endpoint: endpoint,
+            fields: [
+                XML(name: "dosPreventer", text: account.dosPreventer),
+                XML(name: "deviceToken", text: account.activatedToken, attributes: ["notificationType": "apns"]),
+                XML(name: "previousDeviceToken", text: previousToken ?? "")
+            ] + Self.versionFields,
+            headers: Self.routingHeaders(account),
+            route: route,
+            makeSessionManager: makeSessionManager
+        )
     }
 }

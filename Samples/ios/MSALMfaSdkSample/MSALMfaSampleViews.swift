@@ -60,8 +60,12 @@ struct MSALMfaSampleAccountsView: View
         )
     }
 
-    init(model: MSALMfaSampleModel, pushRegistration: MSALMfaSamplePushRegistration? = nil,
-         client: Binding<MSALMfaSampleAppDelegate.Client>? = nil, hasEEID: Bool = false)
+    init(
+        model: MSALMfaSampleModel,
+        pushRegistration: MSALMfaSamplePushRegistration? = nil,
+        client: Binding<MSALMfaSampleAppDelegate.Client>? = nil,
+        hasEEID: Bool = false
+    )
     {
         self.client = client
         self.hasEEID = hasEEID

@@ -56,7 +56,8 @@ internal enum MSALNativeAuthSASDecision {
     }
 
     func validatedAppLockUsage(
-        challenge: MSALNativeAuthSASAuthenticationResult, account: MSALNativeAuthMFAAccountRecord,
+        challenge: MSALNativeAuthSASAuthenticationResult,
+        account: MSALNativeAuthMFAAccountRecord,
         evidence: MSALNativeAuthMFAAppLockEvidence
     ) throws -> Bool {
         typealias Failure = MSALNativeAuthMFAError.Reason
@@ -81,14 +82,25 @@ internal class MSALNativeAuthSASDecisionRequest: MSALNativeAuthSASPhoneAppReques
     }
 
     required init(
-        decision: MSALNativeAuthSASDecision, guid: String, token: String, account: MSALNativeAuthMFAAccountRecord,
-        appLockUsed: Bool, endpoint: URL, route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
+        decision: MSALNativeAuthSASDecision,
+        guid: String,
+        token: String,
+        account: MSALNativeAuthMFAAccountRecord,
+        appLockUsed: Bool,
+        endpoint: URL,
+        route: any MSALNativeAuthMFASASRoute,
+        makeSessionManager: SessionFactory
     ) throws {
         let fields = try Self.decisionContext(guid: guid, token: token)
             + Self.decisionPayload(decision) + [XML(name: Self.appLockUsageKey, text: appLockUsed ? "yes" : "no")]
+
         try super.init(
-            operation: decision.operation, endpoint: endpoint, fields: fields,
-            headers: Self.routingHeaders(account), route: route, makeSessionManager: makeSessionManager
+            operation: decision.operation,
+            endpoint: endpoint,
+            fields: fields,
+            headers: Self.routingHeaders(account),
+            route: route,
+            makeSessionManager: makeSessionManager
         )
     }
 }

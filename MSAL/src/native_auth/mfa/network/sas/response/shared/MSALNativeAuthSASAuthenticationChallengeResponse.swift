@@ -34,12 +34,17 @@ internal class MSALNativeAuthSASAuthenticationChallengeResponse {
     class var allowsDeviceBasedPush: Bool { false }
 
     final class func parse(
-        _ response: Response, guid: String, account: MSALNativeAuthMFAAccountRecord?
+        _ response: Response,
+        guid: String,
+        account: MSALNativeAuthMFAAccountRecord?
     ) throws -> MSALNativeAuthSASAuthenticationResult {
         let info = try response.xml.child("phoneAppInfo")
         let challenge = try MSALNativeAuthSASAuthenticationResult(
-            xml: response.xml, info: info, expectedGuid: guid,
-            replicationScope: replicationScope(in: info), allowsDeviceBasedPush: allowsDeviceBasedPush
+            xml: response.xml,
+            info: info,
+            expectedGuid: guid,
+            replicationScope: replicationScope(in: info),
+            allowsDeviceBasedPush: allowsDeviceBasedPush
         )
         try validate(challenge, info: info, account: account)
         return challenge

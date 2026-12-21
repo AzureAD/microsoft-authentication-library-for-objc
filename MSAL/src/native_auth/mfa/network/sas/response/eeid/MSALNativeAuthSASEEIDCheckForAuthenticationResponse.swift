@@ -38,8 +38,10 @@ internal final class MSALNativeAuthSASEEIDCheckForAuthenticationResponse:
         let username = try xml.value("username")
         guard !username.isEmpty else { throw Failure.invalidResponse }
         return try MSALNativeAuthSASPendingAuthentication(
-            xml: xml, registrationId: response.registrationId(),
-            endpoint: MSALNativeAuthSASEEIDRoute.notification(xml.value("padUrl")), username: username
+            xml: xml,
+            registrationId: response.registrationId(),
+            endpoint: MSALNativeAuthSASEEIDRoute.notification(xml.value("padUrl")),
+            username: username
         )
     }
 }

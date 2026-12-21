@@ -74,8 +74,11 @@ internal extension MSALNativeAuthSASAuthenticationResult {
     }
 
     init(
-        xml: MSALNativeAuthMFAXMLElement, info: MSALNativeAuthMFAXMLElement, expectedGuid: String,
-        replicationScope: String, allowsDeviceBasedPush: Bool
+        xml: MSALNativeAuthMFAXMLElement,
+        info: MSALNativeAuthMFAXMLElement,
+        expectedGuid: String,
+        replicationScope: String,
+        allowsDeviceBasedPush: Bool
     ) throws {
         typealias Notification = MSALNativeAuthMFANotification
         let guid = try xml.value("guid")
@@ -95,16 +98,25 @@ internal extension MSALNativeAuthSASAuthenticationResult {
         let first = try info.value(Notification.firstEntropyField)
         let remaining = try Notification.entropyFields.dropFirst().compactMap { try info.optionalValue($0) }
         let requiresNumber = try Notification.requiresNumberMatching(
-            entropy: [first] + remaining, policy: info.optionalValue(MSALNativeAuthSASNotification.Key.policy) ?? "",
+            entropy: [first] + remaining,
+            policy: info.optionalValue(MSALNativeAuthSASNotification.Key.policy) ?? "",
             allowsDeviceBasedPush: allowsDeviceBasedPush
         )
 
         try self.init(
-            guid: guid, registrationId: info.value("phoneAppDetailId"), tenantId: info.value("tenantId"),
-            objectId: info.value("azureObjectId"), replicationScope: replicationScope,
-            routingHint: info.optionalValue("routingHint") ?? "", countryCode: info.optionalValue("countryCode") ?? "",
-            dosPreventer: xml.value("dosPreventer"), requiresNumberMatching: requiresNumber, policySupported: true,
-            serverContext: nil, accountName: info.optionalValue("phoneAppAccountName"), requiresAppLock: appLock == Self.enabled
+            guid: guid,
+            registrationId: info.value("phoneAppDetailId"),
+            tenantId: info.value("tenantId"),
+            objectId: info.value("azureObjectId"),
+            replicationScope: replicationScope,
+            routingHint: info.optionalValue("routingHint") ?? "",
+            countryCode: info.optionalValue("countryCode") ?? "",
+            dosPreventer: xml.value("dosPreventer"),
+            requiresNumberMatching: requiresNumber,
+            policySupported: true,
+            serverContext: nil,
+            accountName: info.optionalValue("phoneAppAccountName"),
+            requiresAppLock: appLock == Self.enabled
         )
     }
 

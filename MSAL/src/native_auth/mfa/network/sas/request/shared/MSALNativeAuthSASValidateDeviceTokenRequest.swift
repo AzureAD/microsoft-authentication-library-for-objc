@@ -29,18 +29,24 @@ import Foundation
 
 internal final class MSALNativeAuthSASValidateDeviceTokenRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
-        guid: String, token: String, endpoint: URL,
-        route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
+        guid: String,
+        token: String,
+        endpoint: URL,
+        route: any MSALNativeAuthMFASASRoute,
+        makeSessionManager: SessionFactory
     ) throws {
         let fields = [
             Self.phoneAppContext(guid: guid, token: token, proof: "", needsDos: true),
             XML(name: "validationResult", text: "yes"),
             XML(name: "accounts")
         ]
+
         try super.init(
-            operation: .validateDeviceToken, endpoint: endpoint,
+            operation: .validateDeviceToken,
+            endpoint: endpoint,
             fields: fields,
-            route: route, makeSessionManager: makeSessionManager
+            route: route,
+            makeSessionManager: makeSessionManager
         )
     }
 }

@@ -33,8 +33,12 @@ internal class MSALNativeAuthSASActivateRequest: MSALNativeAuthSASActivationRequ
     class func additionalActivationFields() throws -> [XML] { [] }
 
     required init(
-        code: String, token: String, deviceName: String, endpoint: URL,
-        route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
+        code: String,
+        token: String,
+        deviceName: String,
+        endpoint: URL,
+        route: any MSALNativeAuthMFASASRoute,
+        makeSessionManager: SessionFactory
     ) throws {
         let fields = [
             XML(name: "ActivationCode", text: code)
@@ -44,10 +48,13 @@ internal class MSALNativeAuthSASActivateRequest: MSALNativeAuthSASActivationRequ
             XML(name: "OathCounter", text: MSALNativeAuthSASDeviceMetadata.counter),
             XML(name: "Version", text: MSALNativeAuthSASDeviceMetadata.version)
         ]
+
         try super.init(
-            operation: .activateNew, endpoint: Self.activationBase(endpoint),
+            operation: .activateNew,
+            endpoint: Self.activationBase(endpoint),
             fields: [XML(name: "activationParams", children: fields)],
-            route: route, makeSessionManager: makeSessionManager
+            route: route,
+            makeSessionManager: makeSessionManager
         )
     }
 }

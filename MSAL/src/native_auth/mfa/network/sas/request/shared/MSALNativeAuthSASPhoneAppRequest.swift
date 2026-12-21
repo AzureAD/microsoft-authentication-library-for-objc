@@ -85,23 +85,35 @@ internal class MSALNativeAuthSASPhoneAppRequest: MSALNativeAuthMFASASRequest {
     }
 
     func sendSASRequest(
-        using parser: MSALNativeAuthSASPhoneAppResponse.Type, isolation: isolated (any Actor)? = #isolation
+        using parser: MSALNativeAuthSASPhoneAppResponse.Type,
+        isolation: isolated (any Actor)? = #isolation
     ) async throws -> MSALNativeAuthMFASASResponse {
         let response = try await sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self, isolation: isolation)
         return try parser.parse(response, operation: operation, requestId: requestId)
     }
 
     private static func makeEnvelope(for request: XML, requestId: String) -> XML {
-        let header = XML(name: "header", children: [
-            XML(name: "source", children: [
-                XML(name: "component", attributes: ["type": "pfsvc", "role": "master"], children: [
-                    XML(name: "host", attributes: ["ip": "", "hostname": "", "serverId": ""])
-                ])
-            ])
-        ])
+        let header = XML(
+            name: "header",
+            children: [
+                XML(
+                    name: "source",
+                    children: [
+                        XML(
+                            name: "component",
+                            attributes: ["type": "pfsvc", "role": "master"],
+                            children: [
+                                XML(name: "host", attributes: ["ip": "", "hostname": "", "serverId": ""])
+                            ]
+                        )
+                    ]
+                )
+            ]
+        )
         let attributes = [requestIdKey: requestId, "language": "en", "async": "0", "response-url": ""]
         return XML(
-            name: MSALNativeAuthSASPhoneAppOperation.envelopeName, attributes: ["version": protocolVersion],
+            name: MSALNativeAuthSASPhoneAppOperation.envelopeName,
+            attributes: ["version": protocolVersion],
             children: [header, XML(name: "request", attributes: attributes, children: [request])]
         )
     }
@@ -115,21 +127,30 @@ internal class MSALNativeAuthSASPhoneAppRequest: MSALNativeAuthMFASASRequest {
     }
 
     static var versionFields: [XML] {
-        [XML(name: "version", text: MSALNativeAuthSASDeviceMetadata.version), XML(name: "osVersion", text: MSALNativeAuthSASDeviceMetadata.osVersion)]
+        [
+            XML(name: "version", text: MSALNativeAuthSASDeviceMetadata.version),
+            XML(name: "osVersion", text: MSALNativeAuthSASDeviceMetadata.osVersion)
+        ]
     }
 
     static func phoneAppContext(guid: String, token: String, proof: String, needsDos: Bool) -> XML {
-        XML(name: "phoneAppContext", children: [
-            XML(name: "guid", text: guid), XML(name: "oathCode", text: proof),
-            XML(name: "needDosPreventer", text: needsDos ? "yes" : "no"),
-            XML(name: "deviceToken", text: token)
-        ] + versionFields)
+        XML(
+            name: "phoneAppContext",
+            children: [
+                XML(name: "guid", text: guid),
+                XML(name: "oathCode", text: proof),
+                XML(name: "needDosPreventer", text: needsDos ? "yes" : "no"),
+                XML(name: "deviceToken", text: token)
+            ] + versionFields
+        )
     }
 
     static func routingHeaders(_ account: MSALNativeAuthMFAAccountRecord) -> [String: String] {
         [
-            "x-ms-client-tenant-id": account.tenantId, "x-ms-client-replication-scope": account.replicationScope,
-            "x-ms-routing-hint": account.routingHint, "x-ms-client-tenant-country-code": account.countryCode
+            "x-ms-client-tenant-id": account.tenantId,
+            "x-ms-client-replication-scope": account.replicationScope,
+            "x-ms-routing-hint": account.routingHint,
+            "x-ms-client-tenant-country-code": account.countryCode
         ]
     }
 }

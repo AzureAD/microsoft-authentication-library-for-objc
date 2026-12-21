@@ -31,7 +31,9 @@ internal final class MSALNativeAuthSASLegacyAuthenticationChallengeResponse: MSA
     private typealias Failure = MSALNativeAuthMFAError.Reason
 
     override class func validate(
-        _ challenge: MSALNativeAuthSASAuthenticationResult, info: XML, account _: MSALNativeAuthMFAAccountRecord?
+        _ challenge: MSALNativeAuthSASAuthenticationResult,
+        info: XML,
+        account _: MSALNativeAuthMFAAccountRecord?
     ) throws {
         if try info.optionalValue("username") == "",
            try challenge.registrationId.isEmpty || info.optionalValue("groupKey") == "" {

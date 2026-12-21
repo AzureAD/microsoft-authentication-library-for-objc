@@ -29,8 +29,13 @@ import Foundation
 
 internal final class MSALNativeAuthSASCompleteDeviceTokenChangeRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
-        account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64,
-        applicationFields: [XML], endpoint: URL, route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
+        account: MSALNativeAuthMFAAccountRecord,
+        token: String,
+        counter: UInt64,
+        applicationFields: [XML],
+        endpoint: URL,
+        route: any MSALNativeAuthMFASASRoute,
+        makeSessionManager: SessionFactory
     ) throws {
         let proof = try MSALNativeAuthSASOath.getValidationCode(secret: account.secret, counter: counter)
         let fields = [
@@ -41,9 +46,14 @@ internal final class MSALNativeAuthSASCompleteDeviceTokenChangeRequest: MSALNati
         ]
         let accounts = XML(name: "accounts", children: [XML(name: "account", children: fields)])
         let device = [XML(name: "newDeviceToken", text: token)] + Self.versionFields
+
         try super.init(
-            operation: .completeDeviceTokenChange, endpoint: endpoint, fields: device + [accounts] + applicationFields,
-            headers: Self.routingHeaders(account), route: route, makeSessionManager: makeSessionManager
+            operation: .completeDeviceTokenChange,
+            endpoint: endpoint,
+            fields: device + [accounts] + applicationFields,
+            headers: Self.routingHeaders(account),
+            route: route,
+            makeSessionManager: makeSessionManager
         )
     }
 }

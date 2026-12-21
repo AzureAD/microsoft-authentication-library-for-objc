@@ -52,8 +52,12 @@ internal extension MSALNativeAuthSASPendingAuthentication {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
         try self.init(
-            guid: "", registrationId: registrationId, groupKey: xml.optionalValue("groupKey") ?? "",
-            endpoint: endpoint, username: username, counter: counter
+            guid: "",
+            registrationId: registrationId,
+            groupKey: xml.optionalValue("groupKey") ?? "",
+            endpoint: endpoint,
+            username: username,
+            counter: counter
         )
     }
 }

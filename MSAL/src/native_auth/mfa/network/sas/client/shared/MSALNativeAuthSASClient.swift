@@ -52,7 +52,10 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// - Returns: Activation identity, secret, and confirmation code; these must not be logged.
     /// - Throws: Invalid input/response, enrollment rejection, or an operation error.
     func activate(
-        code: String, endpoint: URL, token: String, deviceName: String
+        code: String,
+        endpoint: URL,
+        token: String,
+        deviceName: String
     ) async throws -> MSALNativeAuthSASActivationResult
 
     /// Confirms activation after enrollment push validation has completed.
@@ -80,7 +83,10 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     ///   - endpoint: Routed SAS destination for the account.
     /// - Throws: Invalid account/token data, a rejected response, or an operation error.
     func startDeviceTokenChange(
-        account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL
+        account: MSALNativeAuthMFAAccountRecord,
+        token: String,
+        environment: MSALNativeAuthMFAAPNsEnvironment,
+        endpoint: URL
     ) async throws
 
     /// Completes a token change using the matching validation push; the caller persists the confirmed token afterward.
@@ -91,7 +97,10 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     ///   - endpoint: Validated callback destination.
     /// - Throws: Invalid or mismatched completion data, a rejected response, or an operation error.
     func completeDeviceTokenChange(
-        account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL
+        account: MSALNativeAuthMFAAccountRecord,
+        token: String,
+        counter: UInt64,
+        endpoint: URL
     ) async throws
 
     /// Discovers pending authentication without treating discovery itself as an actionable challenge.
@@ -102,7 +111,9 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// - Returns: Pending challenge and registration identity, or `nil` only for a recognized no-work response.
     /// - Throws: Invalid discovery data or an operation error; unknown result codes must not be mapped to no work.
     func checkForAuthentication(
-        account: MSALNativeAuthMFAAccountRecord, previousToken: String?, endpoint: URL
+        account: MSALNativeAuthMFAAccountRecord,
+        previousToken: String?,
+        endpoint: URL
     ) async throws -> MSALNativeAuthSASPendingAuthentication?
 
     /// Resolves challenge details for account binding and decision submission.
@@ -117,8 +128,13 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// - Returns: Challenge identity, policy, routing metadata, and opaque context to retain for the decision.
     /// - Throws: Invalid or unsupported lookup data, an invalid response, or an operation error.
     func resolveAuthenticationChallenge(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
-        pushFields: [String: String], accounts: [MSALNativeAuthMFAAccountRecord]
+        guid: String,
+        token: String,
+        account: MSALNativeAuthMFAAccountRecord?,
+        counter: UInt64?,
+        endpoint: URL,
+        pushFields: [String: String],
+        accounts: [MSALNativeAuthMFAAccountRecord]
     ) async throws -> MSALNativeAuthSASAuthenticationResult
 
     /// Submits the number-matching response using this protocol's authentication semantics.
@@ -133,8 +149,11 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     /// No additional authentication-result request is sent for a wrong number.
     /// - Throws: Malformed input/response, an inactive challenge, other service rejections, or an operation error.
     func submitNumberMatchingResponse(
-        challenge: MSALNativeAuthSASAuthenticationResult, token: String,
-        account: MSALNativeAuthMFAAccountRecord, number: String, endpoint: URL,
+        challenge: MSALNativeAuthSASAuthenticationResult,
+        token: String,
+        account: MSALNativeAuthMFAAccountRecord,
+        number: String,
+        endpoint: URL,
         appLockEvidence: MSALNativeAuthMFAAppLockEvidence
     ) async throws -> MSALNativeAuthMFADecision
 
@@ -149,8 +168,11 @@ internal protocol MSALNativeAuthSASClient: Sendable {
     ///   - appLockEvidence: Fresh manager-owned evidence; denial must use `.notUsed`.
     /// - Throws: Invalid or unsupported decision data, a rejected response, or an operation error.
     func authenticationResult(
-        challenge: MSALNativeAuthSASAuthenticationResult, token: String,
-        account: MSALNativeAuthMFAAccountRecord, approved: Bool, endpoint: URL,
+        challenge: MSALNativeAuthSASAuthenticationResult,
+        token: String,
+        account: MSALNativeAuthMFAAccountRecord,
+        approved: Bool,
+        endpoint: URL,
         appLockEvidence: MSALNativeAuthMFAAppLockEvidence
     ) async throws
 

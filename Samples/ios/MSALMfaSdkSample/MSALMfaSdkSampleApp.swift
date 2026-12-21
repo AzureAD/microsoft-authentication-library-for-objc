@@ -58,7 +58,8 @@ private struct MSALMfaSampleRoot: View
         let model = delegate.model
         let push = delegate.pushRegistration
         MSALMfaSampleAccountsView(
-            model: model, pushRegistration: push,
+            model: model,
+            pushRegistration: push,
             client: Binding(get: { delegate.client }, set: { delegate.select($0) }),
             hasEEID: delegate.hasEEID
         )

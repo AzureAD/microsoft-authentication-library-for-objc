@@ -57,6 +57,7 @@ internal class MSALNativeAuthSASActivationRequest: MSALNativeAuthMFASASRequest {
             attributes: ["xmlns:soap": "http://schemas.xmlsoap.org/soap/envelope/"],
             children: [XML(name: "soap:Body", children: [method])]
         )
+
         try super.init(
             endpoint: endpoint,
             envelope: envelope,
@@ -68,7 +69,8 @@ internal class MSALNativeAuthSASActivationRequest: MSALNativeAuthMFASASRequest {
     }
 
     func sendSASRequest(
-        using parser: MSALNativeAuthSASActivationResponse.Type, isolation: isolated (any Actor)? = #isolation
+        using parser: MSALNativeAuthSASActivationResponse.Type,
+        isolation: isolated (any Actor)? = #isolation
     ) async throws -> MSALNativeAuthMFASASResponse {
         let response = try await sendMFARequest(expecting: MSALNativeAuthMFASASResponse.self, isolation: isolation)
         return try parser.parse(response, operation: operation)

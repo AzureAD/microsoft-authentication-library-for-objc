@@ -29,8 +29,13 @@ import Foundation
 
 internal final class MSALNativeAuthSASAuthenticationChallengeRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
-        guid: String, token: String, account: MSALNativeAuthMFAAccountRecord?, counter: UInt64?, endpoint: URL,
-        route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
+        guid: String,
+        token: String,
+        account: MSALNativeAuthMFAAccountRecord?,
+        counter: UInt64?,
+        endpoint: URL,
+        route: any MSALNativeAuthMFASASRoute,
+        makeSessionManager: SessionFactory
     ) throws {
         let proof: String
         if let account, let counter {
@@ -38,8 +43,14 @@ internal final class MSALNativeAuthSASAuthenticationChallengeRequest: MSALNative
         } else {
             proof = ""
         }
-        try super.init(operation: .authentication, endpoint: endpoint, fields: [
-            Self.phoneAppContext(guid: guid, token: token, proof: proof, needsDos: true)
-        ], headers: account.map(Self.routingHeaders) ?? [:], route: route, makeSessionManager: makeSessionManager)
+
+        try super.init(
+            operation: .authentication,
+            endpoint: endpoint,
+            fields: [Self.phoneAppContext(guid: guid, token: token, proof: proof, needsDos: true)],
+            headers: account.map(Self.routingHeaders) ?? [:],
+            route: route,
+            makeSessionManager: makeSessionManager
+        )
     }
 }

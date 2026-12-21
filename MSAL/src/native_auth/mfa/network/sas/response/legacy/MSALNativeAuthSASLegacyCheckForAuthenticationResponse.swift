@@ -47,7 +47,8 @@ internal final class MSALNativeAuthSASLegacyCheckForAuthenticationResponse:
         let host = try xml.value("padUrl")
         guard !host.isEmpty else { return nil }
         return try MSALNativeAuthSASPendingAuthentication(
-            xml: xml, registrationId: response.registrationId(),
+            xml: xml,
+            registrationId: response.registrationId(),
             endpoint: MSALNativeAuthSASLegacyEndpointValidator.notification(host),
             username: xml.value("username")
         )
