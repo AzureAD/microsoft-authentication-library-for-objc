@@ -34,7 +34,7 @@ internal struct MSALNativeAuthSASLegacyClient: MSALNativeAuthSASBaseClient {
     typealias ActivationResponse = MSALNativeAuthSASActivationResponse
     typealias ActivateResponse = MSALNativeAuthSASActivateResponse
     typealias StartRequest = MSALNativeAuthSASLegacyStartDeviceTokenChangeRequest
-    typealias CompleteRequest = MSALNativeAuthSASLegacyCompleteDeviceTokenChangeRequest
+    typealias CompletionResponse = MSALNativeAuthSASCompleteDeviceTokenChangeResponse
     typealias PhoneAppResponse = MSALNativeAuthSASPhoneAppResponse
     typealias ValidationResponse = MSALNativeAuthSASValidateDeviceTokenResponse
     typealias DiscoveryResponse = MSALNativeAuthSASLegacyCheckForAuthenticationResponse

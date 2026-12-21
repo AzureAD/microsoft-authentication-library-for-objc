@@ -27,12 +27,8 @@
 
 import Foundation
 
-internal protocol MSALNativeAuthSASCompleteTokenChangeBuilding where Self: MSALNativeAuthSASCompleteDeviceTokenChangeRequest {
-    associatedtype CompletionResponse: MSALNativeAuthSASCompleteDeviceTokenChangeResponse
-}
-
-internal class MSALNativeAuthSASCompleteDeviceTokenChangeRequest: MSALNativeAuthSASPhoneAppRequest {
-    required init(
+internal final class MSALNativeAuthSASCompleteDeviceTokenChangeRequest: MSALNativeAuthSASPhoneAppRequest {
+    init(
         account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64,
         applicationFields: [XML], endpoint: URL, route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
     ) throws {

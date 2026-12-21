@@ -34,7 +34,7 @@ internal protocol MSALNativeAuthSASBaseClient: MSALNativeAuthSASClient {
     associatedtype ActivationResponse: MSALNativeAuthSASActivationResponse
     associatedtype ActivateResponse: MSALNativeAuthSASActivateResponse
     associatedtype StartRequest: MSALNativeAuthSASStartTokenChangeBuilding
-    associatedtype CompleteRequest: MSALNativeAuthSASCompleteTokenChangeBuilding
+    associatedtype CompletionResponse: MSALNativeAuthSASCompleteDeviceTokenChangeResponse
     associatedtype PhoneAppResponse: MSALNativeAuthSASPhoneAppResponse
     associatedtype ValidationResponse: MSALNativeAuthSASValidateDeviceTokenResponse
     associatedtype DiscoveryResponse: MSALNativeAuthSASDiscoveryParsing
@@ -81,12 +81,12 @@ internal extension MSALNativeAuthSASBaseClient {
     func completeDeviceTokenChange(
         account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL
     ) async throws {
-        let request = try CompleteRequest(
+        let request = try MSALNativeAuthSASCompleteDeviceTokenChangeRequest(
             account: account, token: token, counter: counter, applicationFields: tokenChangeApplicationFields,
             endpoint: endpoint, route: Route.phoneApp, makeSessionManager: makeSessionManager
         )
         let response = try await request.sendSASRequest(using: PhoneAppResponse.self)
-        try CompleteRequest.CompletionResponse.validate(response, registrationId: account.phoneAppDetailId)
+        try CompletionResponse.validate(response, registrationId: account.phoneAppDetailId)
     }
 
     func validateDeviceToken(guid: String, token: String, endpoint: URL) async throws -> MSALNativeAuthSASValidationResult {
