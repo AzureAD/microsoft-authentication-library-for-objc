@@ -465,7 +465,9 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
                 XCTAssertEqual(request.value(forHTTPHeaderField: "SOAPAction"), "http://www.phonefactor.com/PfPaWs/" + method.name)
                 let fields: String
                 if method.name == "ActivateNew" {
-                    XCTAssertEqual(try method.child("activationParams").value("BundleId"), Bundle.main.bundleIdentifier)
+                    let params = try method.child("activationParams")
+                    XCTAssertEqual(params.children.map(\.name), ["ActivationCode", "BundleId", "DeviceToken", "DeviceName", "OathCounter", "Version"])
+                    XCTAssertEqual(try params.value("BundleId"), Bundle.main.bundleIdentifier)
                     _ = try await sut.handlePushNotification(payload: [
                         "type": "validate", "url": EEIDFixture.mac, "guid": guid,
                         "tenantId": account.tenantId, "userObjectId": account.objectId, "validationScenario": "qrregistration"
@@ -997,6 +999,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertTrue(xml.contains("<ActivateNew xmlns=\"\(namespace)\">"))
         let envelope = try MSALNativeAuthMFAXMLParser.parse(body)
         let params = try envelope.child("Body").child("ActivateNew").child("activationParams")
+        XCTAssertEqual(params.children.map(\.name), ["ActivationCode", "DeviceToken", "DeviceName", "OathCounter", "Version"])
         XCTAssertEqual(try params.value("ActivationCode"), code)
         XCTAssertEqual(try params.value("DeviceToken"), token)
         XCTAssertEqual(try params.value("DeviceName"), deviceName)
@@ -1068,6 +1071,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-client-tenant-id"), account.tenantId)
             let envelope = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
             let fields = try envelope.child("request").child("phoneAppStartDeviceTokenChangeV2Request")
+            XCTAssertEqual(fields.children.map(\.name), ["newDeviceToken", "version", "osVersion", "appPackageName", "notificationType"])
             XCTAssertEqual(try fields.value("newDeviceToken"), replacementToken)
             XCTAssertEqual(try fields.value("notificationType"), "APNS_SANDBOX")
             return Data("""
@@ -6992,6 +6996,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         // Assert
         let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(session.state.snapshot.requests.first?.httpBody))
         let request = try xml.child("request").child("phoneAppCompleteDeviceTokenChangeV2Request")
+        XCTAssertEqual(request.children.map(\.name), ["newDeviceToken", "version", "osVersion", "accounts"])
         let sentAccount = try request.child("accounts").child("account")
         XCTAssertEqual(try sentAccount.value("phoneAppDetailId"), account.phoneAppDetailId)
         XCTAssertEqual(try sentAccount.value("oathCode"), ProofFixture.digest)

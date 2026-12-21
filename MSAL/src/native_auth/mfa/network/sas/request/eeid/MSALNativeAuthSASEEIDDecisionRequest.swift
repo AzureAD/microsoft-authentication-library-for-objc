@@ -27,16 +27,8 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASEEIDDecisionRequest: MSALNativeAuthSASDecisionRequest, MSALNativeAuthSASDecisionBuilding {
-    init(
-        decision: MSALNativeAuthSASDecision, guid: String, token: String, account: MSALNativeAuthMFAAccountRecord,
-        appLockUsed: Bool?, endpoint: URL, makeSessionManager: SessionFactory
-    ) throws {
-        let fields = Self.decisionContext(guid: guid, token: token)
-            + decision.fields(authenticate: false) + Self.appLockFields(used: appLockUsed)
-        try super.init(
-            decision: decision, fields: fields, account: account, endpoint: endpoint,
-            route: MSALNativeAuthSASEEIDRoute.phoneApp, makeSessionManager: makeSessionManager
-        )
+internal final class MSALNativeAuthSASEEIDDecisionRequest: MSALNativeAuthSASDecisionRequest {
+    override class func decisionPayload(_ decision: MSALNativeAuthSASDecision) -> [XML] {
+        decision.fields(authenticate: false)
     }
 }

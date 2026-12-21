@@ -27,15 +27,7 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyCompleteDeviceTokenChangeRequest: MSALNativeAuthSASCompleteDeviceTokenChangeRequest {
-    init(
-        account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64,
-        endpoint: URL, makeSessionManager: SessionFactory
-    ) throws {
-        let fields = try Self.completionFields(account: account, token: token, counter: counter)
-        try super.init(
-            account: account, endpoint: endpoint, fields: fields,
-            route: MSALNativeAuthSASLegacyRoute.phoneApp, makeSessionManager: makeSessionManager
-        )
-    }
+internal final class MSALNativeAuthSASLegacyCompleteDeviceTokenChangeRequest:
+    MSALNativeAuthSASCompleteDeviceTokenChangeRequest, MSALNativeAuthSASCompleteTokenChangeBuilding {
+    typealias CompletionResponse = MSALNativeAuthSASCompleteDeviceTokenChangeResponse
 }

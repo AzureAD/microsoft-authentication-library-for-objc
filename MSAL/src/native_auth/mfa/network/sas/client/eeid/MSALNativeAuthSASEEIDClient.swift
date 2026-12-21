@@ -30,6 +30,11 @@ import Foundation
 
 internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASBaseClient {
     typealias Route = MSALNativeAuthSASEEIDRoute
+    typealias ActivateRequest = MSALNativeAuthSASEEIDActivateRequest
+    typealias ActivationResponse = MSALNativeAuthSASEEIDActivationResponse
+    typealias ActivateResponse = MSALNativeAuthSASEEIDActivateResponse
+    typealias StartRequest = MSALNativeAuthSASEEIDStartDeviceTokenChangeRequest
+    typealias CompleteRequest = MSALNativeAuthSASEEIDCompleteDeviceTokenChangeRequest
     typealias PhoneAppResponse = MSALNativeAuthSASEEIDPhoneAppResponse
     typealias ValidationResponse = MSALNativeAuthSASEEIDValidateDeviceTokenResponse
     typealias DiscoveryResponse = MSALNativeAuthSASEEIDCheckForAuthenticationResponse
@@ -40,7 +45,9 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASBaseClient {
 
     private let clientId: UUID
     let appLockEnabled: Bool
-    var phoneAppRoute: any MSALNativeAuthMFASASRoute { Route.phoneApp }
+    var tokenChangeApplicationFields: [MSALNativeAuthMFAXMLElement] {
+        StartRequest.applicationFields(clientId: clientId)
+    }
     let makeSessionManager: @Sendable () throws -> MSIDURLSessionManager
 
     // MARK: - Initialization
@@ -57,65 +64,6 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASBaseClient {
 
     // MARK: - MSALNativeAuthSASClient
 
-    func activate(code: String, endpoint: URL, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
-        let request = try MSALNativeAuthSASEEIDActivateRequest(
-            code: code,
-            token: token,
-            deviceName: deviceName,
-            bundleId: packageName(),
-            endpoint: endpoint,
-            makeSessionManager: makeSessionManager
-        )
-
-        let response = try await request.sendSASRequest(using: MSALNativeAuthSASEEIDActivationResponse.self)
-        return try MSALNativeAuthSASEEIDActivateResponse.parse(response)
-    }
-
-    func confirmActivation(code: String, endpoint: URL) async throws -> String {
-        let request = try MSALNativeAuthSASConfirmActivationRequest(
-            code: code,
-            endpoint: endpoint,
-            route: Route.activation,
-            makeSessionManager: makeSessionManager
-        )
-
-        let response = try await request.sendSASRequest(using: MSALNativeAuthSASEEIDActivationResponse.self)
-        return try response.registrationId()
-    }
-
-    func startDeviceTokenChange(
-        account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL
-    ) async throws {
-        let request = try MSALNativeAuthSASEEIDStartDeviceTokenChangeRequest(
-            account: account,
-            token: token,
-            environment: environment,
-            clientId: clientId,
-            packageName: packageName(),
-            endpoint: endpoint,
-            makeSessionManager: makeSessionManager
-        )
-
-        let response = try await request.sendSASRequest(using: PhoneAppResponse.self)
-        try response.validateTokenChangeStart()
-    }
-
-    func completeDeviceTokenChange(
-        account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL
-    ) async throws {
-        let request = try MSALNativeAuthSASEEIDCompleteDeviceTokenChangeRequest(
-            account: account,
-            token: token,
-            counter: counter,
-            clientId: clientId,
-            endpoint: endpoint,
-            makeSessionManager: makeSessionManager
-        )
-
-        let response = try await request.sendSASRequest(using: PhoneAppResponse.self)
-        try MSALNativeAuthSASEEIDCompleteDeviceTokenChangeResponse.validate(response, registrationId: account.phoneAppDetailId)
-    }
-
     func notificationEndpoint(_ value: String) throws -> URL {
         try Route.notification(value)
     }
@@ -126,12 +74,4 @@ internal struct MSALNativeAuthSASEEIDClient: MSALNativeAuthSASBaseClient {
     }
 
     func invalidateEndpoints(for _: MSALNativeAuthMFAAccountRecord) {}
-
-    private func packageName() throws -> String {
-        guard let identifier = Bundle.main.bundleIdentifier,
-              !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw MSALNativeAuthMFAError.Reason.invalidActivationInput
-        }
-        return identifier
-    }
 }

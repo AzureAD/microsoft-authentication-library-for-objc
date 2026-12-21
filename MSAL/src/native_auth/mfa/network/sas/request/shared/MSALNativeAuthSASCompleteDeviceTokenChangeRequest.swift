@@ -27,8 +27,15 @@
 
 import Foundation
 
+internal protocol MSALNativeAuthSASCompleteTokenChangeBuilding where Self: MSALNativeAuthSASCompleteDeviceTokenChangeRequest {
+    associatedtype CompletionResponse: MSALNativeAuthSASCompleteDeviceTokenChangeResponse
+}
+
 internal class MSALNativeAuthSASCompleteDeviceTokenChangeRequest: MSALNativeAuthSASPhoneAppRequest {
-    static func completionFields(account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64) throws -> [XML] {
+    required init(
+        account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64,
+        applicationFields: [XML], endpoint: URL, route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
+    ) throws {
         let proof = try MSALNativeAuthSASOath.getValidationCode(secret: account.secret, counter: counter)
         let fields = [
             XML(name: "azureObjectId", text: account.objectId),
@@ -38,15 +45,8 @@ internal class MSALNativeAuthSASCompleteDeviceTokenChangeRequest: MSALNativeAuth
         ]
         let accounts = XML(name: "accounts", children: [XML(name: "account", children: fields)])
         let device = [XML(name: "newDeviceToken", text: token)] + Self.versionFields
-        return device + [accounts]
-    }
-
-    init(
-        account: MSALNativeAuthMFAAccountRecord, endpoint: URL, fields: [XML],
-        route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
-    ) throws {
         try super.init(
-            operation: .completeDeviceTokenChange, endpoint: endpoint, fields: fields,
+            operation: .completeDeviceTokenChange, endpoint: endpoint, fields: device + [accounts] + applicationFields,
             headers: Self.routingHeaders(account), route: route, makeSessionManager: makeSessionManager
         )
     }

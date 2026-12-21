@@ -27,16 +27,7 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASEEIDCompleteDeviceTokenChangeRequest: MSALNativeAuthSASCompleteDeviceTokenChangeRequest {
-    init(
-        account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64,
-        clientId: UUID, endpoint: URL, makeSessionManager: SessionFactory
-    ) throws {
-        let fields = try Self.completionFields(account: account, token: token, counter: counter)
-            + [XML(name: "customerAppId", text: clientId.uuidString.lowercased())]
-        try super.init(
-            account: account, endpoint: endpoint, fields: fields,
-            route: MSALNativeAuthSASEEIDRoute.phoneApp, makeSessionManager: makeSessionManager
-        )
-    }
+internal final class MSALNativeAuthSASEEIDCompleteDeviceTokenChangeRequest:
+    MSALNativeAuthSASCompleteDeviceTokenChangeRequest, MSALNativeAuthSASCompleteTokenChangeBuilding {
+    typealias CompletionResponse = MSALNativeAuthSASEEIDCompleteDeviceTokenChangeResponse
 }

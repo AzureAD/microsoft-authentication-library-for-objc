@@ -29,25 +29,72 @@ import Foundation
 @_implementationOnly import MSAL_Private
 
 internal protocol MSALNativeAuthSASBaseClient: MSALNativeAuthSASClient {
+    associatedtype Route: MSALNativeAuthMFASASRoute
+    associatedtype ActivateRequest: MSALNativeAuthSASActivateRequest
+    associatedtype ActivationResponse: MSALNativeAuthSASActivationResponse
+    associatedtype ActivateResponse: MSALNativeAuthSASActivateResponse
+    associatedtype StartRequest: MSALNativeAuthSASStartTokenChangeBuilding
+    associatedtype CompleteRequest: MSALNativeAuthSASCompleteTokenChangeBuilding
     associatedtype PhoneAppResponse: MSALNativeAuthSASPhoneAppResponse
     associatedtype ValidationResponse: MSALNativeAuthSASValidateDeviceTokenResponse
     associatedtype DiscoveryResponse: MSALNativeAuthSASDiscoveryParsing
     associatedtype ChallengeResponse: MSALNativeAuthSASAuthenticationChallengeResponse
-    associatedtype DecisionRequest: MSALNativeAuthSASDecisionBuilding
+    associatedtype DecisionRequest: MSALNativeAuthSASDecisionRequest
 
-    var phoneAppRoute: any MSALNativeAuthMFASASRoute { get }
+    var tokenChangeApplicationFields: [MSALNativeAuthMFAXMLElement] { get }
     var makeSessionManager: @Sendable () throws -> MSIDURLSessionManager { get }
 }
 
 internal extension MSALNativeAuthSASBaseClient {
     // MARK: - MSALNativeAuthSASClient
 
+    func activate(code: String, endpoint: URL, token: String, deviceName: String) async throws -> MSALNativeAuthSASActivationResult {
+        let request = try ActivateRequest(
+            code: code, token: token, deviceName: deviceName, endpoint: endpoint,
+            route: Route.activation, makeSessionManager: makeSessionManager
+        )
+        let response = try await request.sendSASRequest(using: ActivationResponse.self)
+        return try ActivateResponse.parse(response)
+    }
+
+    func confirmActivation(code: String, endpoint: URL) async throws -> String {
+        let request = try MSALNativeAuthSASConfirmActivationRequest(
+            code: code, endpoint: ActivateRequest.activationBase(endpoint),
+            route: Route.activation, makeSessionManager: makeSessionManager
+        )
+        let response = try await request.sendSASRequest(using: ActivationResponse.self)
+        return try response.registrationId()
+    }
+
+    func startDeviceTokenChange(
+        account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL
+    ) async throws {
+        let request = try StartRequest(
+            account: account, token: token, environment: environment,
+            packageName: StartRequest.packageName(), applicationFields: tokenChangeApplicationFields,
+            endpoint: endpoint, route: Route.phoneApp, makeSessionManager: makeSessionManager
+        )
+        let response = try await request.sendSASRequest(using: PhoneAppResponse.self)
+        try response.validateTokenChangeStart()
+    }
+
+    func completeDeviceTokenChange(
+        account: MSALNativeAuthMFAAccountRecord, token: String, counter: UInt64, endpoint: URL
+    ) async throws {
+        let request = try CompleteRequest(
+            account: account, token: token, counter: counter, applicationFields: tokenChangeApplicationFields,
+            endpoint: endpoint, route: Route.phoneApp, makeSessionManager: makeSessionManager
+        )
+        let response = try await request.sendSASRequest(using: PhoneAppResponse.self)
+        try CompleteRequest.CompletionResponse.validate(response, registrationId: account.phoneAppDetailId)
+    }
+
     func validateDeviceToken(guid: String, token: String, endpoint: URL) async throws -> MSALNativeAuthSASValidationResult {
         let request = try MSALNativeAuthSASValidateDeviceTokenRequest(
             guid: guid,
             token: token,
             endpoint: endpoint,
-            route: phoneAppRoute,
+            route: Route.phoneApp,
             makeSessionManager: makeSessionManager
         )
 
@@ -62,7 +109,7 @@ internal extension MSALNativeAuthSASBaseClient {
             account: account,
             previousToken: previousToken,
             endpoint: endpoint,
-            route: phoneAppRoute,
+            route: Route.phoneApp,
             makeSessionManager: makeSessionManager
         )
 
@@ -123,7 +170,7 @@ internal extension MSALNativeAuthSASBaseClient {
         )
         let request = try DecisionRequest(
             decision: decision, guid: challenge.guid, token: token, account: account,
-            appLockUsed: appLockUsed, endpoint: endpoint, makeSessionManager: makeSessionManager
+            appLockUsed: appLockUsed, endpoint: endpoint, route: Route.phoneApp, makeSessionManager: makeSessionManager
         )
         return try await request.sendSASRequest(using: PhoneAppResponse.self)
     }
@@ -131,7 +178,7 @@ internal extension MSALNativeAuthSASBaseClient {
     func authenticationChallenge(
         from fields: [String: String], guid: String, accounts: [MSALNativeAuthMFAAccountRecord], endpoint: URL
     ) throws -> MSALNativeAuthSASAuthenticationResult? {
-        _ = try phoneAppRoute.url(endpoint.absoluteString)
+        _ = try Route.phoneApp.url(endpoint.absoluteString)
         guard let enhanced = try MSALNativeAuthMFANotification.enhancedChallenge(
             from: fields, guid: guid, accounts: accounts,
             allowsDeviceBasedPush: ChallengeResponse.allowsDeviceBasedPush,
@@ -149,7 +196,7 @@ internal extension MSALNativeAuthSASBaseClient {
             account: account,
             counter: counter,
             endpoint: endpoint,
-            route: phoneAppRoute,
+            route: Route.phoneApp,
             makeSessionManager: makeSessionManager
         )
 

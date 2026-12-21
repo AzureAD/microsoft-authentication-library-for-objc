@@ -28,15 +28,7 @@
 import Foundation
 
 internal final class MSALNativeAuthSASLegacyActivateRequest: MSALNativeAuthSASActivateRequest {
-    init(
-        code: String, token: String, deviceName: String,
-        endpoint: URL, makeSessionManager: SessionFactory
-    ) throws {
-        let fields = [Self.activationCodeField(code)]
-            + Self.deviceFields(token: token, deviceName: deviceName)
-        try super.init(
-            endpoint: endpoint, activationFields: fields,
-            route: MSALNativeAuthSASLegacyRoute.activation, makeSessionManager: makeSessionManager
-        )
+    override class func activationBase(_ endpoint: URL) throws -> URL {
+        try MSALNativeAuthSASLegacyRoute.activation.url(endpoint.absoluteString)
     }
 }

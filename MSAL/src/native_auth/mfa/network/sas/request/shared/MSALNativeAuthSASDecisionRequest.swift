@@ -77,18 +77,17 @@ internal enum MSALNativeAuthSASDecision {
     }
 }
 
-internal protocol MSALNativeAuthSASDecisionBuilding where Self: MSALNativeAuthSASDecisionRequest {
-    init(
-        decision: MSALNativeAuthSASDecision, guid: String, token: String, account: MSALNativeAuthMFAAccountRecord,
-        appLockUsed: Bool?, endpoint: URL, makeSessionManager: MSALNativeAuthMFASASRequest.SessionFactory
-    ) throws
-}
-
 internal class MSALNativeAuthSASDecisionRequest: MSALNativeAuthSASPhoneAppRequest {
-    init(
-        decision: MSALNativeAuthSASDecision, fields: [XML], account: MSALNativeAuthMFAAccountRecord,
-        endpoint: URL, route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
+    class func decisionPayload(_ decision: MSALNativeAuthSASDecision) throws -> [XML] {
+        throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
+    }
+
+    required init(
+        decision: MSALNativeAuthSASDecision, guid: String, token: String, account: MSALNativeAuthMFAAccountRecord,
+        appLockUsed: Bool?, endpoint: URL, route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
     ) throws {
+        let fields = try Self.decisionContext(guid: guid, token: token)
+            + Self.decisionPayload(decision) + Self.appLockFields(used: appLockUsed)
         try super.init(
             operation: decision.operation, endpoint: endpoint, fields: fields,
             headers: Self.routingHeaders(account), route: route, makeSessionManager: makeSessionManager

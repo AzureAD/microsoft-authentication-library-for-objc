@@ -28,15 +28,7 @@
 import Foundation
 
 internal final class MSALNativeAuthSASEEIDActivateRequest: MSALNativeAuthSASActivateRequest {
-    init(
-        code: String, token: String, deviceName: String, bundleId: String,
-        endpoint: URL, makeSessionManager: SessionFactory
-    ) throws {
-        let fields = [Self.activationCodeField(code), XML(name: "BundleId", text: bundleId)]
-            + Self.deviceFields(token: token, deviceName: deviceName)
-        try super.init(
-            endpoint: endpoint, activationFields: fields,
-            route: MSALNativeAuthSASEEIDRoute.activation, makeSessionManager: makeSessionManager
-        )
+    override class func additionalActivationFields() throws -> [XML] {
+        [XML(name: "BundleId", text: try MSALNativeAuthSASDeviceMetadata.requiredBundleId())]
     }
 }

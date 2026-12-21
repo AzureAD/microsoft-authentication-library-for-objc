@@ -27,16 +27,15 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASEEIDStartDeviceTokenChangeRequest: MSALNativeAuthSASStartDeviceTokenChangeRequest {
-    init(
-        account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment,
-        clientId: UUID, packageName: String, endpoint: URL, makeSessionManager: SessionFactory
-    ) throws {
-        let fields = [XML(name: "customerAppId", text: clientId.uuidString.lowercased())]
-            + Self.deviceFields(token: token, environment: environment, packageName: packageName)
-        try super.init(
-            account: account, endpoint: endpoint, fields: fields,
-            route: MSALNativeAuthSASEEIDRoute.phoneApp, makeSessionManager: makeSessionManager
-        )
+internal final class MSALNativeAuthSASEEIDStartDeviceTokenChangeRequest:
+    MSALNativeAuthSASStartDeviceTokenChangeRequest, MSALNativeAuthSASStartTokenChangeBuilding {
+    private static let customerAppIdField = "customerAppId"
+
+    static func applicationFields(clientId: UUID) -> [XML] {
+        [XML(name: customerAppIdField, text: clientId.uuidString.lowercased())]
+    }
+
+    static func packageName() throws -> String {
+        try MSALNativeAuthSASDeviceMetadata.requiredBundleId()
     }
 }

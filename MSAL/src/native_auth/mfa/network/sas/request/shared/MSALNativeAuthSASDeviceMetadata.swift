@@ -34,4 +34,12 @@ internal enum MSALNativeAuthSASDeviceMetadata {
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? fallbackVersion
     static var counter: String { String(UInt64(Date().timeIntervalSince1970 / counterInterval)) }
     static var osVersion: String { ProcessInfo.processInfo.operatingSystemVersionString }
+
+    static func requiredBundleId() throws -> String {
+        guard let identifier = Bundle.main.bundleIdentifier,
+              !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw MSALNativeAuthMFAError.Reason.invalidActivationInput
+        }
+        return identifier
+    }
 }

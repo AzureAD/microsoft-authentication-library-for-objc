@@ -28,23 +28,25 @@
 import Foundation
 
 internal class MSALNativeAuthSASActivateRequest: MSALNativeAuthSASActivationRequest {
-    static func activationCodeField(_ code: String) -> XML {
-        XML(name: "ActivationCode", text: code)
-    }
+    class func activationBase(_ endpoint: URL) throws -> URL { endpoint }
 
-    static func deviceFields(token: String, deviceName: String) -> [XML] {
-        [
+    class func additionalActivationFields() throws -> [XML] { [] }
+
+    required init(
+        code: String, token: String, deviceName: String, endpoint: URL,
+        route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory
+    ) throws {
+        let fields = [
+            XML(name: "ActivationCode", text: code)
+        ] + (try Self.additionalActivationFields()) + [
             XML(name: "DeviceToken", text: token),
             XML(name: "DeviceName", text: deviceName),
             XML(name: "OathCounter", text: MSALNativeAuthSASDeviceMetadata.counter),
             XML(name: "Version", text: MSALNativeAuthSASDeviceMetadata.version)
         ]
-    }
-
-    init(endpoint: URL, activationFields: [XML], route: any MSALNativeAuthMFASASRoute, makeSessionManager: SessionFactory) throws {
         try super.init(
-            operation: .activateNew, endpoint: endpoint,
-            fields: [XML(name: "activationParams", children: activationFields)],
+            operation: .activateNew, endpoint: Self.activationBase(endpoint),
+            fields: [XML(name: "activationParams", children: fields)],
             route: route, makeSessionManager: makeSessionManager
         )
     }

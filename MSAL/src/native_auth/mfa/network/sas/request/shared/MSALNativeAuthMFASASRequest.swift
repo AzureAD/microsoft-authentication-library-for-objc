@@ -29,6 +29,9 @@ import Foundation
 @_implementationOnly import MSAL_Private
 
 internal protocol MSALNativeAuthMFASASRoute: Sendable {
+    static var activation: Self { get }
+    static var phoneApp: Self { get }
+
     func url(_ value: String) throws -> URL
 }
 
