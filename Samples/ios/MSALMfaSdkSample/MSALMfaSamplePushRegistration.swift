@@ -56,8 +56,9 @@ final class MSALMfaSamplePushRegistration: ObservableObject
     private var updateOperation: UUID?
     private var pushUpdate: Task<Result<Void, Error>, Never>?
     private var pendingRegistration: Registration?
-    @Published private var outstandingUpdates = 0
-    var isBusy: Bool { isRefreshing || outstandingUpdates > 0 || !waiters.isEmpty }
+    @Published private var outstandingUpdates: [UUID: Task<Result<Void, Error>, Never>] = [:]
+    var hasPendingUpdate: Bool { !outstandingUpdates.isEmpty }
+    var isBusy: Bool { isRefreshing || hasPendingUpdate || !waiters.isEmpty }
     private var waiters: [UUID: CheckedContinuation<Data, Error>] = [:]
     private var timeoutTask: Task<Void, Never>?
     private let environment: @MainActor () throws -> MSALNativeAuthMFAAPNsEnvironment
@@ -168,6 +169,15 @@ final class MSALMfaSamplePushRegistration: ObservableObject
         throw Failure.registrationFailed
     }
 
+    func cancelUpdateWait()
+    {
+        // Cancel queued observations too, so none starts another wait behind the current one.
+        for update in outstandingUpdates.values
+        {
+            update.cancel()
+        }
+    }
+
     @discardableResult
     func didRegister(deviceToken: Data) -> Task<Void, Never>?
     {
@@ -197,13 +207,12 @@ final class MSALMfaSamplePushRegistration: ObservableObject
         let previousUpdate = pushUpdate
         updateOperation = operation
         pendingRegistration = Registration(deviceToken: deviceToken, environment: environment)
-        outstandingUpdates += 1
         let task = Task { @MainActor () -> Result<Void, Error> in
             // Even a failed or superseded update must settle before another SDK mutation starts.
             if let previousUpdate { _ = await previousUpdate.value }
             defer
             {
-                self.outstandingUpdates -= 1
+                self.outstandingUpdates[operation] = nil
                 if self.updateOperation == operation
                 {
                     self.pendingRegistration = nil
@@ -211,12 +220,17 @@ final class MSALMfaSamplePushRegistration: ObservableObject
             }
             do
             {
+                try Task.checkCancellation()
                 try await self.updatePushRegistration(deviceToken, environment)
                 if self.updateOperation == operation
                 {
                     self.backgroundFailure = nil
                 }
                 return .success(())
+            }
+            catch is CancellationError where Task.isCancelled
+            {
+                return .failure(CancellationError())
             }
             catch
             {
@@ -228,6 +242,7 @@ final class MSALMfaSamplePushRegistration: ObservableObject
                 return .failure(failure)
             }
         }
+        outstandingUpdates[operation] = task
         pushUpdate = task
         return Task { _ = await task.value }
     }

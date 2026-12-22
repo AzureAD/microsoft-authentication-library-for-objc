@@ -36,22 +36,28 @@ final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNot
     enum Client: Hashable { case legacy, eeid }
 
     @MainActor
-    private final class ClientState
+    final class ClientState
     {
         let push: MSALMfaSamplePushRegistration
         var model: MSALMfaSampleModel
 
-        init(sdk: MSALNativeAuthMFAManager, clientId: UUID? = nil)
+        init(model: MSALMfaSampleModel, push: MSALMfaSamplePushRegistration)
+        {
+            self.model = model
+            self.push = push
+        }
+
+        convenience init(sdk: MSALNativeAuthMFAManager, clientId: UUID? = nil)
         {
             let registration = MSALMfaSamplePushRegistration(updatePushRegistration: {
                 try await sdk.updatePushRegistration(deviceToken: $0, apnsEnvironment: $1)
             })
-            push = registration
-            model = MSALMfaSampleModel(
+            let model = MSALMfaSampleModel(
                 sdk: sdk,
                 registerForPush: registration.register,
                 tokenProvider: MSALMfaSampleWebTokenProvider(clientId: clientId)
             )
+            self.init(model: model, push: registration)
         }
     }
 
@@ -73,16 +79,21 @@ final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNot
         self.init(sdk: .shared, eeidClientId: value.flatMap(UUID.init(uuidString:)))
     }
 
-    init(sdk: MSALNativeAuthMFAManager, eeidClientId: UUID? = nil)
+    convenience init(sdk: MSALNativeAuthMFAManager, eeidClientId: UUID? = nil)
     {
-        let initial = ClientState(sdk: sdk)
-        legacy = initial
-        current = initial
         let emptyId = "00000000-0000-0000-0000-000000000000"
-        eeid = eeidClientId.flatMap { id in
+        let eeid = eeidClientId.flatMap { id -> ClientState? in
             guard id.uuidString != emptyId else { return nil }
             return ClientState(sdk: .eeid(clientId: id), clientId: id)
         }
+        self.init(legacy: ClientState(sdk: sdk), eeid: eeid)
+    }
+
+    init(legacy: ClientState, eeid: ClientState?)
+    {
+        self.legacy = legacy
+        current = legacy
+        self.eeid = eeid
         super.init()
     }
 
@@ -102,7 +113,8 @@ final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNot
         UNUserNotificationCenter.current().delegate = self
         if let payload = launchOptions?[.remoteNotification] as? [AnyHashable: Any]
         {
-            Task { [model] in _ = await model.processPush(payload) }
+            let target = destination(for: payload)
+            Task { _ = await target.processPush(payload) }
         }
         return true
     }
@@ -152,10 +164,32 @@ final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNot
         }
     }
 
+    private enum PushField
+    {
+        static let type = "type"
+        static let data = "data"
+        static let url = "url"
+        static let validation = "validate"
+        static let eeidPath = "/eeid/mac/MobileAppCommunicator.svc"
+    }
+
+    private func destination(for payload: [AnyHashable: Any]) -> MSALMfaSampleModel
+    {
+        // Validation can outlive client selection. The path only selects a manager;
+        // the SDK still validates the endpoint and matches the pending operation.
+        let fields = payload[PushField.type] == nil ? (payload[PushField.data] as? [AnyHashable: Any] ?? payload) : payload
+        guard let eeid, fields[PushField.type] as? String == PushField.validation,
+              let endpoint = fields[PushField.url] as? String else { return model }
+        let absolute = endpoint.contains("://") ? endpoint : "https://" + endpoint
+        guard let path = URLComponents(string: absolute)?.percentEncodedPath else { return model }
+        return path == PushField.eeidPath ? eeid.model : legacy.model
+    }
+
     private func process(_ payload: [AnyHashable: Any], completionHandler: @escaping @MainActor (Bool) -> Void)
     {
         var completion = Optional(completionHandler)
-        let operation = Task { [model] in await model.processPush(payload) }
+        let target = destination(for: payload)
+        let operation = Task { await target.processPush(payload) }
         let deadline = Task
         {
             do { try await Task.sleep(for: .seconds(25)) }

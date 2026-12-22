@@ -48,7 +48,7 @@ struct MSALMfaSdkSampleApp: App
 }
 
 @MainActor
-private struct MSALMfaSampleRoot: View
+struct MSALMfaSampleRoot: View
 {
     @ObservedObject var delegate: MSALMfaSampleAppDelegate
     let phase: ScenePhase
@@ -63,7 +63,6 @@ private struct MSALMfaSampleRoot: View
             client: Binding(get: { delegate.client }, set: { delegate.select($0) }),
             hasEEID: delegate.hasEEID
         )
-        .id(delegate.client)
         .task(id: phase)
         {
             guard !Task.isCancelled, delegate.model === model else { return }
@@ -73,5 +72,6 @@ private struct MSALMfaSampleRoot: View
             guard !Task.isCancelled, delegate.model === model else { return }
             await push.refreshIfAuthorized()
         }
+        .id(delegate.client)
     }
 }

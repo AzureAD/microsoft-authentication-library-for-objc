@@ -90,6 +90,13 @@ struct MSALMfaSampleAccountsView: View
                     .padding(.horizontal)
                     .disabled(!hasEEID || !model.canSwitchClient || pushRegistration.isBusy || deletionCandidate != nil || !path.isEmpty)
                     .accessibilityIdentifier("mfa.sasClient")
+                    if pushRegistration.hasPendingUpdate
+                    {
+                        Button("Stop waiting for push update", action: pushRegistration.cancelUpdateWait)
+                            .foregroundStyle(sampleBlue)
+                            .accessibilityHint("The update can still finish when the validation notification arrives.")
+                            .accessibilityIdentifier("mfa.cancelPushUpdateWait")
+                    }
                     if !hasEEID
                     {
                         Text("Set MSAL_MFA_EEID_CLIENT_ID to the enrolled app's client ID to enable EEID.")
