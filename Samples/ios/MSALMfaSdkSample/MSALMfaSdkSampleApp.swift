@@ -39,17 +39,39 @@ struct MSALMfaSdkSampleApp: App
     {
         WindowGroup
         {
-            MSALMfaSampleAccountsView(model: appDelegate.model, pushRegistration: appDelegate.pushRegistration)
+            MSALMfaSampleRoot(delegate: appDelegate, phase: scenePhase)
                 .onOpenURL { url in
                     _ = MSALPublicClientApplication.handleMSALResponse(url, sourceApplication: nil)
                 }
-                .task(id: scenePhase)
-                {
-                    appDelegate.model.setApplicationActive(scenePhase == .active)
-                    guard scenePhase == .active else { return }
-                    await appDelegate.model.restoreRegistrations()
-                    await appDelegate.pushRegistration.refreshIfAuthorized()
-                }
         }
+    }
+}
+
+@MainActor
+struct MSALMfaSampleRoot: View
+{
+    @ObservedObject var delegate: MSALMfaSampleAppDelegate
+    let phase: ScenePhase
+
+    var body: some View
+    {
+        let model = delegate.model
+        let push = delegate.pushRegistration
+        MSALMfaSampleAccountsView(
+            model: model,
+            pushRegistration: push,
+            client: Binding(get: { delegate.client }, set: { delegate.select($0) }),
+            hasEEID: delegate.hasEEID
+        )
+        .task(id: phase)
+        {
+            guard !Task.isCancelled, delegate.model === model else { return }
+            model.setApplicationActive(phase == .active)
+            guard phase == .active else { return }
+            await model.restoreRegistrations()
+            guard !Task.isCancelled, delegate.model === model else { return }
+            await push.refreshIfAuthorized()
+        }
+        .id(delegate.client)
     }
 }

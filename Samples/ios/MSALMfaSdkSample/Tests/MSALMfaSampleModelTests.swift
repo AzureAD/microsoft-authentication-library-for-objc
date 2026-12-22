@@ -26,6 +26,7 @@
 //------------------------------------------------------------------------------
 
 import XCTest
+import SwiftUI
 import UIKit
 import LocalAuthentication
 import UserNotifications
@@ -59,6 +60,147 @@ final class MSALMfaSampleModelTests: XCTestCase
             continuation = nil
             XCTAssertNotNil(pending)
             pending?.resume(returning: value)
+        }
+    }
+
+    @MainActor
+    func testSwitchClient_isolatesStateAndWaitsForPushDelivery() async
+    {
+        let delegate = MSALMfaSampleAppDelegate(sdk: .shared, eeidClientId: UUID())
+        let gate = Gate<[MSALNativeAuthMFAAuthSession]>()
+        let legacy = makeModel(handlePush: { _ in await gate.wait() })
+        delegate.model = legacy
+        legacy.requiresAppLock = true
+        let push = delegate.pushRegistration
+        let delivery = Task { await legacy.processPush([:]) }
+        await fulfillment(of: [gate.entered], timeout: 2)
+
+        delegate.select(.eeid)
+        XCTAssertEqual(delegate.client, .legacy)
+        gate.resume([])
+        _ = await delivery.value
+        delegate.select(.eeid)
+
+        XCTAssertEqual(delegate.client, .eeid)
+        XCTAssertFalse(delegate.model === legacy)
+        XCTAssertFalse(delegate.pushRegistration === push)
+        XCTAssertFalse(delegate.model.requiresAppLock)
+        delegate.select(.legacy)
+        XCTAssertTrue(delegate.model === legacy)
+        XCTAssertTrue(delegate.model.requiresAppLock)
+    }
+
+    @MainActor
+    func testActiveRoot_switchingToEEIDRestoresRegistrationsRefreshesAPNsAndPresentsChallenge() async throws
+    {
+        let legacyReady = expectation(description: "Legacy lifecycle ran")
+        let refreshed = expectation(description: "EEID requested an APNs token")
+        let saved = result()
+        let challenge = session()
+        let eeid = makeModel(handlePush: { _ in [challenge] }, loadRegistrations: { [saved] })
+        eeid.setApplicationActive(false)
+        let legacyPush = MSALMfaSamplePushRegistration(isAuthorized: {
+            legacyReady.fulfill()
+            return false
+        })
+        weak var registration: MSALMfaSamplePushRegistration?
+        let eeidPush = MSALMfaSamplePushRegistration(
+            environment: { .sandbox },
+            registerForRemoteNotifications: {
+                registration?.didRegister(deviceToken: Data([1]))
+                refreshed.fulfill()
+            },
+            isAuthorized: { true },
+            updatePushRegistration: { _, _ in }
+        )
+        registration = eeidPush
+        let delegate = MSALMfaSampleAppDelegate(
+            legacy: .init(model: makeModel(), push: legacyPush),
+            eeid: .init(model: eeid, push: eeidPush)
+        )
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: MSALMfaSampleRoot(delegate: delegate, phase: .active))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        await fulfillment(of: [legacyReady], timeout: 2)
+
+        delegate.select(.eeid)
+        await fulfillment(of: [refreshed], timeout: 2)
+
+        XCTAssertTrue(delegate.model === eeid)
+        XCTAssertEqual(eeid.registrations.map(\.id), [saved.registrationId])
+        let handled = await delegate.model.processPush([:])
+        XCTAssertTrue(handled)
+        XCTAssertTrue(eeid.challengePrompt?.session === challenge)
+    }
+
+    @MainActor
+    func testCancelUpdateWait_releasesSelectorAndRoutesLateValidationToOriginalClient() async throws
+    {
+        for origin in [MSALMfaSampleAppDelegate.Client.legacy, .eeid]
+        {
+            let started = expectation(description: "Start succeeded, waiting for validation")
+            let settled = expectation(description: "Active and queued waits settled")
+            let (callbacks, sender) = AsyncStream<Void>.makeStream()
+            defer { sender.finish() }
+            let push = MSALMfaSamplePushRegistration(
+                environment: { .sandbox },
+                updatePushRegistration: { _, _ in
+                    started.fulfill()
+                    for await _ in callbacks { return }
+                    try Task.checkCancellation()
+                }
+            )
+            var deliveries = 0
+            let original = makeModel(handlePush: { _ in
+                deliveries += 1
+                return []
+            })
+            let other = makeModel(handlePush: { _ in
+                XCTFail("Late validation went to the selected client")
+                return []
+            })
+            let source = MSALMfaSampleAppDelegate.ClientState(model: original, push: push)
+            let destination = MSALMfaSampleAppDelegate.ClientState(model: other, push: .init())
+            let delegate = MSALMfaSampleAppDelegate(
+                legacy: origin == .legacy ? source : destination,
+                eeid: origin == .eeid ? source : destination
+            )
+            delegate.select(origin)
+            let next: MSALMfaSampleAppDelegate.Client = origin == .legacy ? .eeid : .legacy
+            let update = try XCTUnwrap(push.didRegister(deviceToken: Data([1])))
+            await fulfillment(of: [started], timeout: 2)
+            let queued = try XCTUnwrap(push.didRegister(deviceToken: Data([2])))
+            Task {
+                await update.value
+                await queued.value
+                settled.fulfill()
+            }
+            delegate.select(next)
+            XCTAssertEqual(delegate.client, origin)
+
+            push.cancelUpdateWait()
+            await fulfillment(of: [settled], timeout: 2)
+            XCTAssertFalse(push.isBusy)
+            XCTAssertNil(push.backgroundFailure)
+            delegate.select(next)
+            XCTAssertEqual(delegate.client, next)
+
+            let legacyURL = "https://mobileappcommunicator.auth.microsoft.com/mac/MobileAppCommunicator.svc"
+            let eeidURL = "mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc?ts=true"
+            let validation = [
+                "type": "validate", "validationScenario": "DeviceTokenChangeV2",
+                "url": origin == .legacy ? legacyURL : eeidURL
+            ]
+            let content = UNMutableNotificationContent()
+            content.userInfo = origin == .legacy ? validation : ["data": validation]
+            let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+            let completed = expectation(description: "Late validation delivered")
+            delegate.processNotification(request) { completed.fulfill() }
+            await fulfillment(of: [completed], timeout: 2)
+            XCTAssertEqual(deliveries, 1)
+            XCTAssertEqual(delegate.client, next)
         }
     }
 

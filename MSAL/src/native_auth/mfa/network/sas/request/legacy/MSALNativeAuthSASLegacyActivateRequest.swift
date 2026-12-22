@@ -27,19 +27,8 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyActivateRequest: MSALNativeAuthSASLegacyActivationRequest {
-    init(
-        code: String, token: String, deviceName: String, endpoint: URL,
-        makeSessionManager: SessionFactory
-    ) throws {
-        try super.init(operation: .activateNew, endpoint: endpoint, fields: [
-            XML(name: "activationParams", children: [
-                XML(name: "ActivationCode", text: code),
-                XML(name: "DeviceToken", text: token),
-                XML(name: "DeviceName", text: deviceName),
-                XML(name: "OathCounter", text: MSALNativeAuthSASLegacyDeviceMetadata.counter),
-                XML(name: "Version", text: MSALNativeAuthSASLegacyDeviceMetadata.version)
-            ])
-        ], makeSessionManager: makeSessionManager)
+internal final class MSALNativeAuthSASLegacyActivateRequest: MSALNativeAuthSASActivateRequest {
+    override class func activationBase(_ endpoint: URL) throws -> URL {
+        try MSALNativeAuthSASLegacyRoute.activation.url(endpoint.absoluteString)
     }
 }

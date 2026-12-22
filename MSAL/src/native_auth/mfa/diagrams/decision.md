@@ -49,7 +49,9 @@ Required matching numbers must contain 1-10 ASCII digits. Malformed required num
 
 A confirmed wrong number returns `.denied` and completes the session without a second denial request. Other service rejections and transport failures throw rather than becoming `.denied`. A decision is not proof that hosted sign-in finished or a token was issued.
 
-Legacy `PhoneAppPinValidation` retains `authenticate=yes`. Both decision requests send `isAppLockUsed=yes` only after successful verification for that approval, and `no` for unprotected approvals and denials. Verification is never cached.
+For number matching, `PhoneAppPinValidation` sends `selectedEntropyNumber` with `authenticate=yes` for Legacy and `authenticate=no` for EEID. The EEID flag is not a denial. Both clients use `PhoneAppAuthenticationResult` for ordinary approval and denial.
+
+Both clients send `isAppLockUsed=yes` only after successful verification for that approval, and `no` for unprotected approvals and denials. Verification is never cached.
 
 ## Failed submission
 
@@ -88,5 +90,5 @@ Recent-session history has five entries and is memory-only. Completion marks an 
 ## Source references
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `respond`, `submitDecision`, `validateSessionContext`, `rememberAuthSession`.
-- [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift): `submitNumberMatchingResponse` and `authenticationResult`.
+- [SAS client contract](../network/sas/client/shared/MSALNativeAuthSASClient.swift): `submitNumberMatchingResponse` and `authenticationResult`.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): `testRespond`, `testDecision`, `testDecisionCache`, and decision-dependent `testEnhancedPush` cases.

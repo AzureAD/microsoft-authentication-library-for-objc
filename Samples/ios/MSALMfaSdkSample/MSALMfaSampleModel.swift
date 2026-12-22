@@ -172,6 +172,12 @@ final class MSALMfaSampleModel: ObservableObject
     @Published private(set) var deletionFailure: String?
     @Published private(set) var isAcquiringDeletionToken = false
     @Published var requiresAppLock = false
+    @Published private var outstandingOperations = 0
+
+    var canSwitchClient: Bool
+    {
+        outstandingOperations == 0 && canDeleteRegistration && queuedSessions.isEmpty && accountsRefresh == nil
+    }
 
     private(set) var registrationRevision = 0
     private let deleteRegistrationRequest: (String) async throws -> Void
@@ -192,7 +198,7 @@ final class MSALMfaSampleModel: ObservableObject
     private let loadRegistrations: () async throws -> [MSALNativeAuthMFARegistrationResult]
     private var activeOperation: UUID?
     private var challengeOperation: UUID?
-    private var accountsRefresh: (id: UUID, task: Task<Void, Never>)?
+    @Published private var accountsRefresh: (id: UUID, task: Task<Void, Never>)?
     private var challengeResponse: (id: UUID, task: Task<Void, Never>)?
     private var deletionChallengeRefresh: (id: UUID, task: Task<Void, Never>)?
     private let waitForDeletionRefresh: @MainActor () async throws -> Void
@@ -265,6 +271,8 @@ final class MSALMfaSampleModel: ObservableObject
     func restoreRegistrations() async
     {
         guard deletingRegistrationId == nil else { return }
+        outstandingOperations += 1
+        defer { outstandingOperations -= 1 }
         let revision = registrationRevision
         do
         {
@@ -470,6 +478,8 @@ final class MSALMfaSampleModel: ObservableObject
     func processPush(_ payload: [AnyHashable: Any]) async -> Bool
     {
         guard !Task.isCancelled else { return false }
+        outstandingOperations += 1
+        defer { outstandingOperations -= 1 }
         let generations = registrationGenerations
         let revision = deletionRevision
         do
@@ -640,6 +650,8 @@ final class MSALMfaSampleModel: ObservableObject
     {
         guard canHandleChallenges, !isLoadingChallenge, !isRespondingToChallenge,
               challengePrompt == nil, challengeStatus != .incorrectNumber, !Task.isCancelled else { return }
+        outstandingOperations += 1
+        defer { outstandingOperations -= 1 }
         let operation = UUID()
         let requestedGenerations = registrationGenerations
         challengeOperation = operation
@@ -869,6 +881,8 @@ final class MSALMfaSampleModel: ObservableObject
     ) async -> Bool
     {
         guard !isRegistering, !Task.isCancelled else { return false }
+        outstandingOperations += 1
+        defer { outstandingOperations -= 1 }
         let operation = UUID()
         registrationRequestSequence += 1
         let requestSequence = registrationRequestSequence

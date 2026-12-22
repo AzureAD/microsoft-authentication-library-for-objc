@@ -27,17 +27,9 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyStartDeviceTokenChangeRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
-    init(
-        account: MSALNativeAuthMFAAccountRecord, token: String, environment: MSALNativeAuthMFAAPNsEnvironment, endpoint: URL,
-        makeSessionManager: SessionFactory
-    ) throws {
-        try super.init(operation: .startDeviceTokenChange, endpoint: endpoint, fields: [
-            XML(name: "newDeviceToken", text: token),
-            XML(name: "version", text: MSALNativeAuthSASLegacyDeviceMetadata.version),
-            XML(name: "osVersion", text: MSALNativeAuthSASLegacyDeviceMetadata.osVersion),
-            XML(name: "appPackageName", text: Bundle.main.bundleIdentifier ?? ""),
-            XML(name: "notificationType", text: environment == .sandbox ? "APNS_SANDBOX" : "APNS2")
-        ], headers: Self.routingHeaders(account), makeSessionManager: makeSessionManager)
+internal final class MSALNativeAuthSASLegacyStartDeviceTokenChangeRequest:
+    MSALNativeAuthSASStartDeviceTokenChangeRequest, MSALNativeAuthSASStartTokenChangeBuilding {
+    static func packageName() -> String {
+        Bundle.main.bundleIdentifier ?? ""
     }
 }

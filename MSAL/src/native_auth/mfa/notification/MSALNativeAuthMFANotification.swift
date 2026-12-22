@@ -41,12 +41,16 @@ internal enum MSALNativeAuthSASNotification: Sendable {
         case auth, validate
     }
 
-    private enum Key {
+    enum Key {
         static let type = "type"
         static let data = "data"
         static let guid = "guid"
         static let url = "url"
         static let counter = "oathCounter"
+        static let sessionId = "sasSessionId"
+        static let objectId = "userObjectId"
+        static let registrationId = "phoneAppDetailId"
+        static let policy = "userCredentialPolicy"
         static let tenant = "tenantId"
         static let scope = "replicationScope"
         static let hint = "routingHint"
@@ -55,16 +59,15 @@ internal enum MSALNativeAuthSASNotification: Sendable {
         static let version = "deviceTokenChangeVersion"
     }
 
-    private static let enhancedKeys = [
+    private static let enhancedKeys = MSALNativeAuthMFANotification.entropyFields + [
         Key.scope, Key.hint, Key.country,
-        "userObjectId", "phoneAppDetailId", "groupKey", "expiration", "mode",
+        Key.objectId, Key.registrationId, "groupKey", "expiration", "mode",
         "pinChangeRequired", "userCanChangePin", "pinRetries", "fraudAllowed", "fraudBlock", "oathTokenEnabled",
-        "firstEntropyChallenge", "secondEntropyChallenge", "thirdEntropyChallenge",
-        "sasSessionId", "userCredentialPolicy", "returnLocationData", MSALNativeAuthMFANotification.appLockKey, "isSilent",
+        Key.sessionId, Key.policy, "returnLocationData", MSALNativeAuthMFANotification.appLockKey, "isSilent",
         "authDetails", "endpointMapVersion", "dosPreventer"
     ]
 
-    static func parse(_ payload: [AnyHashable: Any]) throws -> Self? {
+    static func parse(_ payload: [AnyHashable: Any], client: any MSALNativeAuthSASClient) throws -> Self? {
         let source = payload[Key.type] == nil ? (payload[Key.data] as? [AnyHashable: Any] ?? payload) : payload
         let invalid = MSALNativeAuthMFAError.Reason.unexpectedNotification
         func string(_ key: String, allowsEmpty: Bool = true) throws -> String? {
@@ -76,7 +79,7 @@ internal enum MSALNativeAuthSASNotification: Sendable {
         guard let type = try string(Key.type), let kind = Kind(rawValue: type) else { return nil }
         guard let guid = try string(Key.guid), UUID(uuidString: guid) != nil,
               let url = try string(Key.url, allowsEmpty: false) else { throw invalid }
-        let endpoint = try MSALNativeAuthSASEndpointValidator.notification(url)
+        let endpoint = try client.notificationEndpoint(url)
         let counter = try string(Key.counter, allowsEmpty: false)
         let tenant = try string(Key.tenant, allowsEmpty: false)
 
@@ -99,18 +102,44 @@ internal enum MSALNativeAuthSASNotification: Sendable {
             default: throw invalid
             }
             return try .validation(MSALNativeAuthSASValidationNotification(
-                guid: guid, endpoint: endpoint, scenario: scenario, counter: counter.flatMap { UInt64($0) }, tenantId: tenant,
-                replicationScope: string(Key.scope), routingHint: string(Key.hint), countryCode: string(Key.country)
+                guid: guid,
+                endpoint: endpoint,
+                scenario: scenario,
+                counter: counter.flatMap { UInt64($0) },
+                tenantId: tenant,
+                replicationScope: string(Key.scope),
+                routingHint: string(Key.hint),
+                countryCode: string(Key.country),
+                objectId: string(Key.objectId, allowsEmpty: false)
             ))
         }
     }
 }
 
 internal enum MSALNativeAuthMFANotification {
+    private typealias Key = MSALNativeAuthSASNotification.Key
     static let appLockKey = "isAppLockRequired"
+    static let firstEntropyField = "firstEntropyChallenge"
+    static let entropyFields = [firstEntropyField, "secondEntropyChallenge", "thirdEntropyChallenge"]
 
     static func requiresAppLock(_ fields: [String: String]) -> Bool {
         fields[appLockKey]?.lowercased() == "true"
+    }
+
+    static func isEntropyNumber(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.count <= 10 && value.utf8.allSatisfy({ (48...57).contains($0) })
+    }
+
+    static func matchesIdentifier(_ received: String, _ expected: String) -> Bool {
+        if received == expected { return true }
+        guard let id = UUID(uuidString: received) else { return false }
+        return id == UUID(uuidString: expected)
+    }
+
+    static func matchesObjectIdHash(_ hash: String, objectId: String) -> Bool {
+        // Authenticator hashes the stored object ID's exact UTF-8 bytes.
+        let digest = SHA256.hash(data: Data(objectId.utf8))
+        return hash.caseInsensitiveCompare((Data(digest) as NSData).msidHexString()) == .orderedSame
     }
 
     struct EnhancedChallenge {
@@ -125,16 +154,10 @@ internal enum MSALNativeAuthMFANotification {
         let dosPreventer: String
     }
 
-    /// Projects complete enhanced pushes without interpreting the endpoint or exposing a session.
-    /// Missing data or an unmatched registration returns nil for SAS retrieval; unsupported policy fails closed.
-    // swiftlint:disable:next function_body_length cyclomatic_complexity
-    static func enhancedChallenge(
-        from fields: [String: String],
-        guid: String,
-        accounts: [MSALNativeAuthMFAAccountRecord],
-        allowsDeviceBasedPush: Bool = false,
-        allowsAppLock: Bool = false
-    ) throws -> EnhancedChallenge? {
+    private static func validatedPushPolicy(
+        _ fields: [String: String],
+        allowsDeviceBasedPush: Bool
+    ) throws -> Bool {
         guard fields.values.allSatisfy({ $0.utf8.count <= 4096 }) else {
             throw MSALNativeAuthMFAError.Reason.invalidResponse
         }
@@ -147,40 +170,46 @@ internal enum MSALNativeAuthMFANotification {
                 guard ["true", "false"].contains(value.lowercased()) else {
                     throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
                 }
-                if (["pinChangeRequired", "returnLocationData", "isSilent"].contains(key) || (key == appLockKey && !allowsAppLock)),
+                if ["pinChangeRequired", "returnLocationData", "isSilent"].contains(key),
                    value.lowercased() == "true" {
                     throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
                 }
             }
         }
 
-        let policy = try MSALNativeAuthMFACredentialPolicy(
-            encoded: fields["userCredentialPolicy"] ?? "",
+        return try requiresNumberMatching(
+            entropy: entropyFields.compactMap { fields[$0] },
+            policy: fields[Key.policy] ?? "",
             allowsDeviceBasedPush: allowsDeviceBasedPush
         )
-        let entropy = ["firstEntropyChallenge", "secondEntropyChallenge", "thirdEntropyChallenge"].compactMap {
-            nonblank(fields[$0])
-        }
-        guard entropy.isEmpty || (entropy.count == 3 && entropy.allSatisfy({
-            $0.utf8.count <= 10 && $0.utf8.allSatisfy({ (48...57).contains($0) })
-        })) else {
+    }
+
+    static func requiresNumberMatching(entropy: [String], policy: String, allowsDeviceBasedPush: Bool) throws -> Bool {
+        let numbers = entropy.filter { !$0.isEmpty }
+        guard numbers.isEmpty || (numbers.count == entropyFields.count && numbers.allSatisfy(isEntropyNumber)) else {
             throw MSALNativeAuthMFAError.Reason.unsupportedPolicy
         }
+        let credentials = try MSALNativeAuthMFACredentialPolicy(encoded: policy, allowsDeviceBasedPush: allowsDeviceBasedPush)
+        return credentials.requiresNumberMatching || !numbers.isEmpty
+    }
 
+    static func enhancedChallenge(
+        from fields: [String: String],
+        guid: String,
+        accounts: [MSALNativeAuthMFAAccountRecord],
+        allowsDeviceBasedPush: Bool = false
+    ) throws -> EnhancedChallenge? {
+        let requiresNumber = try validatedPushPolicy(fields, allowsDeviceBasedPush: allowsDeviceBasedPush)
         let required = [
-            "guid", "url", "expiration", "userObjectId", "mode", "pinChangeRequired", "userCanChangePin",
-            "pinRetries", "fraudAllowed", "fraudBlock", "oathTokenEnabled", "oathCounter"
+            Key.guid, Key.url, "expiration", "mode", Key.counter, "pinChangeRequired", "userCanChangePin",
+            "pinRetries", "fraudAllowed", "fraudBlock", "oathTokenEnabled"
         ]
-        guard required.allSatisfy({ fields[$0] != nil }),
-              let hash = nonblank(fields["userObjectId"]) else {
-            return nil
-        }
-
-        guard fields["guid"] == guid,
+        guard required.allSatisfy({ fields[$0] != nil }), let hash = nonblank(fields[Key.objectId]) else { return nil }
+        guard fields[Key.guid] == guid,
               UUID(uuidString: guid) != nil,
-              nonblank(fields["url"]) != nil,
+              nonblank(fields[Key.url]) != nil,
               let expiration = fields["expiration"].flatMap(UInt64.init),
-              let counter = fields["oathCounter"].flatMap(UInt64.init),
+              let counter = fields[Key.counter].flatMap(UInt64.init),
               fields["pinRetries"].flatMap(Int32.init) != nil,
               hash.utf8.count == 64, hash.utf8.allSatisfy({
                   (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
@@ -191,7 +220,7 @@ internal enum MSALNativeAuthMFANotification {
         guard let account = try enhancedAccount(fields: fields, hash: hash, accounts: accounts) else {
             return nil
         }
-        if let tenant = fields["tenantId"],
+        if let tenant = fields[Key.tenant],
            tenant.caseInsensitiveCompare(account.tenantId) != .orderedSame {
             throw MSALNativeAuthMFAError.Reason.unknownAccount
         }
@@ -200,7 +229,7 @@ internal enum MSALNativeAuthMFANotification {
             account: account,
             expiresAt: Date(timeIntervalSince1970: TimeInterval(expiration)),
             counter: counter,
-            requiresNumberMatching: policy.requiresNumberMatching || !entropy.isEmpty,
+            requiresNumberMatching: requiresNumber,
             requiresAppLock: requiresAppLock(fields),
             replicationScope: nonblank(fields["replicationScope"]) ?? account.replicationScope,
             routingHint: nonblank(fields["routingHint"]) ?? account.routingHint,
@@ -214,7 +243,7 @@ internal enum MSALNativeAuthMFANotification {
         hash: String,
         accounts: [MSALNativeAuthMFAAccountRecord]
     ) throws -> MSALNativeAuthMFAAccountRecord? {
-        if let id = nonblank(fields["phoneAppDetailId"]) {
+        if let id = nonblank(fields[Key.registrationId]) {
             let matches = accounts.filter { id.caseInsensitiveCompare($0.phoneAppDetailId) == .orderedSame }
             guard matches.count <= 1 else {
                 throw MSALNativeAuthMFAError.Reason.unknownAccount
@@ -233,9 +262,7 @@ internal enum MSALNativeAuthMFANotification {
             guard groupKey.caseInsensitiveCompare(account.groupKey) == .orderedSame else {
                 return false
             }
-            // Authenticator hashes the stored object ID's exact UTF-8 bytes, not a lowercased UUID.
-            let digest = SHA256.hash(data: Data(account.objectId.utf8))
-            return hash.caseInsensitiveCompare((Data(digest) as NSData).msidHexString()) == .orderedSame
+            return matchesObjectIdHash(hash, objectId: account.objectId)
         }
         guard matches.count <= 1 else {
             throw MSALNativeAuthMFAError.Reason.unknownAccount

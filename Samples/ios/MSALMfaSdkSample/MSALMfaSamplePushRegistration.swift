@@ -52,10 +52,13 @@ final class MSALMfaSamplePushRegistration: ObservableObject
 
     @Published private(set) var backgroundFailure: Failure?
     private(set) var currentDeviceToken: Data?
-    private var isRefreshing = false
+    @Published private var isRefreshing = false
     private var updateOperation: UUID?
     private var pushUpdate: Task<Result<Void, Error>, Never>?
     private var pendingRegistration: Registration?
+    @Published private var outstandingUpdates: [UUID: Task<Result<Void, Error>, Never>] = [:]
+    var hasPendingUpdate: Bool { !outstandingUpdates.isEmpty }
+    var isBusy: Bool { isRefreshing || hasPendingUpdate || !waiters.isEmpty }
     private var waiters: [UUID: CheckedContinuation<Data, Error>] = [:]
     private var timeoutTask: Task<Void, Never>?
     private let environment: @MainActor () throws -> MSALNativeAuthMFAAPNsEnvironment
@@ -166,6 +169,15 @@ final class MSALMfaSamplePushRegistration: ObservableObject
         throw Failure.registrationFailed
     }
 
+    func cancelUpdateWait()
+    {
+        // Cancel queued observations too, so none starts another wait behind the current one.
+        for update in outstandingUpdates.values
+        {
+            update.cancel()
+        }
+    }
+
     @discardableResult
     func didRegister(deviceToken: Data) -> Task<Void, Never>?
     {
@@ -200,6 +212,7 @@ final class MSALMfaSamplePushRegistration: ObservableObject
             if let previousUpdate { _ = await previousUpdate.value }
             defer
             {
+                self.outstandingUpdates[operation] = nil
                 if self.updateOperation == operation
                 {
                     self.pendingRegistration = nil
@@ -207,12 +220,17 @@ final class MSALMfaSamplePushRegistration: ObservableObject
             }
             do
             {
+                try Task.checkCancellation()
                 try await self.updatePushRegistration(deviceToken, environment)
                 if self.updateOperation == operation
                 {
                     self.backgroundFailure = nil
                 }
                 return .success(())
+            }
+            catch is CancellationError where Task.isCancelled
+            {
+                return .failure(CancellationError())
             }
             catch
             {
@@ -224,6 +242,7 @@ final class MSALMfaSamplePushRegistration: ObservableObject
                 return .failure(failure)
             }
         }
+        outstandingUpdates[operation] = task
         pushUpdate = task
         return Task { _ = await task.value }
     }
