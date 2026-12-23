@@ -28,11 +28,27 @@ import XCTest
 final class EEIDMFAPollingTests: MFAIntegrationTestCase {
     func testSyntheticDirectDiscoveryReportsServiceFailureFor101() async throws {
         let scenario = try MFAPollingScenario(eeid: EEIDMFAFixture())
-        try await scenario.checkResult101(keychain: keychain, expectedFailure: .serviceFailure(operation: "CheckForAuthentication", code: "101"))
+        try await scenario.manuallyPollWhenDiscoveryReturns101(
+            keychain: keychain, expectedFailure: .serviceFailure(operation: "CheckForAuthentication", code: "101")
+        )
     }
 
     func testSyntheticDirectDiscoveryFetchesAndApprovesAtReturnedEndpoint() async throws {
         let scenario = try MFAPollingScenario(eeid: EEIDMFAFixture())
-        try await scenario.fetchAndApprove(keychain: keychain)
+        try await scenario.manuallyPollAndApproveByNumber(keychain: keychain)
+    }
+}
+
+fileprivate extension MFAPollingScenario {
+    init(eeid: EEIDMFAFixture) throws {
+        let discoveryURL = eeid.account.endpoint
+        var components = try XCTUnwrap(URLComponents(url: discoveryURL, resolvingAgainstBaseURL: false))
+        components.queryItems = [URLQueryItem(name: "su", value: "retrieval")]
+        self.init(
+            fixture: eeid,
+            discoveryURL: discoveryURL,
+            retrievalURL: try XCTUnwrap(components.url),
+            resolvesEndpoints: false
+        )
     }
 }

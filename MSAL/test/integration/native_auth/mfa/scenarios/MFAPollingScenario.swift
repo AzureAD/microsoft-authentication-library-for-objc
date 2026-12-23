@@ -36,33 +36,22 @@ struct MFAPollingScenario: Sendable {
     private static let number = "11"
     private static let result101 = "101"
 
-    private let fixture: any MFAIntegrationFixture
-    private let discoveryURL: URL
-    private let retrievalURL: URL
-    private let resolvesEndpoints: Bool
+    let fixture: any MFAIntegrationFixture
+    let discoveryURL: URL
+    let retrievalURL: URL
+    let resolvesEndpoints: Bool
 
-    init(entra: EntraMFAFixture) throws {
-        fixture = entra
-        discoveryURL = try XCTUnwrap(URL(string: "https://routed.microsoft.com/pad"))
-        retrievalURL = try XCTUnwrap(URL(string: "https://retrieval.microsoft.com/pad"))
-        resolvesEndpoints = true
-    }
-
-    init(eeid: EEIDMFAFixture) throws {
-        fixture = eeid
-        discoveryURL = eeid.account.endpoint
-        var components = try XCTUnwrap(URLComponents(url: eeid.account.endpoint, resolvingAgainstBaseURL: false))
-        components.queryItems = [URLQueryItem(name: "su", value: "retrieval")]
-        retrievalURL = try XCTUnwrap(components.url)
-        resolvesEndpoints = false
-    }
-
-    func checkResult101(keychain: MFAIntegrationKeychain, expectedFailure: MSALNativeAuthMFAError.Reason? = nil) async throws {
-        let context = try makeContext(
-            keychain: keychain, checkFields: "<checkForAuthenticationResult>\(Self.result101)</checkForAuthenticationResult>"
-        )
+    func manuallyPollWhenDiscoveryReturns101(
+        keychain: MFAIntegrationKeychain, expectedFailure: MSALNativeAuthMFAError.Reason? = nil
+    ) async throws {
+        // Given one enrolled account with a replication scope and a registered push token in the isolated Keychain.
+        let context = try enrolledAccountContext(keychain: keychain)
         let manager = context.makeManager()
 
+        // 1. Have the server return 101 without challenge details when the app checks for pending requests.
+        simulateDiscovery(in: context, checkFields: result101Fields)
+
+        // 2. Refresh manually. Entra shows an empty inbox. EEID must report the service failure instead.
         do {
             let sessions = try await manager.pullPendingNotifications()
             XCTAssertNil(expectedFailure, "Expected discovery to fail, not return an empty inbox")
@@ -71,37 +60,50 @@ struct MFAPollingScenario: Sendable {
             XCTAssertEqual(error.reason, try XCTUnwrap(expectedFailure))
         }
 
+        // 3. Expect only GetEndpoints then CheckForAuthentication for Entra, or just the check for EEID.
         assertPollingRequests(context.http.state.snapshot.requests, fetched: false)
     }
 
-    func fetchAndApprove(keychain: MFAIntegrationKeychain) async throws {
-        let account = fixture.account
-        let context = try makeContext(keychain: keychain, checkFields: """
-        <checkForAuthenticationResult>1</checkForAuthenticationResult><padUrl>\(retrievalURL.absoluteString)</padUrl>
-        <phoneAppDetailId>\(account.phoneAppDetailId)</phoneAppDetailId><groupKey>\(account.groupKey)</groupKey>
-        <username>\(account.username)</username><oathCounter>\(Self.counter)</oathCounter>
-        """)
+    func manuallyPollAndApproveByNumber(keychain: MFAIntegrationKeychain) async throws {
+        // Given one enrolled account and a pending sign-in, with no push delivered to the app.
+        let context = try enrolledAccountContext(keychain: keychain)
         let manager = context.makeManager()
 
-        let sessions = try await manager.pullPendingNotifications()
+        // 1. Return result 1 with a counter and a separate retrieval URL. Serve a number challenge there.
+        simulateDiscovery(in: context, checkFields: pendingChallengeFields)
 
+        // 2. Refresh manually. Expect exactly one number-matching request for this registration.
+        let sessions = try await manager.pullPendingNotifications()
         XCTAssertEqual(sessions.count, 1)
         let session = try XCTUnwrap(sessions.first)
         XCTAssertEqual(session.guid, fixture.guid)
-        XCTAssertEqual(session.registrationId, account.phoneAppDetailId)
+        XCTAssertEqual(session.registrationId, fixture.account.phoneAppDetailId)
         XCTAssertTrue(session.requiresNumberMatching)
+
+        // 3. Expect GetEndpoints only for Entra, then CheckForAuthentication and Authentication. No decision yet.
         let poll = context.http.state.snapshot.requests
         assertPollingRequests(poll, fetched: true)
+        try assertFetchUsesCounterProofWithoutGuid(poll)
+
+        // 4. Have the server accept the number with validation result 6.
+        simulateApproval(in: context)
+
+        // 5. Enter the displayed number and approve. Expect one PinValidation at the retrieval URL and nothing else.
+        let decision = try await manager.respond(authSession: session, action: .approve(number: Self.number))
+        XCTAssertEqual(decision, .approved)
+        let requests = context.http.state.snapshot.requests
+        XCTAssertEqual(requests.count, poll.count + 1)
+        try assertApprovalUsesFetchedGuidAndSelectedNumber(requests)
+    }
+
+    private func assertFetchUsesCounterProofWithoutGuid(_ poll: [URLRequest]) throws {
         let fetch = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(poll.last?.httpBody))
         let phoneApp = try fetch.child("request").child(Operation.authentication.xmlTags.request).child("phoneAppContext")
         XCTAssertEqual(try phoneApp.value("guid"), "")
         XCTAssertEqual(try phoneApp.value("oathCode"), Self.proof)
+    }
 
-        let decision = try await manager.respond(authSession: session, action: .approve(number: Self.number))
-
-        XCTAssertEqual(decision, .approved)
-        let requests = context.http.state.snapshot.requests
-        XCTAssertEqual(requests.count, poll.count + 1)
+    private func assertApprovalUsesFetchedGuidAndSelectedNumber(_ requests: [URLRequest]) throws {
         let validation = try XCTUnwrap(requests.last)
         XCTAssertEqual(validation.value(forHTTPHeaderField: Self.actionHeader), Operation.pinValidation.rawValue)
         XCTAssertEqual(validation.url, retrievalURL)
@@ -123,15 +125,32 @@ struct MFAPollingScenario: Sendable {
             actions.append(Operation.authentication.rawValue)
             urls.append(retrievalURL)
         }
+        XCTAssertEqual(requests.count, actions.count)
         XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: Self.actionHeader) }, actions)
         XCTAssertEqual(requests.map(\.url), urls)
     }
 
-    private func makeContext(keychain: MFAIntegrationKeychain, checkFields: String) throws -> MFAIntegrationContext {
+    private func enrolledAccountContext(keychain: MFAIntegrationKeychain) throws -> MFAIntegrationContext {
         var account = fixture.account
         account.replicationScope = Self.scope
         let state = MSALNativeAuthMFAStoredState(accounts: [account], activatedToken: fixture.token)
-        let context = try fixture.makeContext(keychain: keychain, initialState: state)
+        return try fixture.makeContext(keychain: keychain, initialState: state)
+    }
+
+    private var result101Fields: String {
+        "<checkForAuthenticationResult>\(Self.result101)</checkForAuthenticationResult>"
+    }
+
+    private var pendingChallengeFields: String {
+        let account = fixture.account
+        return """
+        <checkForAuthenticationResult>1</checkForAuthenticationResult><padUrl>\(retrievalURL.absoluteString)</padUrl>
+        <phoneAppDetailId>\(account.phoneAppDetailId)</phoneAppDetailId><groupKey>\(account.groupKey)</groupKey>
+        <username>\(account.username)</username><oathCounter>\(Self.counter)</oathCounter>
+        """
+    }
+
+    private func simulateDiscovery(in context: MFAIntegrationContext, checkFields: String) {
         context.http.state.withValue {
             $0.respondToRequest = { [self] request in
                 switch request.value(forHTTPHeaderField: Self.actionHeader) {
@@ -145,13 +164,18 @@ struct MFAPollingScenario: Sendable {
                     return try fixture.phoneAppResponse(for: request, operation: .checkForAuthentication, fields: checkFields)
                 case Operation.authentication.rawValue:
                     return try fixture.challengeResponse(for: request, guid: fixture.guid)
-                case Operation.pinValidation.rawValue:
-                    return try fixture.approvalResponse(for: request)
                 default:
                     throw MSALNativeAuthMFAError.Reason.invalidResponse
                 }
             }
         }
-        return context
+    }
+
+    private func simulateApproval(in context: MFAIntegrationContext) {
+        context.http.state.withValue {
+            $0.respondToRequest = { [fixture] request in
+                try fixture.approvalResponse(for: request)
+            }
+        }
     }
 }

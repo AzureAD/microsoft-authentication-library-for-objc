@@ -27,11 +27,22 @@ import XCTest
 final class EntraMFAPollingTests: MFAIntegrationTestCase {
     func testScopedDiscoveryReturnsNoSessionsFor101() async throws {
         let scenario = try MFAPollingScenario(entra: EntraMFAFixture())
-        try await scenario.checkResult101(keychain: keychain)
+        try await scenario.manuallyPollWhenDiscoveryReturns101(keychain: keychain)
     }
 
     func testScopedDiscoveryFetchesAndApprovesAtReturnedEndpoint() async throws {
         let scenario = try MFAPollingScenario(entra: EntraMFAFixture())
-        try await scenario.fetchAndApprove(keychain: keychain)
+        try await scenario.manuallyPollAndApproveByNumber(keychain: keychain)
+    }
+}
+
+fileprivate extension MFAPollingScenario {
+    init(entra: EntraMFAFixture) throws {
+        self.init(
+            fixture: entra,
+            discoveryURL: try XCTUnwrap(URL(string: "https://routed.microsoft.com/pad")),
+            retrievalURL: try XCTUnwrap(URL(string: "https://retrieval.microsoft.com/pad")),
+            resolvesEndpoints: true
+        )
     }
 }
