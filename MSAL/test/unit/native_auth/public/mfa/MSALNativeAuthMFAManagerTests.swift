@@ -7302,10 +7302,12 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    private static let numberMatchingPolicy = Data([0x12, 4, 0x10, 1, 0x28, 2]).base64EncodedString()
+
     func testLegacyFetchedChallenge_whenPolicyRequiresMatchingWithoutEntropy_shouldRequireNumber() async throws {
         let account = try XCTUnwrap(self.account)
         let storage = try XCTUnwrap(self.storage)
-        let response = legacyChallengeMetadataFixture(account: account, policy: LegacyPolling.numberMatchingPolicy)
+        let response = legacyChallengeMetadataFixture(account: account, policy: Self.numberMatchingPolicy)
         let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
         let manager = MSALNativeAuthMFAManager(sasClient: client, storage: storage)
         let payload = ["type": "auth", "guid": guid, "url": account.endpoint.absoluteString]
@@ -7539,7 +7541,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         static let fetch = "PhoneAppAuthentication"
         static let validate = "PhoneAppPinValidation"
         static let discoveryURL = "https://routed.microsoft.com/pad"
-        static let numberMatchingPolicy = Data([0x12, 4, 0x10, 1, 0x28, 2]).base64EncodedString()
     }
 
     private func scopedPollingAccount() throws -> MSALNativeAuthMFAAccountRecord {
@@ -7597,7 +7598,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             LegacyPolling.check: legacyPendingFixture(
                 code: "1", account: account, counter: ProofFixture.counter, padURL: retrievalURL.absoluteString
             ),
-            LegacyPolling.fetch: legacyChallengeMetadataFixture(account: account, policy: LegacyPolling.numberMatchingPolicy),
+            LegacyPolling.fetch: legacyChallengeMetadataFixture(account: account, policy: Self.numberMatchingPolicy),
             LegacyPolling.validate: legacyPhoneAppResponseFixture(resultElements: "<validationResult>6</validationResult>")
         ])
 
