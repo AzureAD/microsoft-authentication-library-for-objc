@@ -66,7 +66,7 @@ enum MFAPollingScenario {
         try await runMFAStep("3. Read the number on the sign-in screen, enter it on the device and approve") {
             let number = try await environment.displayedNumber()
             return try await environment.manager.respond(authSession: session, action: .approve(number: number))
-        } verify: { decision in
+        } verify: { (decision: MSALNativeAuthMFADecision) in
             XCTAssertEqual(decision, .approved)
         }
     }
