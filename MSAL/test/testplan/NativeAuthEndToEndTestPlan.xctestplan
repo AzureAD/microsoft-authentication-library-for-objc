@@ -72,6 +72,8 @@
         "EntraMFAAppLockTests",
         "EEIDMFAAppLockTests",
         "MFAIntegrationKeychainTests",
+        "EntraMFAAccountLifecycleTests",
+        "EEIDMFAAccountLifecycleTests",
 
         "EntraMFAPushTests",
 
