@@ -40,30 +40,154 @@ enum MFAAppLockScenario {
     }
 
     static func approveWithoutAppLock(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) async throws {
-        let context = try approvalContext(fixture, keychain: keychain)
+        // Given a registered account in the isolated Keychain, the sign-in page shows 42.
+        let context = try fixture.makeContext(keychain: keychain)
         let manager = context.makeManager(now: { deadline.addingTimeInterval(-1) })
+        simulateServerAcceptingNumberApprovals(context, fixture: fixture)
+
+        // 1. Open the notification. It should show number matching without App Lock or a server fetch.
         let payload = enhancedPush(fixture, guid: fixture.guid, requiresAppLock: false)
         let sessions = try await manager.handlePushNotification(payload: payload)
+        XCTAssertEqual(sessions.count, 1)
         let session = try XCTUnwrap(sessions.first)
         XCTAssertFalse(session.requiresAppLock)
         XCTAssertTrue(session.requiresNumberMatching)
+        XCTAssertTrue(requests(in: context).isEmpty)
 
+        // 2. Approve with the displayed number. Expect one approval reporting that App Lock was not used.
         let decision = try await manager.respond(authSession: session, action: .approve(number: number))
-
         XCTAssertEqual(decision, .approved)
-        let requests = context.http.state.snapshot.requests
-        XCTAssertEqual(requests.count, 1)
-        try assertApproval(XCTUnwrap(requests.first), fixture: fixture, guid: fixture.guid, appLockUsed: false)
+        let approvals = requests(in: context)
+        XCTAssertEqual(approvals.count, 1)
+        try assertApproval(XCTUnwrap(approvals.first), fixture: fixture, guid: fixture.guid, appLockUsed: false)
     }
 
     static func retryAndVerifyNextChallenge(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) async throws {
+        // Given a registered account in the isolated Keychain, both sign-ins require App Lock and show 42.
+        let context = try fixture.makeContext(keychain: keychain)
+        let manager = context.makeManager(now: { deadline.addingTimeInterval(-1) })
+        simulateServerAcceptingNumberApprovals(context, fixture: fixture)
+        let attempts = MSALNativeAuthMFAMockState<[MSALNativeAuthMFAAuthSession]>([])
+        let verifier = mismatchThenCancelThenSucceed(recording: attempts)
+        let config = MSALNativeAuthMFAAppLockConfiguration(verifier: verifier)
+        let action = MSALNativeAuthMFAAction.approve(number: number)
+
+        // 1. Open the first notification. Showing the prompt should not contact the server or start verification.
+        let payload = enhancedPush(fixture, guid: fixture.guid, requiresAppLock: true)
+        let sessions = try await manager.handlePushNotification(payload: payload)
+        XCTAssertEqual(sessions.count, 1)
+        let original = try XCTUnwrap(sessions.first)
+        XCTAssertTrue(original.requiresAppLock)
+        XCTAssertTrue(original.requiresNumberMatching)
+        XCTAssertTrue(attempts.snapshot.isEmpty)
+        XCTAssertTrue(requests(in: context).isEmpty)
+
+        // 2. Tap Approve and fail biometric verification. Neither approval nor denial should leave the device.
+        do {
+            _ = try await manager.respond(authSession: original, action: action, appLock: config)
+            XCTFail("A local mismatch must not approve the challenge")
+        } catch let error as MSALNativeAuthMFAError {
+            XCTAssertEqual(error.reason, .appLockVerificationFailed)
+        }
+        XCTAssertEqual(attempts.snapshot.count, 1)
+        XCTAssertTrue(attempts.snapshot.first === original)
+        XCTAssertTrue(requests(in: context).isEmpty)
+
+        // 3. Tap Approve on the same prompt and cancel App Lock. The sign-in should still be pending.
+        do {
+            _ = try await manager.respond(authSession: original, action: action, appLock: config)
+            XCTFail("App Lock cancellation must propagate")
+        } catch is CancellationError {
+            XCTAssertEqual(attempts.snapshot.count, 2)
+        }
+        XCTAssertTrue(attempts.snapshot.last === original)
+        XCTAssertTrue(requests(in: context).isEmpty)
+
+        // 4. Retry on the original prompt and pass App Lock. Only now should the server receive one verified approval.
+        let retry = try await manager.respond(authSession: original, action: action, appLock: config)
+        XCTAssertEqual(retry, .approved)
+        XCTAssertEqual(attempts.snapshot.count, 3)
+        XCTAssertTrue(attempts.snapshot.allSatisfy { $0 === original })
+        let firstRequests = requests(in: context)
+        XCTAssertEqual(firstRequests.count, 1)
+        try assertApproval(XCTUnwrap(firstRequests.first), fixture: fixture, guid: fixture.guid, appLockUsed: true)
+
+        // 5. Start another sign-in and open its notification. The first approval must not carry over.
+        let nextGuid = "00000000-0000-0000-0000-000000000006"
+        let nextPayload = enhancedPush(fixture, guid: nextGuid, requiresAppLock: true)
+        let nextSessions = try await manager.handlePushNotification(payload: nextPayload)
+        XCTAssertEqual(nextSessions.count, 1)
+        let next = try XCTUnwrap(nextSessions.first)
+        XCTAssertEqual(next.guid, nextGuid)
+        XCTAssertTrue(next.requiresAppLock)
+        XCTAssertTrue(next.requiresNumberMatching)
+        XCTAssertEqual(attempts.snapshot.count, 3)
+        XCTAssertEqual(requests(in: context).count, 1)
+
+        // 6. Approve and pass App Lock again. Expect a second approval for the new sign-in and no other requests.
+        let decision = try await manager.respond(authSession: next, action: action, appLock: config)
+        XCTAssertEqual(decision, .approved)
+        XCTAssertEqual(attempts.snapshot.count, 4)
+        XCTAssertTrue(attempts.snapshot.last === next)
+        let approvals = requests(in: context)
+        XCTAssertEqual(approvals.count, 2)
+        try assertApproval(XCTUnwrap(approvals.last), fixture: fixture, guid: nextGuid, appLockUsed: true)
+    }
+
+    static func rejectExpiredApproval(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) async throws {
+        // Given a registered account in the isolated Keychain, the server sends a push just before its deadline.
+        let context = try fixture.makeContext(keychain: keychain)
+        let clock = MSALNativeAuthMFAMockState(deadline.addingTimeInterval(-1))
+        let manager = context.makeManager(now: { clock.snapshot })
+        rejectUnexpectedServerRequests(context)
+        let verifier = Verifier { _ in XCTFail("Expired approvals must not prompt for App Lock") }
+
+        // 1. Open the notification while it is valid. Expect the protected number prompt without a server fetch.
+        let payload = enhancedPush(fixture, guid: fixture.guid, requiresAppLock: true)
+        let sessions = try await manager.handlePushNotification(payload: payload)
+        XCTAssertEqual(sessions.count, 1)
+        let session = try XCTUnwrap(sessions.first)
+        XCTAssertTrue(session.requiresAppLock)
+        XCTAssertTrue(session.requiresNumberMatching)
+        XCTAssertTrue(requests(in: context).isEmpty)
+
+        // 2. Leave the prompt open until after the expiration supplied in the notification.
+        clock.withValue { $0 = deadline.addingTimeInterval(1) }
+
+        // 3. Tap Approve. Expect an invalid challenge locally, with no App Lock prompt or server decision.
+        do {
+            _ = try await manager.respond(authSession: session, action: .approve(number: number), appLock: .init(verifier: verifier))
+            XCTFail("An expired challenge must not be approved")
+        } catch let error as MSALNativeAuthMFAError {
+            XCTAssertTrue(error.isInvalidChallenge)
+        }
+        XCTAssertTrue(requests(in: context).isEmpty)
+    }
+
+    private static func simulateServerAcceptingNumberApprovals(_ context: MFAIntegrationContext, fixture: any MFAIntegrationFixture) {
+        context.http.state.withValue {
+            $0.respondToRequest = { request in try fixture.approvalResponse(for: request) }
+        }
+    }
+
+    private static func rejectUnexpectedServerRequests(_ context: MFAIntegrationContext) {
+        context.http.state.withValue {
+            $0.respondToRequest = { _ in
+                XCTFail("An expired sign-in must not contact the server")
+                throw URLError(.badServerResponse)
+            }
+        }
+    }
+
+    private static func requests(in context: MFAIntegrationContext) -> [URLRequest] {
+        context.http.state.snapshot.requests
+    }
+
+    private static func mismatchThenCancelThenSucceed(recording attempts: MSALNativeAuthMFAMockState<[MSALNativeAuthMFAAuthSession]>) -> Verifier {
         enum VerificationFailure: Error {
             case mismatch
         }
-        let context = try approvalContext(fixture, keychain: keychain)
-        let manager = context.makeManager(now: { deadline.addingTimeInterval(-1) })
-        let attempts = MSALNativeAuthMFAMockState<[MSALNativeAuthMFAAuthSession]>([])
-        let verifier = Verifier { session in
+        return Verifier { session in
             let attempt = attempts.withValue {
                 $0.append(session)
                 return $0.count
@@ -74,79 +198,6 @@ enum MFAAppLockScenario {
             default: return
             }
         }
-        let config = MSALNativeAuthMFAAppLockConfiguration(verifier: verifier)
-        let action = MSALNativeAuthMFAAction.approve(number: number)
-        let payload = enhancedPush(fixture, guid: fixture.guid, requiresAppLock: true)
-        let sessions = try await manager.handlePushNotification(payload: payload)
-        let original = try XCTUnwrap(sessions.first)
-        XCTAssertTrue(original.requiresAppLock)
-        XCTAssertTrue(original.requiresNumberMatching)
-
-        do {
-            _ = try await manager.respond(authSession: original, action: action, appLock: config)
-            XCTFail("A local mismatch must not approve the challenge")
-        } catch let error as MSALNativeAuthMFAError {
-            XCTAssertEqual(error.reason, .appLockVerificationFailed)
-        }
-        XCTAssertTrue(context.http.state.snapshot.requests.isEmpty)
-
-        do {
-            _ = try await manager.respond(authSession: original, action: action, appLock: config)
-            XCTFail("App Lock cancellation must propagate")
-        } catch is CancellationError {
-            XCTAssertEqual(attempts.snapshot.count, 2)
-        }
-        XCTAssertTrue(context.http.state.snapshot.requests.isEmpty)
-
-        let retry = try await manager.respond(authSession: original, action: action, appLock: config)
-        XCTAssertEqual(retry, .approved)
-        XCTAssertEqual(attempts.snapshot.count, 3)
-        XCTAssertTrue(attempts.snapshot.allSatisfy { $0 === original })
-        XCTAssertEqual(context.http.state.snapshot.requests.count, 1)
-
-        let nextGuid = "00000000-0000-0000-0000-000000000006"
-        let nextPayload = enhancedPush(fixture, guid: nextGuid, requiresAppLock: true)
-        let nextSessions = try await manager.handlePushNotification(payload: nextPayload)
-        let next = try XCTUnwrap(nextSessions.first)
-        let decision = try await manager.respond(authSession: next, action: action, appLock: config)
-
-        XCTAssertEqual(decision, .approved)
-        XCTAssertEqual(attempts.snapshot.count, 4)
-        XCTAssertTrue(attempts.snapshot.last === next)
-        let requests = context.http.state.snapshot.requests
-        XCTAssertEqual(requests.count, 2)
-        for (request, guid) in zip(requests, [fixture.guid, nextGuid]) {
-            try assertApproval(request, fixture: fixture, guid: guid, appLockUsed: true)
-        }
-    }
-
-    static func rejectExpiredApproval(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) async throws {
-        let context = try fixture.makeContext(keychain: keychain)
-        let clock = MSALNativeAuthMFAMockState(deadline.addingTimeInterval(-1))
-        let manager = context.makeManager(now: { clock.snapshot })
-        let payload = enhancedPush(fixture, guid: fixture.guid, requiresAppLock: true)
-        let sessions = try await manager.handlePushNotification(payload: payload)
-        let session = try XCTUnwrap(sessions.first)
-        XCTAssertTrue(session.requiresAppLock)
-        XCTAssertTrue(session.requiresNumberMatching)
-        let verifier = Verifier { _ in XCTFail("Expired approvals must not prompt for App Lock") }
-
-        clock.withValue { $0 = deadline.addingTimeInterval(1) }
-        do {
-            _ = try await manager.respond(authSession: session, action: .approve(number: number), appLock: .init(verifier: verifier))
-            XCTFail("An expired challenge must not be approved")
-        } catch let error as MSALNativeAuthMFAError {
-            XCTAssertTrue(error.isInvalidChallenge)
-        }
-        XCTAssertTrue(context.http.state.snapshot.requests.isEmpty)
-    }
-
-    private static func approvalContext(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) throws -> MFAIntegrationContext {
-        let context = try fixture.makeContext(keychain: keychain)
-        context.http.state.withValue {
-            $0.respondToRequest = { request in try fixture.approvalResponse(for: request) }
-        }
-        return context
     }
 
     private static func enhancedPush(_ fixture: any MFAIntegrationFixture, guid: String, requiresAppLock: Bool) -> [String: String] {
