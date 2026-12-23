@@ -84,26 +84,27 @@ struct MFAEnrollmentIntegrationEnvironment: MFAEnrollmentEnvironment {
         XCTAssertEqual(saved.endpoint, account.endpoint)
     }
 
+    @MainActor
     func stopAfterNegativeActivation(expectedReason: MSALNativeAuthMFAError.Reason) async throws {
         // Given a device with a push token but no registrations in its isolated Keychain.
-        // 1. Return HTTP 200 with ActivateNewResult=false and code 15. Do not send a validation push.
-        Self.simulateNegativeActivation(context)
+        XCTContext.runActivity(named: "1. Return HTTP 200 with ActivateNewResult=false and code 15. Do not send a validation push") { _ in
+            Self.simulateNegativeActivation(context)
+        }
 
-        // 2. Submit the manual code and URL. Entra rejects the code; the synthetic EEID response
-        //    only establishes a service failure, not an incorrect code or a server rollback.
-        do {
+        try await runMFAStep("2. Submit the manual code and URL and verify the client-specific failure", expecting: MSALNativeAuthMFAError.self) {
             _ = try await manager.registerAuthMethod(registrationParameters: manualRegistration)
-            XCTFail("A negative ActivateNew result must not complete enrollment")
-        } catch let error as MSALNativeAuthMFAError {
+        } verify: { error in
             XCTAssertEqual(error.reason, expectedReason)
         }
 
-        // 3. Expect only the original ActivateNew request: no retry, validation or confirmation.
-        Self.checkOnlyActivationRequested(context.http.state.snapshot.requests)
+        XCTContext.runActivity(named: "3. Expect only the original ActivateNew request: no retry, validation or confirmation") { _ in
+            Self.checkOnlyActivationRequested(context.http.state.snapshot.requests)
+        }
 
-        // 4. Verify that the SDK never attempted a save and Keychain still has no registrations.
-        XCTAssertEqual(context.storage.saveAttempts, 0)
-        XCTAssertTrue(try context.storage.load().accounts.isEmpty)
+        XCTContext.runActivity(named: "4. Verify that the SDK never attempted a save and Keychain still has no registrations") { _ in
+            XCTAssertEqual(context.storage.saveAttempts, 0)
+            XCTAssertTrue(try context.storage.load().accounts.isEmpty)
+        }
     }
 
     private static func simulateNegativeActivation(_ context: MFAIntegrationContext) {

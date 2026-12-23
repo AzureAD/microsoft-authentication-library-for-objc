@@ -31,6 +31,7 @@ protocol MFAEnrollmentEnvironment: MFATestEnvironment {
     func stopReceivingValidationPushes()
 }
 
+@MainActor
 enum MFAEnrollmentScenario {
     static func confirmAfterInFlightValidation(
         _ environment: any MFAEnrollmentEnvironment
@@ -40,23 +41,28 @@ enum MFAEnrollmentScenario {
         let before = try await manager.registeredAuthMethods()
         XCTAssertTrue(before.isEmpty)
 
-        // 1. Be ready to handle the validation push while registration is pending.
-        //    Validation should neither prompt for approval nor expose an unconfirmed registration.
-        environment.receiveValidationPush { payload in
-            let sessions = try await manager.handlePushNotification(payload: payload)
-            XCTAssertTrue(sessions.isEmpty)
-            let pending = try await manager.registeredAuthMethods()
-            XCTAssertTrue(pending.isEmpty)
+        XCTContext.runActivity(named: "1. Handle validation during registration without prompting or exposing the pending account") { _ in
+            environment.receiveValidationPush { payload in
+                let sessions = try await manager.handlePushNotification(payload: payload)
+                XCTAssertTrue(sessions.isEmpty)
+                let pending = try await manager.registeredAuthMethods()
+                XCTAssertTrue(pending.isEmpty)
+            }
         }
         defer { environment.stopReceivingValidationPushes() }
 
-        // 2. Submit the manually entered activation code and URL. Wait for confirmation.
-        let result = try await manager.registerAuthMethod(registrationParameters: environment.manualRegistration)
-        XCTAssertFalse(result.registrationId.isEmpty)
+        let result = try await runMFAStep("2. Submit the manually entered activation code and URL. Wait for confirmation") {
+            try await manager.registerAuthMethod(registrationParameters: environment.manualRegistration)
+        } verify: { result in
+            XCTAssertFalse(result.registrationId.isEmpty)
+            return result
+        }
 
-        // 3. List registered methods again. Only the newly confirmed account should appear.
-        let after = try await manager.registeredAuthMethods()
-        XCTAssertEqual(after.map(\.registrationId), [result.registrationId])
+        try await runMFAStep("3. List registered methods again. Only the newly confirmed account should appear") {
+            try await manager.registeredAuthMethods()
+        } verify: { after in
+            XCTAssertEqual(after.map(\.registrationId), [result.registrationId])
+        }
         return result
     }
 }

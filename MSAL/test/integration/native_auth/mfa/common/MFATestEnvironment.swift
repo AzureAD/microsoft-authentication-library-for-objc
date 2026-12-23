@@ -22,7 +22,51 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
+import XCTest
 import MSAL
+
+// XCTest activities are synchronous. Await the operation before reporting its result and checking it.
+@MainActor
+func runMFAStep<Value, Output>(
+    _ name: String,
+    perform: @MainActor () async throws -> Value,
+    verify: (Value) throws -> Output
+) async throws -> Output {
+    let result: Result<Value, Error>
+    do {
+        result = .success(try await perform())
+    } catch {
+        result = .failure(error)
+    }
+
+    return try XCTContext.runActivity(named: name) { _ in
+        try verify(result.get())
+    }
+}
+
+@MainActor
+func runMFAStep<Value>(_ name: String, perform: @MainActor () async throws -> Value) async throws -> Value {
+    try await runMFAStep(name, perform: perform, verify: { $0 })
+}
+
+@MainActor
+func runMFAStep<Failure: Error>(
+    _ name: String,
+    expecting: Failure.Type,
+    perform: @MainActor () async throws -> Void,
+    verify: (Failure) throws -> Void
+) async throws {
+    try await runMFAStep(name) { () async throws -> Failure? in
+        do {
+            try await perform()
+            return nil
+        } catch let error as Failure {
+            return error
+        }
+    } verify: { error in
+        try verify(XCTUnwrap(error, "Expected \(expecting)"))
+    }
+}
 
 protocol MFATestEnvironment: Sendable {
     var manager: MSALNativeAuthMFAManager { get }
