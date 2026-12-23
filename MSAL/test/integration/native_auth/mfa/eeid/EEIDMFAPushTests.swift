@@ -29,8 +29,12 @@ final class EEIDMFAPushTests: MFAIntegrationTestCase {
     func testRepeatedPushFetchesSyntheticEEIDChallengeOnce() async throws {
         let fixture = try EEIDMFAFixture()
 
-        let request = try await MFAPushScenario.fetchOnce(fixture, keychain: keychain)
+        let request = try await MFAPushScenario.deliverSamePushTwiceAndFetchOneChallenge(fixture, keychain: keychain)
 
+        try assertEEIDChallengeRequest(request)
+    }
+
+    private func assertEEIDChallengeRequest(_ request: URLRequest) throws {
         XCTAssertEqual(request.url?.path, "/eeid/mac/MobileAppCommunicator.svc")
         XCTAssertEqual(request.url?.query, "su=sample")
         let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
