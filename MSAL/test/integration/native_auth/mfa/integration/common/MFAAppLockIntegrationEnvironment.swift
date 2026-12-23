@@ -80,6 +80,10 @@ struct MFAAppLockIntegrationEnvironment: MFAAppLockEnvironment {
         clock.withValue { $0 = Self.deadline.addingTimeInterval(1) }
     }
 
+    func assertVerificationFailed(_ error: MSALNativeAuthMFAError) {
+        XCTAssertEqual(error.reason, .appLockVerificationFailed)
+    }
+
     func assertNoDecisions() {
         XCTAssertTrue(context.http.state.snapshot.requests.isEmpty)
     }

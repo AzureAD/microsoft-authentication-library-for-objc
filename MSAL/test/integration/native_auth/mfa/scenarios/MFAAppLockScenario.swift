@@ -23,7 +23,7 @@
 // THE SOFTWARE.
 
 import XCTest
-@testable import MSAL
+import MSAL
 
 enum MFAAppLockOutcome: Sendable {
     case mismatch, cancelled, verified
@@ -35,6 +35,7 @@ protocol MFAAppLockEnvironment: MFATestEnvironment {
     func startSignIn(requiresAppLock: Bool) async throws -> MFATestPush
     func appLock(_ outcome: MFAAppLockOutcome) -> MSALNativeAuthMFAAppLockConfiguration
     func waitForExpiry() async throws
+    func assertVerificationFailed(_ error: MSALNativeAuthMFAError)
     func assertNoDecisions()
     func assertApprovals(_ signIns: [MFATestPush], appLockUsed: Bool) throws
 }
@@ -83,7 +84,7 @@ enum MFAAppLockScenario {
             _ = try await manager.respond(authSession: original, action: action, appLock: environment.appLock(.mismatch))
             XCTFail("A local mismatch must not approve the challenge")
         } catch let error as MSALNativeAuthMFAError {
-            XCTAssertEqual(error.reason, .appLockVerificationFailed)
+            environment.assertVerificationFailed(error)
         }
         XCTAssertEqual(environment.verificationAttempts.count, 1)
         XCTAssertTrue(environment.verificationAttempts.first === original)
