@@ -67,10 +67,14 @@ struct MFAEnrollmentIntegrationEnvironment: MFAEnrollmentEnvironment {
         context.http.state.withValue { $0.respondToRequest = nil }
     }
 
-    func verifyConfirmedEnrollment(_ result: MSALNativeAuthMFARegistrationResult) throws {
+    func verifyConfirmedEnrollment(
+        _ result: MSALNativeAuthMFARegistrationResult,
+        checkActivationParams: ((MSALNativeAuthMFAXMLElement) throws -> Void)? = nil
+    ) throws {
         let account = fixture.account
         XCTAssertEqual(result.registrationId, account.phoneAppDetailId)
-        try Self.checkEnrollmentRequests(context.http.state.snapshot.requests, fixture: fixture)
+        let requests = context.http.state.snapshot.requests
+        try Self.checkEnrollmentRequests(requests, fixture: fixture, checkActivationParams: checkActivationParams)
 
         XCTAssertEqual(context.storage.saveAttempts, 1)
         let state = try context.storage.load()
@@ -120,7 +124,11 @@ struct MFAEnrollmentIntegrationEnvironment: MFAEnrollmentEnvironment {
         XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: soapAction) }, [activate])
     }
 
-    private static func checkEnrollmentRequests(_ requests: [URLRequest], fixture: any MFAIntegrationFixture) throws {
+    private static func checkEnrollmentRequests(
+        _ requests: [URLRequest],
+        fixture: any MFAIntegrationFixture,
+        checkActivationParams: ((MSALNativeAuthMFAXMLElement) throws -> Void)?
+    ) throws {
         let actions = requests.map {
             $0.value(forHTTPHeaderField: soapAction) ?? $0.value(forHTTPHeaderField: MSALNativeAuthSASPhoneAppRequest.phoneAppActionHeader)
         }
@@ -130,10 +138,12 @@ struct MFAEnrollmentIntegrationEnvironment: MFAEnrollmentEnvironment {
         let activation = requests[0]
         let validation = requests[1]
         let confirmation = requests[2]
+        XCTAssertEqual(activation.url?.absoluteString, fixture.activationURL)
         let activationXML = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(activation.httpBody))
         let params = try activationXML.child("Body").child("ActivateNew").child("activationParams")
         XCTAssertEqual(try params.value("ActivationCode"), fixture.activationCode)
         XCTAssertEqual(try params.value("DeviceToken"), fixture.token)
+        try checkActivationParams?(params)
 
         XCTAssertNil(validation.value(forHTTPHeaderField: soapAction))
         XCTAssertEqual(validation.url, fixture.account.endpoint)
@@ -144,6 +154,7 @@ struct MFAEnrollmentIntegrationEnvironment: MFAEnrollmentEnvironment {
         XCTAssertEqual(try context.value("deviceToken"), fixture.token)
         XCTAssertEqual(try operation.value("validationResult"), "yes")
 
+        XCTAssertEqual(confirmation.url?.absoluteString, fixture.activationURL)
         let confirmationXML = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(confirmation.httpBody))
         let method = try confirmationXML.child("Body").child("ConfirmActivation")
         XCTAssertEqual(try method.value("confirmationCode"), fixture.confirmationCode)

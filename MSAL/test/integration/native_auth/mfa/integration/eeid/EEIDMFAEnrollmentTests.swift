@@ -31,7 +31,10 @@ final class EEIDMFAEnrollmentTests: MFAIntegrationTestCase {
 
         let result = try await MFAEnrollmentScenario.confirmAfterInFlightValidation(environment)
 
-        try environment.verifyConfirmedEnrollment(result)
+        try environment.verifyConfirmedEnrollment(result) { params in
+            let bundleId = try XCTUnwrap(Bundle.main.bundleIdentifier)
+            XCTAssertEqual(try params.value("BundleId"), bundleId)
+        }
     }
 
     func testSyntheticNegativeActivationReportsServiceFailureWithoutRetryConfirmationOrSave() async throws {
