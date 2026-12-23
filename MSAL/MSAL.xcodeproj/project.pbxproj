@@ -22,6 +22,10 @@
 		FAE7AB000000000000000003 /* EEIDMFADecisionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE7AB000000000000000103 /* EEIDMFADecisionTests.swift */; };
 		FAE7AB000000000000000004 /* MFADecisionIntegrationEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE7AB000000000000000104 /* MFADecisionIntegrationEnvironment.swift */; };
 		FAE9AB000000000000000003 /* MFAPushScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000103 /* MFAPushScenario.swift */; };
+		FAE8AB000000000000000001 /* MFAPollingScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE8AB000000000000000101 /* MFAPollingScenario.swift */; };
+		FAE8AB000000000000000002 /* EntraMFAPollingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE8AB000000000000000102 /* EntraMFAPollingTests.swift */; };
+		FAE8AB000000000000000003 /* EEIDMFAPollingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE8AB000000000000000103 /* EEIDMFAPollingTests.swift */; };
+		FAE8AB000000000000000004 /* MFAPollingIntegrationEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE8AB000000000000000104 /* MFAPollingIntegrationEnvironment.swift */; };
 		FAE9AB000000000000000004 /* EntraMFAFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000104 /* EntraMFAFixture.swift */; };
 		FAE9AB000000000000000005 /* EEIDMFAFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000105 /* EEIDMFAFixture.swift */; };
 		FAE9AB000000000000000006 /* EntraMFAPushTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000106 /* EntraMFAPushTests.swift */; };
@@ -2453,6 +2457,10 @@
 		FAE7AB000000000000000103 /* EEIDMFADecisionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/eeid/EEIDMFADecisionTests.swift; sourceTree = "<group>"; };
 		FAE7AB000000000000000104 /* MFADecisionIntegrationEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/common/MFADecisionIntegrationEnvironment.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000103 /* MFAPushScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAPushScenario.swift; sourceTree = "<group>"; };
+		FAE8AB000000000000000101 /* MFAPollingScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = scenarios/MFAPollingScenario.swift; sourceTree = "<group>"; };
+		FAE8AB000000000000000102 /* EntraMFAPollingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/entra/EntraMFAPollingTests.swift; sourceTree = "<group>"; };
+		FAE8AB000000000000000103 /* EEIDMFAPollingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/eeid/EEIDMFAPollingTests.swift; sourceTree = "<group>"; };
+		FAE8AB000000000000000104 /* MFAPollingIntegrationEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/common/MFAPollingIntegrationEnvironment.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000104 /* EntraMFAFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntraMFAFixture.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000105 /* EEIDMFAFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EEIDMFAFixture.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000106 /* EntraMFAPushTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntraMFAPushTests.swift; sourceTree = "<group>"; };
@@ -3720,6 +3728,7 @@
 				FAE9AB000000000000000203 /* scenarios */,
 				FAE7AB000000000000000201 /* decisions */,
 
+				FAE8AB000000000000000201 /* Polling */,
 				FAE9AB000000000000000208 /* integration */,
 			);
 			path = mfa;
@@ -3762,6 +3771,17 @@
 				FAE9AB000000000000000103 /* MFAPushScenario.swift */,
 			);
 			path = scenarios;
+			sourceTree = "<group>";
+		};
+		FAE8AB000000000000000201 /* Polling */ = {
+			isa = PBXGroup;
+			children = (
+				FAE8AB000000000000000101 /* MFAPollingScenario.swift */,
+				FAE8AB000000000000000104 /* MFAPollingIntegrationEnvironment.swift */,
+				FAE8AB000000000000000102 /* EntraMFAPollingTests.swift */,
+				FAE8AB000000000000000103 /* EEIDMFAPollingTests.swift */,
+			);
+			name = Polling;
 			sourceTree = "<group>";
 		};
 		FAE9AB000000000000000204 /* entra */ = {
@@ -8018,6 +8038,10 @@
 				FAE7AB000000000000000003 /* EEIDMFADecisionTests.swift in Sources */,
 				FAE7AB000000000000000004 /* MFADecisionIntegrationEnvironment.swift in Sources */,
 				FAE9AB000000000000000003 /* MFAPushScenario.swift in Sources */,
+				FAE8AB000000000000000001 /* MFAPollingScenario.swift in Sources */,
+				FAE8AB000000000000000002 /* EntraMFAPollingTests.swift in Sources */,
+				FAE8AB000000000000000003 /* EEIDMFAPollingTests.swift in Sources */,
+				FAE8AB000000000000000004 /* MFAPollingIntegrationEnvironment.swift in Sources */,
 				FAE9AB000000000000000004 /* EntraMFAFixture.swift in Sources */,
 				FAE9AB000000000000000005 /* EEIDMFAFixture.swift in Sources */,
 				FAE9AB000000000000000006 /* EntraMFAPushTests.swift in Sources */,

@@ -22,6 +22,8 @@
         "EntraMFADecisionTests",
         "EEIDMFADecisionTests",
         "EntraMFAPushTests",
+        "EntraMFAPollingTests",
+        "EEIDMFAPollingTests",
 
         "EEIDMFAPushTests"
       ],
