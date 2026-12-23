@@ -29,6 +29,8 @@ final class EntraMFAAccountLifecycleTests: MFAIntegrationTestCase {
         let original = try EntraMFAFixture()
         let replacement = try EntraMFAFixture(registrationId: "registration-two")
 
-        try await MFAAccountLifecycleScenario.run(original: original, replacement: replacement, keychain: keychain)
+        try await MFAAccountLifecycleScenario.deleteAndReenrollForNumberMatchingAcrossRestarts(
+            original: original, replacement: replacement, keychain: keychain
+        )
     }
 }

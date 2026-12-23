@@ -29,6 +29,8 @@ final class EEIDMFAAccountLifecycleTests: MFAIntegrationTestCase {
         let original = try EEIDMFAFixture()
         let replacement = try EEIDMFAFixture(registrationId: "eeid-replacement")
 
-        try await MFAAccountLifecycleScenario.run(original: original, replacement: replacement, keychain: keychain)
+        try await MFAAccountLifecycleScenario.deleteAndReenrollForNumberMatchingAcrossRestarts(
+            original: original, replacement: replacement, keychain: keychain
+        )
     }
 }
