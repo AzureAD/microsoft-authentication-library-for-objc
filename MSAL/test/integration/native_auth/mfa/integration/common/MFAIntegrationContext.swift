@@ -26,6 +26,26 @@ import XCTest
 @testable import MSAL
 @_implementationOnly import MSAL_Private
 
+struct MFAIntegrationStorage: MSALNativeAuthMFAStoring {
+    private let store: MSALNativeAuthMFAKeychain
+    private let attempts = MSALNativeAuthMFAMockState(0)
+    var saveAttempts: Int { attempts.snapshot }
+
+    init(keychain: MFAIntegrationKeychain, initialState: MSALNativeAuthMFAStoredState) throws {
+        store = keychain.store
+        try store.save(initialState)
+    }
+
+    func load() throws -> MSALNativeAuthMFAStoredState {
+        try store.load()
+    }
+
+    func save(_ state: MSALNativeAuthMFAStoredState) throws {
+        attempts.withValue { $0 += 1 }
+        try store.save(state)
+    }
+}
+
 struct MFAIntegrationContext: Sendable {
     let storage: MFAIntegrationStorage
     let http = MSALNativeAuthMFAURLSessionMock()
