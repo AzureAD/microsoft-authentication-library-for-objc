@@ -24,11 +24,11 @@
 
 import XCTest
 
-final class EntraMFAAccountLifecycleTests: XCTestCase {
+final class EntraMFAAccountLifecycleTests: MFAIntegrationTestCase {
     func testDeletionAndReenrollmentRestoreOnlyTheCurrentMethodForNumberMatching() async throws {
         let original = try EntraMFAFixture()
         let replacement = try EntraMFAFixture(registrationId: "registration-two")
 
-        try await MFAAccountLifecycleScenario.run(original: original, replacement: replacement)
+        try await MFAAccountLifecycleScenario.run(original: original, replacement: replacement, keychain: keychain)
     }
 }

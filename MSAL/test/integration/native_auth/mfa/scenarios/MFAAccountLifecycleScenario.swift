@@ -32,8 +32,12 @@ enum MFAAccountLifecycleScenario {
     private static let replacementSecret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
     private static let noContent = 204
 
-    static func run<Fixture: MFAIntegrationFixture>(original: Fixture, replacement: Fixture) async throws {
-        let context = original.makeContext(initialState: MSALNativeAuthMFAStoredState())
+    static func run<Fixture: MFAIntegrationFixture>(
+        original: Fixture,
+        replacement: Fixture,
+        keychain: MFAIntegrationKeychain
+    ) async throws {
+        let context = try original.makeContext(keychain: keychain, initialState: MSALNativeAuthMFAStoredState())
         try await enroll(original, account: original.account, manager: context.makeManager(), context: context)
 
         let restored = context.makeManager()
@@ -50,7 +54,8 @@ enum MFAAccountLifecycleScenario {
         XCTAssertNotEqual(newAccount.phoneAppDetailId, original.account.phoneAppDetailId)
         newAccount.secret = replacementSecret
         try await enroll(replacement, account: newAccount, manager: afterDeletion, context: context)
-        XCTAssertTrue(context.storage.state.snapshot.stored.accounts.first?.secret == replacementSecret)
+        let persisted = try context.storage.load()
+        XCTAssertTrue(persisted.accounts.first?.secret == replacementSecret)
         try await approveRestoredRegistration(replacement, manager: context.makeManager(), context: context)
     }
 

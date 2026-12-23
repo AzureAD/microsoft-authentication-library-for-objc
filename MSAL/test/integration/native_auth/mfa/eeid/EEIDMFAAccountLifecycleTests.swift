@@ -24,11 +24,11 @@
 
 import XCTest
 
-final class EEIDMFAAccountLifecycleTests: XCTestCase {
+final class EEIDMFAAccountLifecycleTests: MFAIntegrationTestCase {
     func testSyntheticDeletionAndReenrollmentRestoreOnlyTheCurrentMethodForNumberMatching() async throws {
         let original = try EEIDMFAFixture()
         let replacement = try EEIDMFAFixture(registrationId: "eeid-replacement")
 
-        try await MFAAccountLifecycleScenario.run(original: original, replacement: replacement)
+        try await MFAAccountLifecycleScenario.run(original: original, replacement: replacement, keychain: keychain)
     }
 }
