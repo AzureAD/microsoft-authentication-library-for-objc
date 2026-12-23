@@ -26,14 +26,17 @@ import XCTest
 
 final class EntraMFAAppLockTests: MFAIntegrationTestCase {
     func testNumberApprovalWithoutAppLock() async throws {
-        try await MFAAppLockScenario.approveWithoutAppLock(EntraMFAFixture(), keychain: keychain)
+        let environment = try MFAAppLockIntegrationEnvironment(fixture: EntraMFAFixture(), keychain: keychain)
+        try await MFAAppLockScenario.approveWithoutAppLock(environment)
     }
 
     func testAppLockRetryAndNextChallengeRequireFreshVerification() async throws {
-        try await MFAAppLockScenario.retryAndVerifyNextChallenge(EntraMFAFixture(), keychain: keychain)
+        let environment = try MFAAppLockIntegrationEnvironment(fixture: EntraMFAFixture(), keychain: keychain)
+        try await MFAAppLockScenario.retryAndVerifyNextChallenge(environment)
     }
 
     func testExpiredApprovalFailsBeforeVerificationOrHTTP() async throws {
-        try await MFAAppLockScenario.rejectExpiredApproval(EntraMFAFixture(), keychain: keychain)
+        let environment = try MFAAppLockIntegrationEnvironment(fixture: EntraMFAFixture(), keychain: keychain)
+        try await MFAAppLockScenario.rejectExpiredApproval(environment)
     }
 }
