@@ -105,7 +105,7 @@ struct MFAEnrollmentIntegrationEnvironment: MFAEnrollmentEnvironment {
             Self.checkOnlyActivationRequested(context.http.state.snapshot.requests)
         }
 
-        XCTContext.runActivity(named: "4. Verify that the SDK never attempted a save and Keychain still has no registrations") { _ in
+        try XCTContext.runActivity(named: "4. Verify that the SDK never attempted a save and Keychain still has no registrations") { _ in
             XCTAssertEqual(context.storage.saveAttempts, 0)
             XCTAssertTrue(try context.storage.load().accounts.isEmpty)
         }
