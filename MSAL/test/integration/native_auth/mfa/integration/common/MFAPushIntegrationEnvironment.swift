@@ -58,6 +58,12 @@ struct MFAPushIntegrationEnvironment: MFAPushEnvironment {
             request.value(forHTTPHeaderField: MSALNativeAuthSASPhoneAppRequest.phoneAppActionHeader),
             MSALNativeAuthSASPhoneAppOperation.authentication.rawValue
         )
+
+        let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
+        let operation = try xml.child("request").child(MSALNativeAuthSASPhoneAppOperation.authentication.xmlTags.request)
+        let phoneAppContext = try operation.child("phoneAppContext")
+        XCTAssertEqual(try phoneAppContext.value("guid"), fixture.guid)
+        XCTAssertEqual(try phoneAppContext.value("deviceToken"), fixture.token)
     }
 
     func challengeRequest() throws -> URLRequest {
