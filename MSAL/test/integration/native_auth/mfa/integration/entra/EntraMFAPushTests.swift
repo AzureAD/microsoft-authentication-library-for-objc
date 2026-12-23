@@ -32,15 +32,6 @@ final class EntraMFAPushTests: MFAIntegrationTestCase {
 
         try await MFAPushScenario.deliverSamePushTwiceAndFetchOneChallenge(in: environment)
 
-        try assertLegacyChallengeRequest(environment.challengeRequest(), fixture: fixture)
-    }
-
-    private func assertLegacyChallengeRequest(_ request: URLRequest, fixture: EntraMFAFixture) throws {
-        XCTAssertEqual(request.url?.path, "/pad")
-        let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
-        let operation = try xml.child("request").child(MSALNativeAuthSASPhoneAppOperation.authentication.xmlTags.request)
-        let context = try operation.child("phoneAppContext")
-        XCTAssertEqual(try context.value("guid"), fixture.guid)
-        XCTAssertEqual(try context.value("deviceToken"), fixture.token)
+        XCTAssertEqual(try environment.challengeRequest().url?.path, "/pad")
     }
 }

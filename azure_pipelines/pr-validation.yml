@@ -92,7 +92,7 @@ jobs:
               -testPlan "$plan" -resultBundlePath "$results" \
               -destination 'platform=iOS Simulator,name=$(IOS_SIM_DEVICE),OS=$(IOS_SIM_OS)' \
               -sdk iphonesimulator CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO \
-              -parallel-testing-enabled NO | xcpretty
+              -parallel-testing-enabled NO -quiet
 
             # A stale class selector can otherwise leave a green run with no tests.
             xcrun xcresulttool get test-results tests --path "$results" | python3 -c '
