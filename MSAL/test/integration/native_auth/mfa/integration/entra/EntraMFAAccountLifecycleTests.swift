@@ -24,13 +24,14 @@
 
 import XCTest
 
-final class EEIDMFAAccountLifecycleTests: MFAIntegrationTestCase {
-    func testSyntheticDeletionAndReenrollmentRestoreOnlyTheCurrentMethodForNumberMatching() async throws {
-        let original = try EEIDMFAFixture()
-        let replacement = try EEIDMFAFixture(registrationId: "eeid-replacement")
-
-        try await MFAAccountLifecycleScenario.deleteAndReenrollForNumberMatchingAcrossRestarts(
-            original: original, replacement: replacement, keychain: keychain
+final class EntraMFAAccountLifecycleTests: MFAIntegrationTestCase {
+    func testDeletionAndReenrollmentRestoreOnlyTheCurrentMethodForNumberMatching() async throws {
+        let environment = try MFAAccountLifecycleIntegration(
+            original: EntraMFAFixture(), replacement: EntraMFAFixture(registrationId: "registration-two"), keychain: keychain
         )
+        defer { environment.stopDeliveringPushes() }
+
+        try await MFAAccountLifecycleScenario.deleteAndReenrollForNumberMatchingAcrossRestarts(in: environment)
+        try environment.verifyCompletedLifecycle()
     }
 }

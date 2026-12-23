@@ -11,6 +11,7 @@
 		FAE6AB000000000000000001 /* MFAAccountLifecycleScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE6AB000000000000000101 /* MFAAccountLifecycleScenario.swift */; };
 		FAE6AB000000000000000002 /* EntraMFAAccountLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE6AB000000000000000102 /* EntraMFAAccountLifecycleTests.swift */; };
 		FAE6AB000000000000000003 /* EEIDMFAAccountLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE6AB000000000000000103 /* EEIDMFAAccountLifecycleTests.swift */; };
+		FAE6AB000000000000000004 /* MFAAccountLifecycleIntegration.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE6AB000000000000000104 /* MFAAccountLifecycleIntegration.swift */; };
 		FAE9AB000000000000000002 /* MFAIntegrationFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000102 /* MFAIntegrationFixture.swift */; };
 		FAE9AB000000000000000003 /* MFAPushScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000103 /* MFAPushScenario.swift */; };
 		FAE9AB000000000000000004 /* EntraMFAFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000104 /* EntraMFAFixture.swift */; };
@@ -2428,8 +2429,9 @@
 /* Begin PBXFileReference section */
 		FAE9AB000000000000000101 /* MFAIntegrationContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAIntegrationContext.swift; sourceTree = "<group>"; };
 		FAE6AB000000000000000101 /* MFAAccountLifecycleScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = scenarios/MFAAccountLifecycleScenario.swift; sourceTree = "<group>"; };
-		FAE6AB000000000000000102 /* EntraMFAAccountLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = entra/EntraMFAAccountLifecycleTests.swift; sourceTree = "<group>"; };
-		FAE6AB000000000000000103 /* EEIDMFAAccountLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = eeid/EEIDMFAAccountLifecycleTests.swift; sourceTree = "<group>"; };
+		FAE6AB000000000000000102 /* EntraMFAAccountLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/entra/EntraMFAAccountLifecycleTests.swift; sourceTree = "<group>"; };
+		FAE6AB000000000000000103 /* EEIDMFAAccountLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/eeid/EEIDMFAAccountLifecycleTests.swift; sourceTree = "<group>"; };
+		FAE6AB000000000000000104 /* MFAAccountLifecycleIntegration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/common/MFAAccountLifecycleIntegration.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000102 /* MFAIntegrationFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAIntegrationFixture.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000103 /* MFAPushScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAPushScenario.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000104 /* EntraMFAFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntraMFAFixture.swift; sourceTree = "<group>"; };
@@ -3693,6 +3695,7 @@
 				FAE6AB000000000000000101 /* MFAAccountLifecycleScenario.swift */,
 				FAE6AB000000000000000102 /* EntraMFAAccountLifecycleTests.swift */,
 				FAE6AB000000000000000103 /* EEIDMFAAccountLifecycleTests.swift */,
+				FAE6AB000000000000000104 /* MFAAccountLifecycleIntegration.swift */,
 			);
 			name = "Account lifecycle";
 			sourceTree = "<group>";
@@ -7936,6 +7939,7 @@
 				FAE6AB000000000000000001 /* MFAAccountLifecycleScenario.swift in Sources */,
 				FAE6AB000000000000000002 /* EntraMFAAccountLifecycleTests.swift in Sources */,
 				FAE6AB000000000000000003 /* EEIDMFAAccountLifecycleTests.swift in Sources */,
+				FAE6AB000000000000000004 /* MFAAccountLifecycleIntegration.swift in Sources */,
 				FAE9AB000000000000000002 /* MFAIntegrationFixture.swift in Sources */,
 				FAE9AB000000000000000003 /* MFAPushScenario.swift in Sources */,
 				FAE9AB000000000000000004 /* EntraMFAFixture.swift in Sources */,
