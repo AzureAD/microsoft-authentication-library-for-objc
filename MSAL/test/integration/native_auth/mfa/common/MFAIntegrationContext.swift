@@ -27,14 +27,14 @@ import XCTest
 @_implementationOnly import MSAL_Private
 
 struct MFAIntegrationContext: Sendable {
-    let storage: MSALNativeAuthMFAStorageMock
+    let storage: MFAIntegrationStorage
     let http = MSALNativeAuthMFAURLSessionMock()
     let graphHTTP = MSALNativeAuthMFAURLSessionMock()
     private let fixture: any MFAIntegrationFixture
 
-    init(fixture: any MFAIntegrationFixture, initialState: MSALNativeAuthMFAStoredState) {
+    init(fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain, initialState: MSALNativeAuthMFAStoredState) throws {
         self.fixture = fixture
-        storage = MSALNativeAuthMFAStorageMock(initialState)
+        storage = try MFAIntegrationStorage(keychain: keychain, initialState: initialState)
         http.state.withValue {
             $0.statusCode = 200
             $0.responseHeaders = ["Content-Type": "text/xml; charset=utf-8"]

@@ -52,9 +52,9 @@ extension MFAIntegrationFixture {
         )
     }
 
-    func makeContext(initialState: MSALNativeAuthMFAStoredState? = nil) -> MFAIntegrationContext {
+    func makeContext(keychain: MFAIntegrationKeychain, initialState: MSALNativeAuthMFAStoredState? = nil) throws -> MFAIntegrationContext {
         let state = initialState ?? MSALNativeAuthMFAStoredState(accounts: [account], activatedToken: token)
-        return MFAIntegrationContext(fixture: self, initialState: state)
+        return try MFAIntegrationContext(fixture: self, keychain: keychain, initialState: state)
     }
 
     func push(guid: String) -> [String: String] {

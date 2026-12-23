@@ -25,11 +25,11 @@
 import XCTest
 @testable import MSAL
 
-final class EEIDMFAPushTests: XCTestCase {
+final class EEIDMFAPushTests: MFAIntegrationTestCase {
     func testRepeatedPushFetchesSyntheticEEIDChallengeOnce() async throws {
         let fixture = try EEIDMFAFixture()
 
-        let request = try await MFAPushScenario.fetchOnce(fixture)
+        let request = try await MFAPushScenario.fetchOnce(fixture, keychain: keychain)
 
         XCTAssertEqual(request.url?.path, "/eeid/mac/MobileAppCommunicator.svc")
         XCTAssertEqual(request.url?.query, "su=sample")
