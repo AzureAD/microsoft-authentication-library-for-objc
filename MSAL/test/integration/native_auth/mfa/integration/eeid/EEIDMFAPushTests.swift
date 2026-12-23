@@ -25,21 +25,22 @@
 import XCTest
 @testable import MSAL
 
-final class EntraMFAPushTests: MFAIntegrationTestCase {
-    func testRepeatedPushFetchesLegacyChallengeOnce() async throws {
-        let fixture = try EntraMFAFixture()
+final class EEIDMFAPushTests: MFAIntegrationTestCase {
+    func testRepeatedPushFetchesSyntheticEEIDChallengeOnce() async throws {
+        let fixture = try EEIDMFAFixture()
+        let environment = try MFAPushIntegrationEnvironment(fixture: fixture, keychain: keychain)
 
-        let request = try await MFAPushScenario.deliverSamePushTwiceAndFetchOneChallenge(fixture, keychain: keychain)
+        try await MFAPushScenario.deliverSamePushTwiceAndFetchOneChallenge(in: environment)
 
-        try assertLegacyChallengeRequest(request, fixture: fixture)
+        try assertEEIDChallengeRequest(environment.challengeRequest())
     }
 
-    private func assertLegacyChallengeRequest(_ request: URLRequest, fixture: EntraMFAFixture) throws {
-        XCTAssertEqual(request.url?.path, "/pad")
+    private func assertEEIDChallengeRequest(_ request: URLRequest) throws {
+        XCTAssertEqual(request.url?.path, "/eeid/mac/MobileAppCommunicator.svc")
+        XCTAssertEqual(request.url?.query, "su=sample")
         let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
-        let operation = try xml.child("request").child(MSALNativeAuthSASPhoneAppOperation.authentication.xmlTags.request)
-        let context = try operation.child("phoneAppContext")
-        XCTAssertEqual(try context.value("guid"), fixture.guid)
-        XCTAssertEqual(try context.value("deviceToken"), fixture.token)
+        let message = try xml.child("request")
+        let requestId = try XCTUnwrap(message.attributes[MSALNativeAuthSASPhoneAppRequest.requestIdKey])
+        XCTAssertNotNil(UUID(uuidString: requestId))
     }
 }
