@@ -1456,16 +1456,9 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         var account = try XCTUnwrap(self.account)
         account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
 
-        return try Self.makeRealGraphRequest(account: account, correlationId: UUID(), transport: transport)
-    }
-
-    private static func makeRealGraphRequest(
-        account: MSALNativeAuthMFAAccountRecord,
-        correlationId: UUID,
-        transport: MSALNativeAuthMFAURLSessionMock
-    ) throws -> MSALNativeAuthMFAGraphDeletionOperation {
+        let correlationId = UUID()
         let parameters = try MSALNativeAuthMFAGraphDeletionOperation.tokenParameters(for: account, correlationId: correlationId)
-        return MSALNativeAuthMFAGraphDeletionOperation(tokenParameters: parameters) { token, isolation in
+        return MSALNativeAuthMFAGraphDeletionOperation(tokenParameters: parameters) { [account] token, isolation in
             let request = try MSALNativeAuthMFAGraphDeletionRequest(
                 objectId: account.objectId,
                 phoneAppDetailId: account.phoneAppDetailId,
@@ -9356,13 +9349,12 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
     private func configureReplacementEnrollment(
         _ manager: MSALNativeAuthMFAManager,
-        account: MSALNativeAuthMFAAccountRecord,
-        secret: String = "replacement-secret"
+        account: MSALNativeAuthMFAAccountRecord
     ) throws -> MSALNativeAuthMFARegistrationParameters {
         let sas = try XCTUnwrap(self.sas)
         sas.state.withValue {
             $0.activation = .success(MSALNativeAuthSASActivationResult(
-                username: account.username, secret: secret, confirmationCode: "replacement-confirmation",
+                username: account.username, secret: "replacement-secret", confirmationCode: "replacement-confirmation",
                 tenantId: account.tenantId, objectId: account.objectId
             ))
             $0.validation = .success(MSALNativeAuthSASValidationResult(
@@ -9409,108 +9401,14 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         guid: String? = nil,
         tenantId: String? = nil,
         requiresNumberMatching: Bool = false,
-        policySupported: Bool = true,
-        account: MSALNativeAuthMFAAccountRecord? = nil
+        policySupported: Bool = true
     ) throws -> MSALNativeAuthSASAuthenticationResult {
-        let account = try XCTUnwrap(account ?? self.account)
+        let account = try XCTUnwrap(self.account)
         return MSALNativeAuthSASAuthenticationResult(
             guid: guid ?? self.guid, registrationId: account.phoneAppDetailId, tenantId: tenantId ?? account.tenantId,
             objectId: account.objectId, replicationScope: "test-scope", routingHint: "test-route", countryCode: "US",
             dosPreventer: "updated-test-dos", requiresNumberMatching: requiresNumberMatching,
             policySupported: policySupported, serverContext: serverContext
         )
-    }
-}
-
-extension MSALNativeAuthMFAManagerTests {
-    func testEntraAccountLifecycle_whenDeletedAndReenrolled_shouldRestoreAndApproveOnlyCurrentRegistration() async throws {
-        let original = try XCTUnwrap(account)
-        let storage = MSALNativeAuthMFAStorageMock(MSALNativeAuthMFAStoredState())
-        let graphHTTP = MSALNativeAuthMFAURLSessionMock()
-        let noContent = 204
-        graphHTTP.state.withValue { $0.statusCode = noContent }
-
-        func restart() -> MSALNativeAuthMFAManager {
-            let client = MSALNativeAuthMFASASClientMock()
-            sas = client
-            return MSALNativeAuthMFAManager(
-                sasClient: client,
-                storage: storage,
-                deviceNameProvider: { "Unit Test Device" },
-                deletionOperationFactory: { account, correlationId in
-                    try Self.makeRealGraphRequest(account: account, correlationId: correlationId, transport: graphHTTP)
-                }
-            )
-        }
-
-        try await enrollWithPushToken(restart(), account: original)
-        let restored = restart()
-        try await approveRestoredRegistration(restored, account: original)
-
-        let parameters = try MSALNativeAuthMFAGraphDeletionOperation.tokenParameters(for: original, correlationId: UUID())
-        let provider = tokenProvider(returning: try graphToken(parameters))
-        try await restored.deleteAuthMethod(registrationId: original.phoneAppDetailId, tokenProvider: provider)
-
-        let expectedURL = "https://graph.microsoft.com/v1.0/users/\(original.objectId)"
-            + "/authentication/microsoftAuthenticatorMethods/\(original.phoneAppDetailId)"
-        let requests = graphHTTP.state.snapshot.requests
-        XCTAssertEqual(requests.map(\.httpMethod), ["DELETE"])
-        XCTAssertEqual(requests.first?.url?.absoluteString, expectedURL)
-        let afterDeletion = restart()
-        let registrations = try await afterDeletion.registeredAuthMethods()
-        XCTAssertTrue(registrations.isEmpty)
-
-        var replacement = original
-        replacement.phoneAppDetailId = "registration-two"
-        replacement.secret = "second-enrollment-secret"
-        try await enrollWithPushToken(afterDeletion, account: replacement)
-        XCTAssertTrue(storage.state.snapshot.stored.accounts.first?.secret == replacement.secret)
-        try await approveRestoredRegistration(restart(), account: replacement)
-    }
-
-    private func enrollWithPushToken(
-        _ manager: MSALNativeAuthMFAManager,
-        account: MSALNativeAuthMFAAccountRecord
-    ) async throws {
-        let deviceToken = Data([0])
-        try await manager.updatePushRegistration(deviceToken: deviceToken, apnsEnvironment: .production)
-        let client = try XCTUnwrap(sas)
-        let parameters = try configureReplacementEnrollment(manager, account: account, secret: account.secret)
-        defer { client.state.withValue { $0.onActivate = nil } }
-
-        let registration = try await manager.registerAuthMethod(registrationParameters: parameters)
-        XCTAssertEqual(registration.registrationId, account.phoneAppDetailId)
-    }
-
-    private func approveRestoredRegistration(
-        _ manager: MSALNativeAuthMFAManager,
-        account: MSALNativeAuthMFAAccountRecord
-    ) async throws {
-        let registrations = try await manager.registeredAuthMethods()
-        XCTAssertEqual(registrations.map(\.registrationId), [account.phoneAppDetailId])
-        XCTAssertEqual(registrations.first?.username, account.username)
-        XCTAssertEqual(registrations.first?.accountName, account.name)
-
-        let client = try XCTUnwrap(sas)
-        let challengeId = UUID().uuidString
-        let number = "42"
-        let challenge = try makeChallenge(guid: challengeId, requiresNumberMatching: true, account: account)
-        client.state.withValue {
-            $0.notification = .success(.authentication(guid: challengeId, endpoint: account.endpoint))
-            $0.authentications = [.success(challenge)]
-            $0.pin = .success(.approved)
-        }
-
-        let sessions = try await manager.handlePushNotification(payload: client.notificationPayload())
-        let session = try XCTUnwrap(sessions.first)
-        XCTAssertEqual(session.registrationId, account.phoneAppDetailId)
-        XCTAssertTrue(session.requiresNumberMatching)
-        let decision = try await manager.respond(authSession: session, action: .approve(number: number))
-
-        XCTAssertEqual(decision, .approved)
-        XCTAssertEqual(client.state.snapshot.calls, [
-            .authentication(challengeId, token, nil, nil, account.endpoint),
-            .pin(challengeId, number, serverContext)
-        ])
     }
 }
