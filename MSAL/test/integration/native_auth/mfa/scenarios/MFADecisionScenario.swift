@@ -66,8 +66,15 @@ struct MFADecisionScenario {
             try environment.verifyRejectedNumber()
         }
 
+        try await runMFAStep("3. Reopen the rejected push. The challenge is no longer valid", expecting: MSALNativeAuthMFAError.self) {
+            _ = try await manager.handlePushNotification(payload: signIn.push.payload)
+        } verify: { error in
+            XCTAssertTrue(error.isInvalidChallenge)
+            try environment.verifyRejectedNumber()
+        }
+
         let freshSignIn = try await environment.startSignIn()
-        let second = try await runMFAStep("3. Start another sign-in and open its push. Expect a new challenge for the same enrollment") {
+        let second = try await runMFAStep("4. Start another sign-in and open its push. Expect a new challenge for the same enrollment") {
             try await manager.handlePushNotification(payload: freshSignIn.push.payload)
         } verify: { freshSessions in
             let second = try assertMatchingSession(freshSessions, push: freshSignIn.push)
@@ -76,7 +83,7 @@ struct MFADecisionScenario {
             return second
         }
 
-        try await runMFAStep("4. Submit the number displayed for the new sign-in. The server accepts it") {
+        try await runMFAStep("5. Submit the number displayed for the new sign-in. The server accepts it") {
             try await manager.respond(authSession: second, action: .approve(number: freshSignIn.displayedNumber))
         } verify: { approval in
             XCTAssertEqual(approval, .approved)

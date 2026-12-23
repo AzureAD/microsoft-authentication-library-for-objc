@@ -25,6 +25,18 @@
 import XCTest
 @testable import MSAL
 
+extension MSALNativeAuthSASPhoneAppOperation {
+    var fixtureResponseTag: String {
+        // Keep challenge and decision responses independent of the SDK parser's expected tags.
+        switch rawValue {
+        case Self.authentication.rawValue: return "phoneAppAuthenticationResponse"
+        case Self.pinValidation.rawValue: return "phoneAppPinValidationResponse"
+        case Self.authenticationResult.rawValue: return "phoneAppAuthenticationResultResponse"
+        default: return xmlTags.response
+        }
+    }
+}
+
 protocol MFAIntegrationFixture: Sendable {
     var account: MSALNativeAuthMFAAccountRecord { get }
     var activationURL: String { get }
