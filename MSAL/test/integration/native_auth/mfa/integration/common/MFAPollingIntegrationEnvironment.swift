@@ -30,6 +30,8 @@ struct MFAPollingIntegrationEnvironment: MFAPollingEnvironment {
     private static let getEndpoints = Operation("GetEndpoints")
     private static let actionHeader = MSALNativeAuthSASPhoneAppRequest.phoneAppActionHeader
     private static let scope = "polling-scope"
+    private static let otherScope = "other-scope"
+    private static let otherScopeURL = "https://other-region.microsoft.com/pad"
     private static let counter = 1
     // Known proof for the foundation account secret and discovery counter 1.
     private static let proof = "75A48A19D4CBE100644E8AC1397EEA747A2D33AB"
@@ -140,6 +142,7 @@ struct MFAPollingIntegrationEnvironment: MFAPollingEnvironment {
     private func simulateDiscovery(checkFields: String) {
         let endpoints = """
         <version>1</version><defaultUrl>https://default.microsoft.com/pad</defaultUrl><endpoints>
+        <endpoint><url>\(Self.otherScopeURL)</url><replicationScopes>\(Self.otherScope)</replicationScopes></endpoint>
         <endpoint><url>\(discoveryURL.absoluteString)</url><replicationScopes>\(Self.scope)</replicationScopes></endpoint>
         </endpoints>
         """
