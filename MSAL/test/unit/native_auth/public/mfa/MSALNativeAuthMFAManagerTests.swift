@@ -9412,3 +9412,130 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         )
     }
 }
+
+// MARK: - Manual Entra enrollment through the legacy SAS transport
+
+extension MSALNativeAuthMFAManagerTests {
+    private enum ManualEnrollment {
+        static let activationURL = "https://sas.microsoft.com/PfPaWs.asmx"
+        static let activationCode = "test-activation"
+        static let activate = "http://www.phonefactor.com/PfPaWs/ActivateNew"
+        static let confirm = "http://www.phonefactor.com/PfPaWs/ConfirmActivation"
+        static let validate = "PhoneAppValidateDeviceToken"
+        static let confirmationCode = "test-confirmation"
+        static let incorrectCodeError = "15"
+    }
+
+    private func stubSuccessfulManualEnrollment(
+        session: MSALNativeAuthMFAURLSessionMock,
+        sut: MSALNativeAuthMFAManager,
+        storage: MSALNativeAuthMFAStorageMock,
+        account: MSALNativeAuthMFAAccountRecord
+    ) {
+        let validationResponse = legacyValidationXMLFixture(groupElement: "<groupKey>\(account.groupKey)</groupKey>")
+        session.state.withValue {
+            $0.statusCode = 200
+            $0.respondToRequest = { [guid, token] request in
+                let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
+                switch request.value(forHTTPHeaderField: "SOAPAction") {
+                case ManualEnrollment.activate:
+                    let params = try xml.child("Body").child("ActivateNew").child("activationParams")
+                    XCTAssertEqual(try params.value("ActivationCode"), ManualEnrollment.activationCode)
+                    XCTAssertEqual(try params.value("DeviceToken"), token)
+
+                    // Hold the activation response until the push and its HTTP round trip have completed.
+                    _ = try await sut.handlePushNotification(payload: [
+                        "type": "validate", "guid": guid, "url": account.endpoint.absoluteString,
+                        "validationScenario": "QrRegistration", "tenantId": account.tenantId, "userObjectId": account.objectId
+                    ])
+                    return Data("""
+                    <Envelope><Body><ActivateNewResponse><ActivateNewResult>true</ActivateNewResult>
+                    <activationInfo><Username>\(account.username)</Username><TenantId>\(account.tenantId)</TenantId>
+                    <AzureObjectId>\(account.objectId)</AzureObjectId><OathTokenSecretKey>\(ProofFixture.base32)</OathTokenSecretKey>
+                    <ConfirmationCode>\(ManualEnrollment.confirmationCode)</ConfirmationCode></activationInfo>
+                    <error><Code>0</Code></error></ActivateNewResponse></Body></Envelope>
+                    """.utf8)
+                case nil:
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-mac-action"), ManualEnrollment.validate)
+                    XCTAssertEqual(request.url, account.endpoint)
+                    let validation = try xml.child("request").child("phoneAppValidateDeviceTokenRequest")
+                    let context = try validation.child("phoneAppContext")
+                    XCTAssertEqual(try context.value("guid"), guid)
+                    XCTAssertEqual(try context.value("deviceToken"), token)
+                    XCTAssertEqual(try validation.value("validationResult"), "yes")
+                    return validationResponse
+                case ManualEnrollment.confirm:
+                    XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+                    let confirmation = try xml.child("Body").child("ConfirmActivation")
+                    XCTAssertEqual(try confirmation.value("confirmationCode"), ManualEnrollment.confirmationCode)
+                    return Data("""
+                    <Envelope><Body><ConfirmActivationResponse><ConfirmActivationResult>true</ConfirmActivationResult>
+                    <phoneAppDetailId>\(account.phoneAppDetailId)</phoneAppDetailId><error><Code>0</Code></error>
+                    </ConfirmActivationResponse></Body></Envelope>
+                    """.utf8)
+                default:
+                    throw Failure.invalidResponse
+                }
+            }
+        }
+    }
+
+    func testManualEnrollment_whenValidationCompletesDuringActivateNew_shouldConfirmThenPersist() async throws {
+        let account = try legacyValidationAccount()
+        let storage = try XCTUnwrap(self.storage)
+        storage.state.withValue { $0.stored.accounts = [] }
+        let session = MSALNativeAuthMFAURLSessionMock()
+        let sut = MSALNativeAuthMFAManager(
+            sasClient: MSALNativeAuthSASLegacyClient(mockSession: session), storage: storage, deviceNameProvider: { "Test Device" }
+        )
+        stubSuccessfulManualEnrollment(session: session, sut: sut, storage: storage, account: account)
+        defer { session.state.withValue { $0.respondToRequest = nil } }
+
+        let result = try await sut.registerAuthMethod(
+            registrationParameters: .init(activationCode: ManualEnrollment.activationCode, activationURL: ManualEnrollment.activationURL)
+        )
+
+        let actions = session.state.snapshot.requests.map {
+            $0.value(forHTTPHeaderField: "SOAPAction") ?? $0.value(forHTTPHeaderField: "x-ms-mac-action")
+        }
+        XCTAssertEqual(actions, [ManualEnrollment.activate, ManualEnrollment.validate, ManualEnrollment.confirm])
+        XCTAssertEqual(result.registrationId, account.phoneAppDetailId)
+        let state = storage.state.snapshot
+        XCTAssertEqual(state.saveAttempts.count, 1)
+        XCTAssertEqual(state.stored.accounts.count, 1)
+        let saved = try XCTUnwrap(state.stored.accounts.first)
+        XCTAssertEqual(saved.phoneAppDetailId, result.registrationId)
+        XCTAssertEqual(saved.username, account.username)
+        XCTAssertEqual(saved.secret, ProofFixture.base32)
+        XCTAssertEqual(saved.groupKey, account.groupKey)
+        XCTAssertEqual(saved.activatedToken, token)
+        XCTAssertEqual(saved.endpoint, account.endpoint)
+    }
+
+    func testManualEnrollment_whenHTTP200RejectsIncorrectCode_shouldNotRetryConfirmOrPersist() async throws {
+        let storage = try XCTUnwrap(self.storage)
+        storage.state.withValue { $0.stored.accounts = [] }
+        let session = MSALNativeAuthMFAURLSessionMock()
+        session.state.withValue {
+            $0.statusCode = 200
+            $0.responseBody = Data("""
+            <Envelope><Body><ActivateNewResponse><ActivateNewResult>false</ActivateNewResult>
+            <error><Code>\(ManualEnrollment.incorrectCodeError)</Code></error></ActivateNewResponse></Body></Envelope>
+            """.utf8)
+        }
+        let sut = MSALNativeAuthMFAManager(
+            sasClient: MSALNativeAuthSASLegacyClient(mockSession: session), storage: storage, deviceNameProvider: { "Test Device" }
+        )
+
+        let error = await captureMFAOperationError {
+            try await sut.registerAuthMethod(
+                registrationParameters: .init(activationCode: "incorrect-code", activationURL: ManualEnrollment.activationURL)
+            )
+        }
+
+        XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .enrollmentRejected(code: ManualEnrollment.incorrectCodeError))
+        XCTAssertEqual(session.state.snapshot.requests.map { $0.value(forHTTPHeaderField: "SOAPAction") }, [ManualEnrollment.activate])
+        XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+        XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
+    }
+}
