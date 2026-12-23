@@ -1,0 +1,30 @@
+{
+  "configurations" : [
+    {
+      "id" : "C74759D2-7492-4321-980F-C07934026BC7",
+      "name" : "Offline MFA",
+      "options" : {
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "testTimeoutsEnabled" : true
+  },
+  "testTargets" : [
+    {
+      "selectedTests" : [
+        "MFAIntegrationKeychainTests",
+
+        "EntraMFAPushTests",
+
+        "EEIDMFAPushTests"
+      ],
+      "target" : {
+        "containerPath" : "container:MSAL.xcodeproj",
+        "identifier" : "28D1D56B29BF62E900CE75F4",
+        "name" : "MSAL iOS Native Auth Integration Tests"
+      }
+    }
+  ],
+  "version" : 1
+}
