@@ -105,21 +105,26 @@ struct MFAIntegrationStorage: MSALNativeAuthMFAStoring {
 
 final class MFAIntegrationKeychainTests: MFAIntegrationTestCase {
     func testFreshStoreReadsSeedAndUpdateThenCleanupRemovesItem() throws {
+        // 1. Seed the clean Keychain item. A fresh store should see the token before any manager saves.
         let seed = MSALNativeAuthMFAStoredState(activatedToken: "initial-token")
         let storage = try MFAIntegrationStorage(keychain: keychain, initialState: seed)
         XCTAssertEqual(try keychain.store.load().activatedToken, seed.activatedToken)
         XCTAssertEqual(storage.saveAttempts, 0)
 
+        // 2. Replace the token and keep the original as the previous token.
         let updated = MSALNativeAuthMFAStoredState(activatedToken: "updated-token", previousToken: seed.activatedToken)
         try storage.save(updated)
+        XCTAssertEqual(storage.saveAttempts, 1)
 
+        // 3. Reopen the store and verify both tokens survived.
         let restored = try keychain.store.load()
         XCTAssertEqual(restored.activatedToken, updated.activatedToken)
         XCTAssertEqual(restored.previousToken, seed.activatedToken)
-        XCTAssertEqual(storage.saveAttempts, 1)
 
+        // 4. Delete the test item. The original store should now read an empty state.
         try keychain.removeAndVerify()
         let cleared = try storage.load()
+        XCTAssertTrue(cleared.accounts.isEmpty)
         XCTAssertNil(cleared.activatedToken)
         XCTAssertNil(cleared.previousToken)
     }
