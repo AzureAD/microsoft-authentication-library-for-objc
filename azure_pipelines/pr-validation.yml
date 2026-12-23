@@ -65,7 +65,8 @@ jobs:
           targetType: 'inline'
           script: |
             rm -f ./build/status.txt
-            { output=$(./build.py --coverage --targets iosFramework iosTestApp sampleIosApp sampleIosAppSwift 2>&1 1>&3-) ;} 3>&1
+            # Coverage builds use target-specific DerivedData under the clean checkout.
+            { output=$(./build.py --no-clean --coverage --targets iosFramework 2>&1 1>&3-) ;} 3>&1
             build_exit=$?
             final_status=$(cat ./build/status.txt 2>/dev/null || true)
             final_status=${final_status:-$build_exit}
@@ -89,6 +90,7 @@ jobs:
             plan="MFA Integration Tests"
             results="$(Agent.TempDirectory)/MFA-$(System.JobId).xcresult"
             xcodebuild test -workspace MSAL.xcworkspace -scheme unit-test-host \
+              -derivedDataPath "$PWD/build/derived-data/offline-mfa" \
               -testPlan "$plan" -resultBundlePath "$results" \
               -destination 'platform=iOS Simulator,name=$(IOS_SIM_DEVICE),OS=$(IOS_SIM_OS)' \
               -sdk iphonesimulator CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO \
@@ -157,7 +159,7 @@ jobs:
           targetType: 'inline'
           script: |
             rm -f ./build/status.txt
-            { output=$(./build.py --coverage --targets macFramework 2>&1 1>&3-) ;} 3>&1
+            { output=$(./build.py --no-clean --coverage --targets macFramework 2>&1 1>&3-) ;} 3>&1
             build_exit=$?
             final_status=$(cat ./build/status.txt 2>/dev/null || true)
             final_status=${final_status:-$build_exit}
@@ -188,6 +190,30 @@ jobs:
           failTaskOnFailedTests: true
           testRunTitle: 'Test Run - macFramework'
 
+- template: Pipeline YAMLs/shared/aces-macos-job.yml@pipelinesShared
+  parameters:
+    jobName: Validate_iOS_Apps
+    displayName: Build iOS test and sample apps
+    timeoutInMinutes: 30
+    selectXcode: false
+    installSlather: false
+    installXcpretty: true
+    installBundler: false
+    installCocoaPods: false
+    installXcbeautify: false
+    steps:
+      - checkout: self
+        clean: true
+        submodules: true
+        fetchDepth: 1
+        persistCredentials: false
+      - task: Bash@3
+        displayName: Build iOS test app and both sample apps
+        inputs:
+          targetType: 'inline'
+          script: |
+            ./build.py --targets iosTestApp sampleIosApp sampleIosAppSwift
+
 # Publish once. The shared job template cannot accept job-scoped output mappings.
 - job: Publish_coverage
   displayName: Publish MSAL coverage
@@ -204,6 +230,7 @@ jobs:
   steps:
     - checkout: self
       path: s
+      fetchDepth: 1
 
     - task: DownloadPipelineArtifact@2
       condition: and(succeededOrFailed(), ne(variables['iosCoverageArtifact'], ''))
