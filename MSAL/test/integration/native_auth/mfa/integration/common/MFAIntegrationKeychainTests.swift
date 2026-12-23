@@ -26,28 +26,34 @@ import XCTest
 @testable import MSAL
 
 final class MFAIntegrationKeychainTests: MFAIntegrationTestCase {
+    @MainActor
     func testFreshStoreReadsSeedAndUpdateThenCleanupRemovesItem() throws {
-        // 1. Seed the clean Keychain item. A fresh store should see the token before any manager saves.
         let seed = MSALNativeAuthMFAStoredState(activatedToken: "initial-token")
-        let storage = try MFAIntegrationStorage(keychain: keychain, initialState: seed)
-        XCTAssertEqual(try keychain.store.load().activatedToken, seed.activatedToken)
-        XCTAssertEqual(storage.saveAttempts, 0)
+        let storage = try XCTContext.runActivity(named: "1. Seed Keychain and read the token before any manager saves") { _ in
+            let storage = try MFAIntegrationStorage(keychain: keychain, initialState: seed)
+            XCTAssertEqual(try keychain.store.load().activatedToken, seed.activatedToken)
+            XCTAssertEqual(storage.saveAttempts, 0)
+            return storage
+        }
 
-        // 2. Replace the token and keep the original as the previous token.
         let updated = MSALNativeAuthMFAStoredState(activatedToken: "updated-token", previousToken: seed.activatedToken)
-        try storage.save(updated)
-        XCTAssertEqual(storage.saveAttempts, 1)
+        try XCTContext.runActivity(named: "2. Replace the token and retain the previous token") { _ in
+            try storage.save(updated)
+            XCTAssertEqual(storage.saveAttempts, 1)
+        }
 
-        // 3. Reopen the store and verify both tokens survived.
-        let restored = try keychain.store.load()
-        XCTAssertEqual(restored.activatedToken, updated.activatedToken)
-        XCTAssertEqual(restored.previousToken, seed.activatedToken)
+        try XCTContext.runActivity(named: "3. Reopen the store and verify both tokens survived") { _ in
+            let restored = try keychain.store.load()
+            XCTAssertEqual(restored.activatedToken, updated.activatedToken)
+            XCTAssertEqual(restored.previousToken, seed.activatedToken)
+        }
 
-        // 4. Delete the test item. The original store should now read an empty state.
-        try keychain.removeAndVerify()
-        let cleared = try storage.load()
-        XCTAssertTrue(cleared.accounts.isEmpty)
-        XCTAssertNil(cleared.activatedToken)
-        XCTAssertNil(cleared.previousToken)
+        try XCTContext.runActivity(named: "4. Delete the test item and verify the original store is empty") { _ in
+            try keychain.removeAndVerify()
+            let cleared = try storage.load()
+            XCTAssertTrue(cleared.accounts.isEmpty)
+            XCTAssertNil(cleared.activatedToken)
+            XCTAssertNil(cleared.previousToken)
+        }
     }
 }
