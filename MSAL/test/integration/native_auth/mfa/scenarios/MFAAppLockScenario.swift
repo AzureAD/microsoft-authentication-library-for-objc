@@ -30,9 +30,8 @@ enum MFAAppLockOutcome: Sendable {
 }
 
 protocol MFAAppLockEnvironment: MFATestEnvironment {
-    var displayedNumber: String { get }
     var verificationAttempts: [MSALNativeAuthMFAAuthSession] { get }
-    func startSignIn(requiresAppLock: Bool) async throws -> MFATestPush
+    func startSignIn(requiresAppLock: Bool) async throws -> (push: MFATestPush, displayedNumber: String)
     func appLock(_ outcome: MFAAppLockOutcome) -> MSALNativeAuthMFAAppLockConfiguration
     func waitForExpiry() async throws
     func assertVerificationFailed(_ error: MSALNativeAuthMFAError)
@@ -45,7 +44,7 @@ enum MFAAppLockScenario {
     static func approveWithoutAppLock(_ environment: any MFAAppLockEnvironment) async throws {
         // Given a registered account, start a sign-in that only requires number matching.
         let manager = environment.manager
-        let push = try await environment.startSignIn(requiresAppLock: false)
+        let (push, number) = try await environment.startSignIn(requiresAppLock: false)
 
         let session = try await runMFAStep("1. Open the notification. Expect number matching without App Lock") {
             try await manager.handlePushNotification(payload: push.payload)
@@ -61,7 +60,7 @@ enum MFAAppLockScenario {
         }
 
         try await runMFAStep("2. Approve with the displayed number. Expect one approval reporting that App Lock was not used") {
-            try await manager.respond(authSession: session, action: .approve(number: environment.displayedNumber))
+            try await manager.respond(authSession: session, action: .approve(number: number))
         } verify: { decision in
             XCTAssertEqual(decision, .approved)
             try environment.assertApprovals([push], appLockUsed: false)
@@ -71,8 +70,8 @@ enum MFAAppLockScenario {
     static func retryAndVerifyNextChallenge(_ environment: any MFAAppLockEnvironment) async throws {
         // Given a registered account, start a sign-in that requires both App Lock and number matching.
         let manager = environment.manager
-        let push = try await environment.startSignIn(requiresAppLock: true)
-        let action = MSALNativeAuthMFAAction.approve(number: environment.displayedNumber)
+        let (push, number) = try await environment.startSignIn(requiresAppLock: true)
+        let action = MSALNativeAuthMFAAction.approve(number: number)
 
         let original = try await runMFAStep("1. Open the first notification. Showing the prompt should not start verification") {
             try await manager.handlePushNotification(payload: push.payload)
@@ -114,8 +113,9 @@ enum MFAAppLockScenario {
             try environment.assertApprovals([push], appLockUsed: true)
         }
 
-        let nextPush = try await environment.startSignIn(requiresAppLock: true)
+        let (nextPush, nextNumber) = try await environment.startSignIn(requiresAppLock: true)
         XCTAssertNotEqual(push.guid, nextPush.guid)
+        XCTAssertNotEqual(number, nextNumber)
         let next = try await runMFAStep("5. Start another sign-in and open its notification. The first approval must not carry over") {
             try await manager.handlePushNotification(payload: nextPush.payload)
         } verify: { nextSessions in
@@ -130,7 +130,7 @@ enum MFAAppLockScenario {
             return next
         }
 
-        let nextAction = MSALNativeAuthMFAAction.approve(number: environment.displayedNumber)
+        let nextAction = MSALNativeAuthMFAAction.approve(number: nextNumber)
         try await runMFAStep("6. Approve the new number and pass App Lock again. Expect one approval per sign-in") {
             try await manager.respond(authSession: next, action: nextAction, appLock: environment.appLock(.verified))
         } verify: { decision in
@@ -144,8 +144,8 @@ enum MFAAppLockScenario {
     static func rejectExpiredApproval(_ environment: any MFAAppLockEnvironment) async throws {
         // Given a registered account, start a protected sign-in and note the displayed number.
         let manager = environment.manager
-        let push = try await environment.startSignIn(requiresAppLock: true)
-        let action = MSALNativeAuthMFAAction.approve(number: environment.displayedNumber)
+        let (push, number) = try await environment.startSignIn(requiresAppLock: true)
+        let action = MSALNativeAuthMFAAction.approve(number: number)
 
         let session = try await runMFAStep("1. Open the notification while it is valid. Expect the protected number prompt") {
             try await manager.handlePushNotification(payload: push.payload)

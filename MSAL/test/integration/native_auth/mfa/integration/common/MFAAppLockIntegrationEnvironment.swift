@@ -31,7 +31,7 @@ struct MFAAppLockIntegrationEnvironment: MFAAppLockEnvironment {
     private static let objectIdHash = "a83b6af711edf339cc1aef28ee798c11206babce931921301dd2bd0f9f721426"
 
     let manager: MSALNativeAuthMFAManager
-    let displayedNumber = "42"
+    private let displayedNumbers = MSALNativeAuthMFAMockState<ArraySlice<String>>(["42", "67"])
     private let fixture: any MFAIntegrationFixture
     private let context: MFAIntegrationContext
     private let clock: MSALNativeAuthMFAMockState<Date>
@@ -56,8 +56,9 @@ struct MFAAppLockIntegrationEnvironment: MFAAppLockEnvironment {
         }
     }
 
-    func startSignIn(requiresAppLock: Bool) async throws -> MFATestPush {
+    func startSignIn(requiresAppLock: Bool) async throws -> (push: MFATestPush, displayedNumber: String) {
         typealias Key = MSALNativeAuthSASNotification.Key
+        let displayedNumber = try XCTUnwrap(displayedNumbers.withValue { $0.popFirst() })
         let guid = UUID().uuidString
         let registrationId = fixture.account.phoneAppDetailId
         var payload = fixture.push(guid: guid)
@@ -66,10 +67,10 @@ struct MFAAppLockIntegrationEnvironment: MFAAppLockEnvironment {
             "expiration": String(Self.expiration), "mode": "standard", Key.counter: "7",
             "pinChangeRequired": "false", "userCanChangePin": "false", "pinRetries": "0",
             "fraudAllowed": "false", "fraudBlock": "false", "oathTokenEnabled": "false",
-            "firstEntropyChallenge": displayedNumber, "secondEntropyChallenge": "22", "thirdEntropyChallenge": "33",
+            MSALNativeAuthMFANotification.firstEntropyField: displayedNumber, "secondEntropyChallenge": "22", "thirdEntropyChallenge": "33",
             MSALNativeAuthMFANotification.appLockKey: String(requiresAppLock)
         ]) { _, value in value }
-        return MFATestPush(guid: guid, registrationId: registrationId, payload: payload)
+        return (MFATestPush(guid: guid, registrationId: registrationId, payload: payload), displayedNumber)
     }
 
     func appLock(_ outcome: MFAAppLockOutcome) -> MSALNativeAuthMFAAppLockConfiguration {
@@ -97,7 +98,8 @@ struct MFAAppLockIntegrationEnvironment: MFAAppLockEnvironment {
             let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
             let pin = try xml.child("request").child(operation.xmlTags.request)
             XCTAssertEqual(try pin.child("phoneAppContext").value("guid"), signIn.guid)
-            XCTAssertEqual(try pin.value("selectedEntropyNumber"), displayedNumber)
+            let expectedNumber = try XCTUnwrap(signIn.payload[MSALNativeAuthMFANotification.firstEntropyField])
+            XCTAssertEqual(try pin.value("selectedEntropyNumber"), expectedNumber)
             XCTAssertEqual(try pin.value("authenticate"), fixture.expectedAuthenticate)
             XCTAssertEqual(try pin.value("isAppLockUsed"), appLockUsed ? "yes" : "no")
         }
