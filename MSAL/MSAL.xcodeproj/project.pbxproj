@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		FAE5AB000000000000000001 /* MFAAppLockScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE5AB000000000000000101 /* MFAAppLockScenario.swift */; };
+		FAE5AB000000000000000002 /* EntraMFAAppLockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE5AB000000000000000102 /* EntraMFAAppLockTests.swift */; };
+		FAE5AB000000000000000003 /* EEIDMFAAppLockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE5AB000000000000000103 /* EEIDMFAAppLockTests.swift */; };
+		FAE5AB000000000000000004 /* MFAAppLockIntegrationEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE5AB000000000000000104 /* MFAAppLockIntegrationEnvironment.swift */; };
 		FAE9AB000000000000000001 /* MFAIntegrationContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000101 /* MFAIntegrationContext.swift */; };
 		FAE9AB000000000000000002 /* MFAIntegrationFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000102 /* MFAIntegrationFixture.swift */; };
 		FAE9AB000000000000000003 /* MFAPushScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000103 /* MFAPushScenario.swift */; };
@@ -2426,6 +2430,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		FAE5AB000000000000000101 /* MFAAppLockScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = scenarios/MFAAppLockScenario.swift; sourceTree = "<group>"; };
+		FAE5AB000000000000000102 /* EntraMFAAppLockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/entra/EntraMFAAppLockTests.swift; sourceTree = "<group>"; };
+		FAE5AB000000000000000103 /* EEIDMFAAppLockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/eeid/EEIDMFAAppLockTests.swift; sourceTree = "<group>"; };
+		FAE5AB000000000000000104 /* MFAAppLockIntegrationEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/common/MFAAppLockIntegrationEnvironment.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000101 /* MFAIntegrationContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAIntegrationContext.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000102 /* MFAIntegrationFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAIntegrationFixture.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000103 /* MFAPushScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAPushScenario.swift; sourceTree = "<group>"; };
@@ -3676,9 +3684,21 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		FAE5AB000000000000000201 /* App Lock */ = {
+			isa = PBXGroup;
+			children = (
+				FAE5AB000000000000000101 /* MFAAppLockScenario.swift */,
+				FAE5AB000000000000000104 /* MFAAppLockIntegrationEnvironment.swift */,
+				FAE5AB000000000000000102 /* EntraMFAAppLockTests.swift */,
+				FAE5AB000000000000000103 /* EEIDMFAAppLockTests.swift */,
+			);
+			name = "App Lock";
+			sourceTree = "<group>";
+		};
 		FAE9AB000000000000000201 /* mfa */ = {
 			isa = PBXGroup;
 			children = (
+				FAE5AB000000000000000201 /* App Lock */,
 				FAE9AB000000000000000202 /* common */,
 				FAE9AB000000000000000203 /* scenarios */,
 
@@ -7943,6 +7963,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FAE5AB000000000000000001 /* MFAAppLockScenario.swift in Sources */,
+				FAE5AB000000000000000002 /* EntraMFAAppLockTests.swift in Sources */,
+				FAE5AB000000000000000003 /* EEIDMFAAppLockTests.swift in Sources */,
+				FAE5AB000000000000000004 /* MFAAppLockIntegrationEnvironment.swift in Sources */,
 				FAE9AB000000000000000001 /* MFAIntegrationContext.swift in Sources */,
 				FAE9AB000000000000000002 /* MFAIntegrationFixture.swift in Sources */,
 				FAE9AB000000000000000003 /* MFAPushScenario.swift in Sources */,

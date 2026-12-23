@@ -13,6 +13,8 @@
   "testTargets" : [
     {
       "selectedTests" : [
+        "EntraMFAAppLockTests",
+        "EEIDMFAAppLockTests",
         "MFAIntegrationKeychainTests",
 
         "EntraMFAPushTests",

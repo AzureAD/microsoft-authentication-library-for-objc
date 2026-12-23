@@ -69,6 +69,8 @@
   "testTargets" : [
     {
       "skippedTests" : [
+        "EntraMFAAppLockTests",
+        "EEIDMFAAppLockTests",
         "MFAIntegrationKeychainTests",
 
         "EntraMFAPushTests",
