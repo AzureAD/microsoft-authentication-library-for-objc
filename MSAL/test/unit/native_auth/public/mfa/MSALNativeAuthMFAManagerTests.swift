@@ -7302,11 +7302,12 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    private static let numberMatchingPolicy = Data([0x12, 4, 0x10, 1, 0x28, 2]).base64EncodedString()
+
     func testLegacyFetchedChallenge_whenPolicyRequiresMatchingWithoutEntropy_shouldRequireNumber() async throws {
         let account = try XCTUnwrap(self.account)
         let storage = try XCTUnwrap(self.storage)
-        let policy = Data([0x12, 4, 0x10, 1, 0x28, 2]).base64EncodedString()
-        let response = legacyChallengeMetadataFixture(account: account, policy: policy)
+        let response = legacyChallengeMetadataFixture(account: account, policy: Self.numberMatchingPolicy)
         let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
         let manager = MSALNativeAuthMFAManager(sasClient: client, storage: storage)
         let payload = ["type": "auth", "guid": guid, "url": account.endpoint.absoluteString]
@@ -7797,6 +7798,104 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             throw Failure.unexpectedNotification
         }
         return try client.authenticationChallenge(from: fields, guid: guid, accounts: accounts, endpoint: endpoint)
+    }
+
+    func testLegacyMatching_whenNumberRejected_shouldAllowCorrectNumberOnFreshChallengeForSameEnrollment() async throws {
+        let transport = MSALNativeAuthMFAURLSessionMock()
+        let manager = MSALNativeAuthMFAManager(
+            sasClient: MSALNativeAuthSASLegacyClient(mockSession: transport), storage: try XCTUnwrap(storage)
+        )
+        let freshGuid = "22222222-3333-4444-5555-666666666666"
+        let incorrectNumber = "37"
+        let correctNumber = "42"
+        let rejected = legacyPhoneAppResponseFixture(resultElements: "<validationResult>7</validationResult>")
+        let accepted = legacyPhoneAppResponseFixture(resultElements: "<validationResult>6</validationResult>")
+
+        let first = try await fetchLegacyMatchingSession(guid: guid, manager: manager, transport: transport)
+        transport.state.withValue { $0.responseBody = rejected }
+        let denial = try await manager.respond(authSession: first, action: .approve(number: incorrectNumber))
+
+        XCTAssertEqual(denial, .denied)
+        let firstStillActive = await manager.isActiveSession(first)
+        XCTAssertFalse(firstStillActive)
+        XCTAssertEqual(transport.state.snapshot.requests.count, 2)
+        try assertLegacyPinRequest(transport, guid: guid, number: incorrectNumber)
+
+        let second = try await fetchLegacyMatchingSession(guid: freshGuid, manager: manager, transport: transport)
+        transport.state.withValue { $0.responseBody = accepted }
+        let approval = try await manager.respond(authSession: second, action: .approve(number: correctNumber))
+
+        XCTAssertEqual(approval, .approved)
+        XCTAssertEqual(transport.state.snapshot.requests.count, 4)
+        try assertLegacyPinRequest(transport, guid: freshGuid, number: correctNumber)
+    }
+
+    func testLegacyMatching_whenExplicitlyDenied_shouldSendOnlyAuthenticationResultWithoutPin() async throws {
+        let transport = MSALNativeAuthMFAURLSessionMock()
+        let manager = MSALNativeAuthMFAManager(
+            sasClient: MSALNativeAuthSASLegacyClient(mockSession: transport), storage: try XCTUnwrap(storage)
+        )
+        let session = try await fetchLegacyMatchingSession(guid: guid, manager: manager, transport: transport)
+        let acknowledgement = legacyPhoneAppResponseFixture(
+            resultElements: "<authenticationResultResult>1</authenticationResultResult>",
+            responseName: "phoneAppAuthenticationResultResponse"
+        )
+        transport.state.withValue { $0.responseBody = acknowledgement }
+
+        let decision = try await manager.respond(authSession: session, action: .deny)
+
+        XCTAssertEqual(decision, .denied)
+        XCTAssertEqual(transport.state.snapshot.requests.count, 2)
+        let result = try legacyOperation(transport, expected: .authenticationResult, guid: guid)
+        XCTAssertEqual(try result.value("authenticationResult"), "2")
+        XCTAssertNil(try result.optionalValue("pin"))
+        XCTAssertNil(try result.optionalValue("selectedEntropyNumber"))
+        XCTAssertNil(try result.optionalValue("authenticate"))
+    }
+
+    private func fetchLegacyMatchingSession(
+        guid: String, manager: MSALNativeAuthMFAManager, transport: MSALNativeAuthMFAURLSessionMock
+    ) async throws -> MSALNativeAuthMFAAuthSession {
+        let account = try XCTUnwrap(self.account)
+        let response = legacyChallengeMetadataFixture(account: account, responseGuid: guid, policy: Self.numberMatchingPolicy)
+        transport.state.withValue {
+            $0.statusCode = 200
+            $0.responseBody = response
+        }
+        let payload = ["type": "auth", "guid": guid, "url": account.endpoint.absoluteString]
+        let sessions = try await manager.handlePushNotification(payload: payload)
+
+        XCTAssertEqual(sessions.count, 1)
+        let session = try XCTUnwrap(sessions.first)
+        XCTAssertEqual(session.guid, guid)
+        XCTAssertEqual(session.registrationId, account.phoneAppDetailId)
+        XCTAssertTrue(session.requiresNumberMatching)
+        _ = try legacyOperation(transport, expected: .authentication, guid: guid)
+        return session
+    }
+
+    private func assertLegacyPinRequest(_ transport: MSALNativeAuthMFAURLSessionMock, guid: String, number: String) throws {
+        let validation = try legacyOperation(transport, expected: .pinValidation, guid: guid)
+        XCTAssertEqual(try validation.value("authenticate"), "yes")
+        XCTAssertEqual(try validation.value("selectedEntropyNumber"), number)
+        XCTAssertNil(try validation.optionalValue("authenticationResult"))
+    }
+
+    private func legacyOperation(
+        _ transport: MSALNativeAuthMFAURLSessionMock, expected: MSALNativeAuthSASPhoneAppOperation, guid: String
+    ) throws -> MSALNativeAuthMFAXMLElement {
+        let request = try XCTUnwrap(transport.state.snapshot.requests.last)
+        XCTAssertEqual(request.url, endpoint)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: MSALNativeAuthSASPhoneAppRequest.phoneAppActionHeader), expected.rawValue)
+        let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
+        let envelope = try xml.child("request")
+        XCTAssertEqual(envelope.children.count, 1)
+        let operation = try envelope.child(expected.xmlTags.request)
+        let context = try operation.child("phoneAppContext")
+        XCTAssertEqual(try context.value("guid"), guid)
+        XCTAssertEqual(try context.value("deviceToken"), token)
+        return operation
     }
 
     func testLegacyAuthenticationResult_whenAcknowledged_shouldSendApprovalOrDenialOnce() async throws {
