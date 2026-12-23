@@ -24,14 +24,14 @@
 
 import XCTest
 
-final class EEIDMFADecisionTests: XCTestCase {
+final class EEIDMFADecisionTests: MFAIntegrationTestCase {
     func testRejectedNumberAllowsApprovalOnFreshChallengeForSameEnrollment() async throws {
-        let scenario = try MFADecisionScenario(EEIDMFAFixture())
+        let scenario = try MFADecisionScenario(EEIDMFAFixture(), keychain: keychain)
         try await scenario.rejectThenApproveFreshChallenge()
     }
 
     func testExplicitDenialSendsOnlyAuthenticationResultWithoutPin() async throws {
-        let scenario = try MFADecisionScenario(EEIDMFAFixture())
+        let scenario = try MFADecisionScenario(EEIDMFAFixture(), keychain: keychain)
         try await scenario.denyWithoutPin()
     }
 }

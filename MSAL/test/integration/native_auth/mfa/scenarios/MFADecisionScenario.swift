@@ -30,9 +30,9 @@ struct MFADecisionScenario {
     private let context: MFAIntegrationContext
     private let manager: MSALNativeAuthMFAManager
 
-    init(_ fixture: any MFAIntegrationFixture) {
+    init(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) throws {
         self.fixture = fixture
-        let context = fixture.makeContext()
+        let context = try fixture.makeContext(keychain: keychain)
         self.context = context
         manager = context.makeManager()
     }
