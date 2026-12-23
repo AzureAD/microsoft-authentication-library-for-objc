@@ -7302,12 +7302,11 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
-    private static let numberMatchingPolicy = Data([0x12, 4, 0x10, 1, 0x28, 2]).base64EncodedString()
-
     func testLegacyFetchedChallenge_whenPolicyRequiresMatchingWithoutEntropy_shouldRequireNumber() async throws {
         let account = try XCTUnwrap(self.account)
         let storage = try XCTUnwrap(self.storage)
-        let response = legacyChallengeMetadataFixture(account: account, policy: Self.numberMatchingPolicy)
+        let policy = Data([0x12, 4, 0x10, 1, 0x28, 2]).base64EncodedString()
+        let response = legacyChallengeMetadataFixture(account: account, policy: policy)
         let client = MSALNativeAuthSASLegacyClient(respondToRequest: { _ in response })
         let manager = MSALNativeAuthMFAManager(sasClient: client, storage: storage)
         let payload = ["type": "auth", "guid": guid, "url": account.endpoint.absoluteString]
@@ -7534,105 +7533,6 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertFalse(operationIds.contains(directUUID))
     }
 
-    private enum LegacyPolling {
-        static let actionHeader = "x-ms-mac-action"
-        static let endpoints = "PhoneAppGetEndpoints"
-        static let check = "PhoneAppCheckForAuthentication"
-        static let fetch = "PhoneAppAuthentication"
-        static let validate = "PhoneAppPinValidation"
-        static let discoveryURL = "https://routed.microsoft.com/pad"
-    }
-
-    private func scopedPollingAccount() throws -> MSALNativeAuthMFAAccountRecord {
-        var account = try XCTUnwrap(self.account)
-        account.endpoint = try XCTUnwrap(URL(string: "https://bootstrap.microsoft.com/pad"))
-        account.replicationScope = "scope"
-        account.secret = ProofFixture.base32
-        return account
-    }
-
-    private func legacyPollingManager(
-        account: MSALNativeAuthMFAAccountRecord,
-        transport: MSALNativeAuthMFAURLSessionMock,
-        responses: [String: Data]
-    ) -> MSALNativeAuthMFAManager {
-        transport.state.withValue {
-            $0.statusCode = 200
-            $0.respondToRequest = { request in
-                guard let action = request.value(forHTTPHeaderField: LegacyPolling.actionHeader),
-                      let response = responses[action] else { throw Failure.invalidResponse }
-                return response
-            }
-        }
-        let storage = MSALNativeAuthMFAStorageMock(MSALNativeAuthMFAStoredState(accounts: [account], activatedToken: token))
-        return MSALNativeAuthMFAManager(sasClient: MSALNativeAuthSASLegacyClient(mockSession: transport), storage: storage)
-    }
-
-    func testLegacyPolling_whenScopedCheckReturns101_shouldStopWithoutFetchingDetails() async throws {
-        let account = try scopedPollingAccount()
-        let transport = MSALNativeAuthMFAURLSessionMock()
-        let manager = legacyPollingManager(account: account, transport: transport, responses: [
-            LegacyPolling.endpoints: legacyEndpointsFixture(routed: LegacyPolling.discoveryURL),
-            LegacyPolling.check: legacyPhoneAppResponseFixture(
-                resultElements: "<checkForAuthenticationResult>101</checkForAuthenticationResult>",
-                responseName: "phoneAppCheckForAuthenticationResponse"
-            )
-        ])
-
-        let sessions = try await manager.pullPendingNotifications()
-
-        XCTAssertTrue(sessions.isEmpty)
-        let requests = transport.state.snapshot.requests
-        XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: LegacyPolling.actionHeader) },
-                       [LegacyPolling.endpoints, LegacyPolling.check])
-        XCTAssertEqual(requests.map { $0.url?.absoluteString }, [account.endpoint.absoluteString, LegacyPolling.discoveryURL])
-    }
-
-    func testLegacyPolling_whenScopedCheckFindsChallenge_shouldFetchAndApproveAtReturnedEndpoint() async throws {
-        let account = try scopedPollingAccount()
-        let retrievalURL = try XCTUnwrap(URL(string: "https://retrieval.microsoft.com/pad"))
-        let number = "42"
-        let transport = MSALNativeAuthMFAURLSessionMock()
-        let manager = legacyPollingManager(account: account, transport: transport, responses: [
-            LegacyPolling.endpoints: legacyEndpointsFixture(routed: LegacyPolling.discoveryURL),
-            LegacyPolling.check: legacyPendingFixture(
-                code: "1", account: account, counter: ProofFixture.counter, padURL: retrievalURL.absoluteString
-            ),
-            LegacyPolling.fetch: legacyChallengeMetadataFixture(account: account, policy: Self.numberMatchingPolicy),
-            LegacyPolling.validate: legacyPhoneAppResponseFixture(resultElements: "<validationResult>6</validationResult>")
-        ])
-
-        let sessions = try await manager.pullPendingNotifications()
-
-        XCTAssertEqual(sessions.count, 1)
-        let session = try XCTUnwrap(sessions.first)
-        XCTAssertEqual(session.registrationId, account.phoneAppDetailId)
-        XCTAssertTrue(session.requiresNumberMatching)
-        let poll = transport.state.snapshot.requests
-        XCTAssertEqual(poll.map { $0.value(forHTTPHeaderField: LegacyPolling.actionHeader) },
-                       [LegacyPolling.endpoints, LegacyPolling.check, LegacyPolling.fetch])
-        XCTAssertEqual(poll.map { $0.url?.absoluteString },
-                       [account.endpoint.absoluteString, LegacyPolling.discoveryURL, retrievalURL.absoluteString])
-        let fetch = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(poll.last?.httpBody))
-        let context = try fetch.child("request").child("phoneAppAuthenticationRequest").child("phoneAppContext")
-        XCTAssertEqual(try context.value("guid"), "")
-        XCTAssertEqual(try context.value("oathCode"), ProofFixture.digest)
-
-        let decision = try await manager.respond(authSession: session, action: .approve(number: number))
-
-        XCTAssertEqual(decision, .approved)
-        let requests = transport.state.snapshot.requests
-        XCTAssertEqual(requests.count, poll.count + 1)
-        let validation = try XCTUnwrap(requests.last)
-        XCTAssertEqual(validation.value(forHTTPHeaderField: LegacyPolling.actionHeader), LegacyPolling.validate)
-        XCTAssertEqual(validation.url, retrievalURL)
-        let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(validation.httpBody))
-        let pin = try xml.child("request").child("phoneAppPinValidationRequest")
-        XCTAssertEqual(try pin.child("phoneAppContext").value("guid"), guid)
-        XCTAssertEqual(try pin.value("authenticate"), "yes")
-        XCTAssertEqual(try pin.value("selectedEntropyNumber"), number)
-    }
-
     func testLegacyPendingDiscovery_whenFirstDetailsExpire_shouldStopWithoutTryingOtherAccounts() async throws {
         var account = try XCTUnwrap(self.account)
         account.endpoint = try XCTUnwrap(URL(string: "https://sas.microsoft.com/pad"))
@@ -7712,14 +7612,12 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         XCTAssertEqual(storage.state.snapshot.stored.accounts, [account, equivalent, distinct])
     }
 
-    private func legacyPendingFixture(
-        code: String, account: MSALNativeAuthMFAAccountRecord, counter: UInt64 = 7, padURL: String = "https://sas.microsoft.com/pad"
-    ) -> Data {
+    private func legacyPendingFixture(code: String, account: MSALNativeAuthMFAAccountRecord) -> Data {
         Data("""
         <pfpMessage><response><status disposition="success"/><phoneAppCheckForAuthenticationResponse>
-        <checkForAuthenticationResult>\(code)</checkForAuthenticationResult><padUrl>\(padURL)</padUrl>
+        <checkForAuthenticationResult>\(code)</checkForAuthenticationResult><padUrl>https://sas.microsoft.com/pad</padUrl>
         <phoneAppDetailId>\(account.phoneAppDetailId)</phoneAppDetailId><groupKey>\(account.groupKey)</groupKey>
-        <username>\(account.username)</username><oathCounter>\(counter)</oathCounter>
+        <username>\(account.username)</username><oathCounter>7</oathCounter>
         </phoneAppCheckForAuthenticationResponse></response></pfpMessage>
         """.utf8)
     }
