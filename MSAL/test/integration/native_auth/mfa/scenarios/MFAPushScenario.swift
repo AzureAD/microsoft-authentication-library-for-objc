@@ -26,8 +26,8 @@ import XCTest
 @testable import MSAL
 
 enum MFAPushScenario {
-    static func fetchOnce(_ fixture: any MFAIntegrationFixture) async throws -> URLRequest {
-        let context = fixture.makeContext()
+    static func fetchOnce(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) async throws -> URLRequest {
+        let context = try fixture.makeContext(keychain: keychain)
         let manager = context.makeManager()
         let payload = fixture.push(guid: fixture.guid)
         context.http.state.withValue {

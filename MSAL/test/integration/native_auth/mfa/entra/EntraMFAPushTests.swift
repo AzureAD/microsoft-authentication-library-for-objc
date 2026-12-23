@@ -25,11 +25,11 @@
 import XCTest
 @testable import MSAL
 
-final class EntraMFAPushTests: XCTestCase {
+final class EntraMFAPushTests: MFAIntegrationTestCase {
     func testRepeatedPushFetchesLegacyChallengeOnce() async throws {
         let fixture = try EntraMFAFixture()
 
-        let request = try await MFAPushScenario.fetchOnce(fixture)
+        let request = try await MFAPushScenario.fetchOnce(fixture, keychain: keychain)
 
         XCTAssertEqual(request.url?.path, "/pad")
         let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
