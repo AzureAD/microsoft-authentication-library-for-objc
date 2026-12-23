@@ -81,6 +81,35 @@ jobs:
         parameters:
           target: iosFramework
       - task: Bash@3
+        displayName: Run offline MFA integration tests
+        inputs:
+          targetType: 'inline'
+          script: |
+            set -euo pipefail
+            plan="MFA Integration Tests"
+            results="$(Agent.TempDirectory)/MFA-$(System.JobId).xcresult"
+            xcodebuild test -workspace MSAL.xcworkspace -scheme unit-test-host \
+              -testPlan "$plan" -resultBundlePath "$results" \
+              -destination 'platform=iOS Simulator,name=$(IOS_SIM_DEVICE),OS=$(IOS_SIM_OS)' \
+              -sdk iphonesimulator CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO \
+              -parallel-testing-enabled NO -quiet
+
+            # A stale class selector can otherwise leave a green run with no tests.
+            xcrun xcresulttool get test-results tests --path "$results" | python3 -c '
+            import json, sys
+            with open(sys.argv[1]) as plan:
+                expected = set(json.load(plan)["testTargets"][0]["selectedTests"])
+            nodes = json.load(sys.stdin)["testNodes"]
+            passed = set()
+            while nodes:
+                node = nodes.pop()
+                nodes.extend(node.get("children", []))
+                if node["nodeType"] == "Test Case" and node.get("result") == "Passed":
+                    passed.add(node["nodeIdentifier"].split("/")[-2].split(".")[-1])
+            if not expected or expected - passed:
+                sys.exit(f"Missing passing MFA tests for: {sorted(expected - passed)}")
+            ' "MSAL/test/testplan/$plan.xctestplan"
+      - task: Bash@3
         condition: always()
         displayName: Cleanup
         inputs:
