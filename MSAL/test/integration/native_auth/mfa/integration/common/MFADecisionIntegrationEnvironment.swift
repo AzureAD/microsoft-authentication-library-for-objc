@@ -26,6 +26,22 @@ import XCTest
 @testable import MSAL
 
 struct MFADecisionIntegrationEnvironment: MFADecisionEnvironment {
+    private enum ExpectedAction: String {
+        static let header = "x-ms-mac-action"
+
+        case authentication = "PhoneAppAuthentication"
+        case pinValidation = "PhoneAppPinValidation"
+        case authenticationResult = "PhoneAppAuthenticationResult"
+
+        var requestTag: String {
+            switch self {
+            case .authentication: return "phoneAppAuthenticationRequest"
+            case .pinValidation: return "phoneAppPinValidationRequest"
+            case .authenticationResult: return "phoneAppAuthenticationResultRequest"
+            }
+        }
+    }
+
     private let fixture: any MFAIntegrationFixture
     private let context: MFAIntegrationContext
     let manager: MSALNativeAuthMFAManager
@@ -44,21 +60,22 @@ struct MFADecisionIntegrationEnvironment: MFADecisionEnvironment {
         let guid = context.http.state.snapshot.requests.isEmpty ? fixture.guid : freshGuid
         context.http.state.withValue {
             $0.respondToRequest = { [fixture, correctNumber] request in
-                let action = request.value(forHTTPHeaderField: MSALNativeAuthSASPhoneAppRequest.phoneAppActionHeader)
-                if action == MSALNativeAuthSASPhoneAppOperation.authentication.rawValue {
+                let header = try XCTUnwrap(request.value(forHTTPHeaderField: ExpectedAction.header))
+                switch try XCTUnwrap(ExpectedAction(rawValue: header)) {
+                case .authentication:
                     return try fixture.challengeResponse(for: request, guid: guid)
-                }
-                if action == MSALNativeAuthSASPhoneAppOperation.authenticationResult.rawValue {
+                case .authenticationResult:
                     let acknowledgement = "<authenticationResultResult>1</authenticationResultResult>"
                     return try fixture.phoneAppResponse(for: request, operation: .authenticationResult, fields: acknowledgement)
+                case .pinValidation:
+                    let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
+                    let validation = try xml.child("request").child(ExpectedAction.pinValidation.requestTag)
+                    if try validation.value("selectedEntropyNumber") == correctNumber {
+                        return try fixture.approvalResponse(for: request)
+                    }
+                    let rejected = "<validationResult>7</validationResult>"
+                    return try fixture.phoneAppResponse(for: request, operation: .pinValidation, fields: rejected)
                 }
-                let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
-                let validation = try xml.child("request").child(MSALNativeAuthSASPhoneAppOperation.pinValidation.xmlTags.request)
-                if try validation.value("selectedEntropyNumber") == correctNumber {
-                    return try fixture.approvalResponse(for: request)
-                }
-                let rejected = "<validationResult>7</validationResult>"
-                return try fixture.phoneAppResponse(for: request, operation: .pinValidation, fields: rejected)
             }
         }
         let push = MFATestPush(guid: guid, registrationId: fixture.account.phoneAppDetailId, payload: fixture.push(guid: guid))
@@ -89,10 +106,10 @@ struct MFADecisionIntegrationEnvironment: MFADecisionEnvironment {
         try assertDenialWithoutPin(guid: fixture.guid)
     }
 
-    private func assertRequests(_ expected: [MSALNativeAuthSASPhoneAppOperation], file: StaticString = #filePath, line: UInt = #line) {
+    private func assertRequests(_ expected: [ExpectedAction], file: StaticString = #filePath, line: UInt = #line) {
         let requests = context.http.state.snapshot.requests
         XCTAssertEqual(requests.count, expected.count, file: file, line: line)
-        let actions = requests.map { $0.value(forHTTPHeaderField: MSALNativeAuthSASPhoneAppRequest.phoneAppActionHeader) }
+        let actions = requests.map { $0.value(forHTTPHeaderField: ExpectedAction.header) }
         XCTAssertEqual(actions, expected.map { $0.rawValue }, file: file, line: line)
     }
 
@@ -111,15 +128,15 @@ struct MFADecisionIntegrationEnvironment: MFADecisionEnvironment {
         XCTAssertNil(try result.optionalValue("authenticate"))
     }
 
-    private func lastOperation(expected: MSALNativeAuthSASPhoneAppOperation, guid: String) throws -> MSALNativeAuthMFAXMLElement {
+    private func lastOperation(expected: ExpectedAction, guid: String) throws -> MSALNativeAuthMFAXMLElement {
         let request = try XCTUnwrap(context.http.state.snapshot.requests.last)
         XCTAssertEqual(request.url, fixture.account.endpoint)
         XCTAssertEqual(request.httpMethod, "POST")
-        XCTAssertEqual(request.value(forHTTPHeaderField: MSALNativeAuthSASPhoneAppRequest.phoneAppActionHeader), expected.rawValue)
+        XCTAssertEqual(request.value(forHTTPHeaderField: ExpectedAction.header), expected.rawValue)
         let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
         let envelope = try xml.child("request")
         XCTAssertEqual(envelope.children.count, 1)
-        let operation = try envelope.child(expected.xmlTags.request)
+        let operation = try envelope.child(expected.requestTag)
         let phoneAppContext = try operation.child("phoneAppContext")
         XCTAssertEqual(try phoneAppContext.value("guid"), guid)
         XCTAssertEqual(try phoneAppContext.value("deviceToken"), fixture.token)
