@@ -32,33 +32,34 @@ enum MFAEnrollmentScenario {
     private static let confirm = "http://www.phonefactor.com/PfPaWs/ConfirmActivation"
     private static let validate = "PhoneAppValidateDeviceToken"
 
-    static func validateDuringActivation(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) async throws {
+    static func confirmAfterInFlightValidation(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) async throws {
+        // Given a device with a push token but no registrations in its isolated Keychain.
         let context = try fixture.makeContext(keychain: keychain, initialState: .init(accounts: [], activatedToken: fixture.token))
         let manager = context.makeManager()
         let account = fixture.account
-        defer { context.http.state.withValue { $0.respondToRequest = nil } }
-        context.http.state.withValue {
-            $0.respondToRequest = { [storage = context.storage] request in
-                XCTAssertEqual(storage.saveAttempts, 0)
-                return try await fixture.enrollmentResponse(for: request, manager: manager, account: account)
-            }
-        }
+        XCTAssertTrue(try context.storage.load().accounts.isEmpty)
 
+        // 1. Set the server to send a validation push while ActivateNew is open. Complete validation
+        //    before returning activation success, then accept ConfirmActivation (both true, code 0).
+        simulateValidationBeforeActivationReturns(context, fixture: fixture) { [storage = context.storage] in
+            let sessions = try await manager.handlePushNotification(payload: fixture.validationPush(for: account))
+            XCTAssertTrue(sessions.isEmpty)
+            XCTAssertEqual(storage.saveAttempts, 0, "Validation alone must not persist enrollment")
+        }
+        defer { context.http.state.withValue { $0.respondToRequest = nil } }
+
+        // 2. Enter the activation code and URL manually. Expect the registration ID from confirmation.
         let result = try await manager.registerAuthMethod(
             registrationParameters: .init(activationCode: fixture.activationCode, activationURL: fixture.activationURL)
         )
-
-        let requests = context.http.state.snapshot.requests
-        let actions = requests.map {
-            $0.value(forHTTPHeaderField: soapAction) ?? $0.value(forHTTPHeaderField: MSALNativeAuthSASPhoneAppRequest.phoneAppActionHeader)
-        }
-        let expectedActions: [String?] = [activate, validate, confirm]
-        XCTAssertEqual(actions, expectedActions)
-        guard requests.count == expectedActions.count else { return }
-        try checkRequests(activation: requests[0], validation: requests[1], confirmation: requests[2], fixture: fixture)
         XCTAssertEqual(result.registrationId, account.phoneAppDetailId)
-        let state = try context.storage.load()
+
+        // 3. Expect exactly three requests: activate, validate the push token, then confirm.
+        try checkEnrollmentRequests(context.http.state.snapshot.requests, fixture: fixture)
+
+        // 4. Read the registration back from Keychain. Only confirmation may trigger a save.
         XCTAssertEqual(context.storage.saveAttempts, 1)
+        let state = try context.storage.load()
         XCTAssertEqual(state.accounts.count, 1)
         let saved = try XCTUnwrap(state.accounts.first)
         XCTAssertEqual(saved.phoneAppDetailId, result.registrationId)
@@ -69,12 +70,74 @@ enum MFAEnrollmentScenario {
         XCTAssertEqual(saved.endpoint, account.endpoint)
     }
 
-    private static func checkRequests(
-        activation: URLRequest,
-        validation: URLRequest,
-        confirmation: URLRequest,
-        fixture: any MFAIntegrationFixture
-    ) throws {
+    static func stopAfterNegativeActivation(
+        _ fixture: any MFAIntegrationFixture,
+        keychain: MFAIntegrationKeychain,
+        expectedReason: MSALNativeAuthMFAError.Reason
+    ) async throws {
+        // Given a device with a push token but no registrations in its isolated Keychain.
+        let context = try fixture.makeContext(keychain: keychain, initialState: .init(accounts: [], activatedToken: fixture.token))
+        let manager = context.makeManager()
+        XCTAssertTrue(try context.storage.load().accounts.isEmpty)
+
+        // 1. Return HTTP 200 with ActivateNewResult=false and code 15. Do not send a validation push.
+        simulateNegativeActivation(context)
+
+        // 2. Submit the manual code and URL. Entra rejects the code; the synthetic EEID response
+        //    only establishes a service failure, not an incorrect code or a server rollback.
+        do {
+            _ = try await manager.registerAuthMethod(
+                registrationParameters: .init(activationCode: fixture.activationCode, activationURL: fixture.activationURL)
+            )
+            XCTFail("A negative ActivateNew result must not complete enrollment")
+        } catch let error as MSALNativeAuthMFAError {
+            XCTAssertEqual(error.reason, expectedReason)
+        }
+
+        // 3. Expect only the original ActivateNew request: no retry, validation or confirmation.
+        checkOnlyActivationRequested(context.http.state.snapshot.requests)
+
+        // 4. Verify that the SDK never attempted a save and Keychain still has no registrations.
+        XCTAssertEqual(context.storage.saveAttempts, 0)
+        XCTAssertTrue(try context.storage.load().accounts.isEmpty)
+    }
+
+    private static func simulateValidationBeforeActivationReturns(
+        _ context: MFAIntegrationContext,
+        fixture: any MFAIntegrationFixture,
+        deliverValidationPush: @escaping @Sendable () async throws -> Void
+    ) {
+        context.http.state.withValue {
+            $0.respondToRequest = { [storage = context.storage] request in
+                XCTAssertEqual(storage.saveAttempts, 0, "Enrollment must not be saved before confirmation succeeds")
+                return try await fixture.enrollmentResponse(for: request, account: fixture.account, deliverValidationPush: deliverValidationPush)
+            }
+        }
+    }
+
+    private static func simulateNegativeActivation(_ context: MFAIntegrationContext) {
+        context.http.state.withValue {
+            $0.responseBody = Data("""
+            <Envelope><Body><ActivateNewResponse><ActivateNewResult>false</ActivateNewResult>
+            <error><Code>\(negativeResultCode)</Code></error></ActivateNewResponse></Body></Envelope>
+            """.utf8)
+        }
+    }
+
+    private static func checkOnlyActivationRequested(_ requests: [URLRequest]) {
+        XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: soapAction) }, [activate])
+    }
+
+    private static func checkEnrollmentRequests(_ requests: [URLRequest], fixture: any MFAIntegrationFixture) throws {
+        let actions = requests.map {
+            $0.value(forHTTPHeaderField: soapAction) ?? $0.value(forHTTPHeaderField: MSALNativeAuthSASPhoneAppRequest.phoneAppActionHeader)
+        }
+        let expectedActions: [String?] = [activate, validate, confirm]
+        XCTAssertEqual(actions, expectedActions)
+        guard requests.count == expectedActions.count else { return }
+        let activation = requests[0]
+        let validation = requests[1]
+        let confirmation = requests[2]
         let activationXML = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(activation.httpBody))
         let params = try activationXML.child("Body").child("ActivateNew").child("activationParams")
         XCTAssertEqual(try params.value("ActivationCode"), fixture.activationCode)
@@ -92,33 +155,5 @@ enum MFAEnrollmentScenario {
         let confirmationXML = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(confirmation.httpBody))
         let method = try confirmationXML.child("Body").child("ConfirmActivation")
         XCTAssertEqual(try method.value("confirmationCode"), fixture.confirmationCode)
-    }
-
-    static func negativeActivationResult(
-        _ fixture: any MFAIntegrationFixture,
-        keychain: MFAIntegrationKeychain,
-        expectedReason: MSALNativeAuthMFAError.Reason
-    ) async throws {
-        let context = try fixture.makeContext(keychain: keychain, initialState: .init(accounts: [], activatedToken: fixture.token))
-        let manager = context.makeManager()
-        context.http.state.withValue {
-            $0.responseBody = Data("""
-            <Envelope><Body><ActivateNewResponse><ActivateNewResult>false</ActivateNewResult>
-            <error><Code>\(negativeResultCode)</Code></error></ActivateNewResponse></Body></Envelope>
-            """.utf8)
-        }
-
-        do {
-            _ = try await manager.registerAuthMethod(
-                registrationParameters: .init(activationCode: fixture.activationCode, activationURL: fixture.activationURL)
-            )
-            XCTFail("A negative ActivateNew result must not complete enrollment")
-        } catch let error as MSALNativeAuthMFAError {
-            XCTAssertEqual(error.reason, expectedReason)
-        }
-
-        XCTAssertEqual(context.http.state.snapshot.requests.map { $0.value(forHTTPHeaderField: soapAction) }, [activate])
-        XCTAssertEqual(context.storage.saveAttempts, 0)
-        XCTAssertTrue(try context.storage.load().accounts.isEmpty)
     }
 }

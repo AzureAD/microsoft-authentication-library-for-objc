@@ -27,11 +27,11 @@ import XCTest
 
 final class EEIDMFAEnrollmentTests: MFAIntegrationTestCase {
     func testSyntheticEnrollmentValidatesDuringActivationThenConfirmsAndPersists() async throws {
-        try await MFAEnrollmentScenario.validateDuringActivation(EEIDMFAFixture(), keychain: keychain)
+        try await MFAEnrollmentScenario.confirmAfterInFlightValidation(EEIDMFAFixture(), keychain: keychain)
     }
 
     func testSyntheticNegativeActivationReportsServiceFailureWithoutRetryConfirmationOrSave() async throws {
-        try await MFAEnrollmentScenario.negativeActivationResult(
+        try await MFAEnrollmentScenario.stopAfterNegativeActivation(
             EEIDMFAFixture(),
             keychain: keychain,
             expectedReason: .serviceFailure(

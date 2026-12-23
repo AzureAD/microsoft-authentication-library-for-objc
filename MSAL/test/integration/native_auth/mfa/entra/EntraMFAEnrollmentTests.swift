@@ -27,11 +27,11 @@ import XCTest
 
 final class EntraMFAEnrollmentTests: MFAIntegrationTestCase {
     func testManualEnrollmentValidatesDuringActivationThenConfirmsAndPersists() async throws {
-        try await MFAEnrollmentScenario.validateDuringActivation(EntraMFAFixture(), keychain: keychain)
+        try await MFAEnrollmentScenario.confirmAfterInFlightValidation(EntraMFAFixture(), keychain: keychain)
     }
 
     func testIncorrectActivationCodeRejectsEnrollmentWithoutRetryConfirmationOrSave() async throws {
-        try await MFAEnrollmentScenario.negativeActivationResult(
+        try await MFAEnrollmentScenario.stopAfterNegativeActivation(
             EntraMFAFixture(),
             keychain: keychain,
             expectedReason: .enrollmentRejected(code: MFAEnrollmentScenario.negativeResultCode)
