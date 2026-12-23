@@ -23,7 +23,7 @@
 // THE SOFTWARE.
 
 import XCTest
-@_spi(MFA) @testable import MSAL
+@_spi(MFA) import MSAL
 
 struct MFANumberMatchingSignIn: Sendable {
     let push: MFATestPush

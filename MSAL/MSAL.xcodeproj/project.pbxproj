@@ -23,6 +23,9 @@
 		FAE9AB00000000000000000A /* MFAIntegrationKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000108 /* MFAIntegrationKeychain.swift */; };
 		FAE9AB00000000000000000B /* MSALNativeAuthMFATokenProviderMock.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100000000000000000106 /* MSALNativeAuthMFATokenProviderMock.swift */; };
 		FAE9AB00000000000000000C /* MSALNativeAuthMFAGraphDeletionRequestMock.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE100000000000000000108 /* MSALNativeAuthMFAGraphDeletionRequestMock.swift */; };
+		FAE9AB00000000000000000D /* MFATestEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000109 /* MFATestEnvironment.swift */; };
+		FAE9AB00000000000000000E /* MFAPushIntegrationEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB00000000000000010A /* MFAPushIntegrationEnvironment.swift */; };
+		FAE9AB00000000000000000F /* MFAIntegrationKeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB00000000000000010B /* MFAIntegrationKeychainTests.swift */; };
 		0096337E63664C839DCA3F03 /* MSALNativeAuthSASEEIDActivationResponse.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3BA9CE3F474467BB9FC48FF /* MSALNativeAuthSASEEIDActivationResponse.swift */; };
 		01462653AC546A8B95A0D912 /* MSALNativeAuthAuthMethodSelectionRequiredState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FE5D3DE054DBA691A401E3D /* MSALNativeAuthAuthMethodSelectionRequiredState.swift */; };
 		0176D60933654C87948BE2C4 /* MSALNativeAuthSASAuthenticationChallengeResponse.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8C18798F418450DA8DDB366 /* MSALNativeAuthSASAuthenticationChallengeResponse.swift */; };
@@ -2439,6 +2442,10 @@
 		FAE9AB000000000000000106 /* EntraMFAPushTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntraMFAPushTests.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000107 /* EEIDMFAPushTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EEIDMFAPushTests.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000108 /* MFAIntegrationKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAIntegrationKeychain.swift; sourceTree = "<group>"; };
+		FAE9AB000000000000000109 /* MFATestEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFATestEnvironment.swift; sourceTree = "<group>"; };
+		FAE9AB00000000000000010A /* MFAPushIntegrationEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAPushIntegrationEnvironment.swift; sourceTree = "<group>"; };
+		FAE9AB00000000000000010B /* MFAIntegrationKeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAIntegrationKeychainTests.swift; sourceTree = "<group>"; };
+		FAE9AB00000000000000010C /* MFA Integration Tests.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = "MFA Integration Tests.xctestplan"; sourceTree = "<group>"; };
 		04A6B57B226921890035C7C2 /* libMSAL (iOS Static Library).a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libMSAL (iOS Static Library).a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		04A6B584226921CD0035C7C2 /* msal__static__lib__ios.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = msal__static__lib__ios.xcconfig; sourceTree = "<group>"; };
 		04A6B585226921CD0035C7C2 /* msal__static__lib__mac.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = msal__static__lib__mac.xcconfig; sourceTree = "<group>"; };
@@ -3683,8 +3690,8 @@
 				FAE9AB000000000000000202 /* common */,
 				FAE9AB000000000000000203 /* scenarios */,
 				FAE7AB000000000000000201 /* decisions */,
-				FAE9AB000000000000000204 /* entra */,
-				FAE9AB000000000000000205 /* eeid */,
+
+				FAE9AB000000000000000208 /* integration */,
 			);
 			path = mfa;
 			sourceTree = "<group>";
@@ -3692,8 +3699,7 @@
 		FAE9AB000000000000000202 /* common */ = {
 			isa = PBXGroup;
 			children = (
-				FAE9AB000000000000000101 /* MFAIntegrationContext.swift */,
-				FAE9AB000000000000000102 /* MFAIntegrationFixture.swift */,
+				FAE9AB000000000000000109 /* MFATestEnvironment.swift */,
 				FAE9AB000000000000000108 /* MFAIntegrationKeychain.swift */,
 			);
 			path = common;
@@ -3750,6 +3756,27 @@
 				FAE9AB000000000000000105 /* EEIDMFAFixture.swift */,
 			);
 			path = fixtures;
+			sourceTree = "<group>";
+		};
+		FAE9AB000000000000000208 /* integration */ = {
+			isa = PBXGroup;
+			children = (
+				FAE9AB000000000000000209 /* common */,
+				FAE9AB000000000000000204 /* entra */,
+				FAE9AB000000000000000205 /* eeid */,
+			);
+			path = integration;
+			sourceTree = "<group>";
+		};
+		FAE9AB000000000000000209 /* common */ = {
+			isa = PBXGroup;
+			children = (
+				FAE9AB000000000000000101 /* MFAIntegrationContext.swift */,
+				FAE9AB000000000000000102 /* MFAIntegrationFixture.swift */,
+				FAE9AB00000000000000010A /* MFAPushIntegrationEnvironment.swift */,
+				FAE9AB00000000000000010B /* MFAIntegrationKeychainTests.swift */,
+			);
+			path = common;
 			sourceTree = "<group>";
 		};
 		011A3BCAAFB27512260BEA8F /* eeid */ = {
@@ -5637,6 +5664,7 @@
 		DEB6F01C2C85FB3900399616 /* testplan */ = {
 			isa = PBXGroup;
 			children = (
+				FAE9AB00000000000000010C /* MFA Integration Tests.xctestplan */,
 				9B235D952A3CC71C00657331 /* NativeAuthEndToEndTestPlan.xctestplan */,
 				DE869DCD2C4179FA000EF487 /* NativeAuthEndToEndTestPlan Mac.xctestplan */,
 				DE1BD1322C3C3E9A00B0888E /* MSAL iOS Native Auth E2E Tests.xctestplan */,
@@ -7951,6 +7979,9 @@
 				FAE9AB00000000000000000A /* MFAIntegrationKeychain.swift in Sources */,
 				FAE9AB00000000000000000B /* MSALNativeAuthMFATokenProviderMock.swift in Sources */,
 				FAE9AB00000000000000000C /* MSALNativeAuthMFAGraphDeletionRequestMock.swift in Sources */,
+				FAE9AB00000000000000000D /* MFATestEnvironment.swift in Sources */,
+				FAE9AB00000000000000000E /* MFAPushIntegrationEnvironment.swift in Sources */,
+				FAE9AB00000000000000000F /* MFAIntegrationKeychainTests.swift in Sources */,
 				DE4F0F3129D6F1AA00D561FD /* MSALNativeAuthTokenIntegrationTests.swift in Sources */,
 				28D1D59C29C2266500CE75F4 /* Model.swift in Sources */,
 				28D1D59E29C2392000CE75F4 /* MockAPIHandlerTest.swift in Sources */,

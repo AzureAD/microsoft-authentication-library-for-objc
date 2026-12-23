@@ -22,24 +22,14 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
-import XCTest
-@testable import MSAL
+import MSAL
 
-final class EEIDMFAPushTests: MFAIntegrationTestCase {
-    func testRepeatedPushFetchesSyntheticEEIDChallengeOnce() async throws {
-        let fixture = try EEIDMFAFixture()
+protocol MFATestEnvironment: Sendable {
+    var manager: MSALNativeAuthMFAManager { get }
+}
 
-        let request = try await MFAPushScenario.deliverSamePushTwiceAndFetchOneChallenge(fixture, keychain: keychain)
-
-        try assertEEIDChallengeRequest(request)
-    }
-
-    private func assertEEIDChallengeRequest(_ request: URLRequest) throws {
-        XCTAssertEqual(request.url?.path, "/eeid/mac/MobileAppCommunicator.svc")
-        XCTAssertEqual(request.url?.query, "su=sample")
-        let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
-        let message = try xml.child("request")
-        let requestId = try XCTUnwrap(message.attributes[MSALNativeAuthSASPhoneAppRequest.requestIdKey])
-        XCTAssertNotNil(UUID(uuidString: requestId))
-    }
+struct MFATestPush: Sendable {
+    let guid: String
+    let registrationId: String
+    let payload: [String: String]
 }
