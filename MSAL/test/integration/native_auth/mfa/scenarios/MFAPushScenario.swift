@@ -30,26 +30,32 @@ protocol MFAPushEnvironment: MFATestEnvironment {
     func verifySingleChallengeFetch() throws
 }
 
+@MainActor
 enum MFAPushScenario {
     static func deliverSamePushTwiceAndFetchOneChallenge(in environment: any MFAPushEnvironment) async throws {
-        // 1. Given a manager with one registered account and its push token.
-        let manager = environment.manager
+        let manager = XCTContext.runActivity(named: "1. Use the manager with one registered account and push token") { _ in
+            environment.manager
+        }
+        let push = try await runMFAStep("2. Start a number-matching challenge and obtain its notification") {
+            try await environment.prepareNumberMatchingPush()
+        }
 
-        // 2. Start a number-matching challenge and obtain its notification.
-        let push = try await environment.prepareNumberMatchingPush()
+        try await runMFAStep("3. Deliver the push and expect one session and one challenge request") {
+            try await manager.handlePushNotification(payload: push.payload)
+        } verify: { sessions in
+            XCTAssertEqual(sessions.count, 1)
+            let session = try XCTUnwrap(sessions.first)
+            XCTAssertEqual(session.guid, push.guid)
+            XCTAssertEqual(session.registrationId, push.registrationId)
+            XCTAssertTrue(session.requiresNumberMatching)
+            try environment.verifySingleChallengeFetch()
+        }
 
-        // 3. Deliver the push. Expect one session for the registered account and one challenge request.
-        let sessions = try await manager.handlePushNotification(payload: push.payload)
-        XCTAssertEqual(sessions.count, 1)
-        let session = try XCTUnwrap(sessions.first)
-        XCTAssertEqual(session.guid, push.guid)
-        XCTAssertEqual(session.registrationId, push.registrationId)
-        XCTAssertTrue(session.requiresNumberMatching)
-        try environment.verifySingleChallengeFetch()
-
-        // 4. Deliver the same push again. Expect no new session and no second request.
-        let duplicate = try await manager.handlePushNotification(payload: push.payload)
-        XCTAssertTrue(duplicate.isEmpty)
-        try environment.verifySingleChallengeFetch()
+        try await runMFAStep("4. Redeliver the push and expect no new session or request") {
+            try await manager.handlePushNotification(payload: push.payload)
+        } verify: { duplicate in
+            XCTAssertTrue(duplicate.isEmpty)
+            try environment.verifySingleChallengeFetch()
+        }
     }
 }
