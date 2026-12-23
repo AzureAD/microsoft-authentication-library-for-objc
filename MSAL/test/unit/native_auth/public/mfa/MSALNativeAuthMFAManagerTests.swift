@@ -7678,6 +7678,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let operation = try body.child("request").child("phoneAppPinValidationRequest")
         XCTAssertEqual(try operation.value("authenticate"), "yes")
         XCTAssertEqual(try operation.value("selectedEntropyNumber"), "42")
+        XCTAssertEqual(try operation.value("isAppLockUsed"), "no")
     }
 
     func testLegacyEnhancedPush_whenGroupAndHashMatch_shouldUseStoredIdentityAndBlankRoutingFallback() throws {
@@ -8836,6 +8837,103 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let result = try await manager.respond(authSession: original, action: .approve(number: nil))
         XCTAssertEqual(result, .approved)
         XCTAssertEqual(sas.state.snapshot.appLockEvidence, [.notUsed])
+    }
+
+    func testLegacyAppLock_whenVerificationFailsOrIsCancelled_shouldVerifyRetryAndNextChallengeSeparately() async throws {
+        enum VerificationFailure: Error {
+            case mismatch
+        }
+        let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+        let approval = legacyPhoneAppResponseFixture(resultElements: "<validationResult>6</validationResult>")
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+            requests.withValue { $0.append(request) }
+            return approval
+        })
+        let manager = MSALNativeAuthMFAManager(sasClient: client, storage: try XCTUnwrap(storage))
+        var payload = try legacyEnhancedPayload()
+        payload["isAppLockRequired"] = "true"
+        let verificationAttempts = MSALNativeAuthMFAMockState<[MSALNativeAuthMFAAuthSession]>([])
+        let verifier = AppLockVerifier { session in
+            let attempt = verificationAttempts.withValue {
+                $0.append(session)
+                return $0.count
+            }
+            switch attempt {
+            case 1: throw VerificationFailure.mismatch
+            case 2: throw CancellationError()
+            default: return
+            }
+        }
+        let config = MSALNativeAuthMFAAppLockConfiguration(verifier: verifier)
+        let number = "42"
+        let action = MSALNativeAuthMFAAction.approve(number: number)
+        let sessions = try await manager.handlePushNotification(payload: payload)
+        let original = try XCTUnwrap(sessions.first)
+
+        let mismatch = await captureMFAOperationError {
+            try await manager.respond(authSession: original, action: action, appLock: config)
+        }
+        XCTAssertEqual((mismatch as? MSALNativeAuthMFAError)?.reason, .appLockVerificationFailed)
+        XCTAssertTrue(requests.snapshot.isEmpty)
+
+        let cancellation = await captureMFAOperationError {
+            try await manager.respond(authSession: original, action: action, appLock: config)
+        }
+        XCTAssertTrue(cancellation is CancellationError)
+        XCTAssertTrue(requests.snapshot.isEmpty)
+
+        let retry = try await manager.respond(authSession: original, action: action, appLock: config)
+        XCTAssertEqual(retry, .approved)
+        XCTAssertEqual(verificationAttempts.snapshot.count, 3)
+        XCTAssertTrue(verificationAttempts.snapshot.allSatisfy { $0 === original })
+        XCTAssertEqual(requests.snapshot.count, 1)
+
+        let nextGuid = "00000000-0000-0000-0000-000000000006"
+        payload["guid"] = nextGuid
+        let nextSessions = try await manager.handlePushNotification(payload: payload)
+        let next = try XCTUnwrap(nextSessions.first)
+        let decision = try await manager.respond(authSession: next, action: action, appLock: config)
+
+        XCTAssertEqual(decision, .approved)
+        XCTAssertEqual(verificationAttempts.snapshot.count, 4)
+        XCTAssertTrue(verificationAttempts.snapshot.last === next)
+        XCTAssertEqual(requests.snapshot.count, 2)
+        for (request, expectedGuid) in zip(requests.snapshot, [guid, nextGuid]) {
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-ms-mac-action"), "PhoneAppPinValidation")
+            let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
+            let operation = try xml.child("request").child("phoneAppPinValidationRequest")
+            XCTAssertEqual(try operation.child("phoneAppContext").value("guid"), expectedGuid)
+            XCTAssertEqual(try operation.value("selectedEntropyNumber"), number)
+            XCTAssertEqual(try operation.value("authenticate"), "yes")
+            XCTAssertEqual(try operation.value("isAppLockUsed"), "yes")
+        }
+    }
+
+    func testLegacyAppLock_whenApprovalStartsAfterPushExpiration_shouldRejectBeforeVerificationOrHTTP() async throws {
+        var payload = try legacyEnhancedPayload()
+        payload["isAppLockRequired"] = "true"
+        let expiration = try XCTUnwrap(payload["expiration"] as? String)
+        let deadline = Date(timeIntervalSince1970: try XCTUnwrap(TimeInterval(expiration)))
+        let clock = MSALNativeAuthMFAMockState(deadline.addingTimeInterval(-1))
+        let requests = MSALNativeAuthMFAMockState<[URLRequest]>([])
+        let client = MSALNativeAuthSASLegacyClient(respondToRequest: { request in
+            requests.withValue { $0.append(request) }
+            throw URLError(.badServerResponse)
+        })
+        let manager = MSALNativeAuthMFAManager(sasClient: client, storage: try XCTUnwrap(storage), now: { clock.snapshot })
+        let sessions = try await manager.handlePushNotification(payload: payload)
+        let session = try XCTUnwrap(sessions.first)
+        XCTAssertTrue(session.requiresAppLock)
+        XCTAssertTrue(session.requiresNumberMatching)
+        let verifier = AppLockVerifier { _ in XCTFail("Expired approvals must not prompt for App Lock") }
+
+        clock.withValue { $0 = deadline.addingTimeInterval(1) }
+        let error = await captureMFAOperationError {
+            try await manager.respond(authSession: session, action: .approve(number: "42"), appLock: .init(verifier: verifier))
+        }
+
+        XCTAssertTrue((error as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
+        XCTAssertTrue(requests.snapshot.isEmpty)
     }
 
     func testAppLock_whenLocalVerifierReentersThenFails_shouldAllowExplicitDenialOnlyAfterRelease() async throws {
