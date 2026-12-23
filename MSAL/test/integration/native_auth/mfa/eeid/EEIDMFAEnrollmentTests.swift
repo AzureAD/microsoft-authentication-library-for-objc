@@ -25,14 +25,15 @@
 import XCTest
 @testable import MSAL
 
-final class EEIDMFAEnrollmentTests: XCTestCase {
+final class EEIDMFAEnrollmentTests: MFAIntegrationTestCase {
     func testSyntheticEnrollmentValidatesDuringActivationThenConfirmsAndPersists() async throws {
-        try await MFAEnrollmentScenario.validateDuringActivation(EEIDMFAFixture())
+        try await MFAEnrollmentScenario.validateDuringActivation(EEIDMFAFixture(), keychain: keychain)
     }
 
     func testSyntheticNegativeActivationReportsServiceFailureWithoutRetryConfirmationOrSave() async throws {
         try await MFAEnrollmentScenario.negativeActivationResult(
             EEIDMFAFixture(),
+            keychain: keychain,
             expectedReason: .serviceFailure(
                 operation: MSALNativeAuthSASActivationOperation.activateNew.rawValue,
                 code: MFAEnrollmentScenario.negativeResultCode

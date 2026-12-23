@@ -32,14 +32,14 @@ enum MFAEnrollmentScenario {
     private static let confirm = "http://www.phonefactor.com/PfPaWs/ConfirmActivation"
     private static let validate = "PhoneAppValidateDeviceToken"
 
-    static func validateDuringActivation(_ fixture: any MFAIntegrationFixture) async throws {
-        let context = fixture.makeContext(initialState: .init(accounts: [], activatedToken: fixture.token))
+    static func validateDuringActivation(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) async throws {
+        let context = try fixture.makeContext(keychain: keychain, initialState: .init(accounts: [], activatedToken: fixture.token))
         let manager = context.makeManager()
         let account = fixture.account
         defer { context.http.state.withValue { $0.respondToRequest = nil } }
         context.http.state.withValue {
             $0.respondToRequest = { [storage = context.storage] request in
-                XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+                XCTAssertEqual(storage.saveAttempts, 0)
                 return try await fixture.enrollmentResponse(for: request, manager: manager, account: account)
             }
         }
@@ -57,10 +57,10 @@ enum MFAEnrollmentScenario {
         guard requests.count == expectedActions.count else { return }
         try checkRequests(activation: requests[0], validation: requests[1], confirmation: requests[2], fixture: fixture)
         XCTAssertEqual(result.registrationId, account.phoneAppDetailId)
-        let state = context.storage.state.snapshot
-        XCTAssertEqual(state.saveAttempts.count, 1)
-        XCTAssertEqual(state.stored.accounts.count, 1)
-        let saved = try XCTUnwrap(state.stored.accounts.first)
+        let state = try context.storage.load()
+        XCTAssertEqual(context.storage.saveAttempts, 1)
+        XCTAssertEqual(state.accounts.count, 1)
+        let saved = try XCTUnwrap(state.accounts.first)
         XCTAssertEqual(saved.phoneAppDetailId, result.registrationId)
         XCTAssertEqual(saved.username, account.username)
         XCTAssertEqual(saved.secret, account.secret)
@@ -96,9 +96,10 @@ enum MFAEnrollmentScenario {
 
     static func negativeActivationResult(
         _ fixture: any MFAIntegrationFixture,
+        keychain: MFAIntegrationKeychain,
         expectedReason: MSALNativeAuthMFAError.Reason
     ) async throws {
-        let context = fixture.makeContext(initialState: .init(accounts: [], activatedToken: fixture.token))
+        let context = try fixture.makeContext(keychain: keychain, initialState: .init(accounts: [], activatedToken: fixture.token))
         let manager = context.makeManager()
         context.http.state.withValue {
             $0.responseBody = Data("""
@@ -117,7 +118,7 @@ enum MFAEnrollmentScenario {
         }
 
         XCTAssertEqual(context.http.state.snapshot.requests.map { $0.value(forHTTPHeaderField: soapAction) }, [activate])
-        XCTAssertTrue(context.storage.state.snapshot.saveAttempts.isEmpty)
-        XCTAssertTrue(context.storage.state.snapshot.stored.accounts.isEmpty)
+        XCTAssertEqual(context.storage.saveAttempts, 0)
+        XCTAssertTrue(try context.storage.load().accounts.isEmpty)
     }
 }

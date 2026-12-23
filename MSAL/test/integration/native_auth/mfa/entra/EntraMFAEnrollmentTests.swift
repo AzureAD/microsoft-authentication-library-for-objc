@@ -25,14 +25,15 @@
 import XCTest
 @testable import MSAL
 
-final class EntraMFAEnrollmentTests: XCTestCase {
+final class EntraMFAEnrollmentTests: MFAIntegrationTestCase {
     func testManualEnrollmentValidatesDuringActivationThenConfirmsAndPersists() async throws {
-        try await MFAEnrollmentScenario.validateDuringActivation(EntraMFAFixture())
+        try await MFAEnrollmentScenario.validateDuringActivation(EntraMFAFixture(), keychain: keychain)
     }
 
     func testIncorrectActivationCodeRejectsEnrollmentWithoutRetryConfirmationOrSave() async throws {
         try await MFAEnrollmentScenario.negativeActivationResult(
             EntraMFAFixture(),
+            keychain: keychain,
             expectedReason: .enrollmentRejected(code: MFAEnrollmentScenario.negativeResultCode)
         )
     }
