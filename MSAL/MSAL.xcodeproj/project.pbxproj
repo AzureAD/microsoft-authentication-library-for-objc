@@ -12,6 +12,7 @@
 		FAE9AB000000000000000003 /* MFAPushScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000103 /* MFAPushScenario.swift */; };
 		FAE9AB000000000000000004 /* EntraMFAFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000104 /* EntraMFAFixture.swift */; };
 		FAE9CD000000000000000001 /* MFAEnrollmentScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9CD000000000000000101 /* MFAEnrollmentScenario.swift */; };
+		FAE9CD000000000000000004 /* MFAEnrollmentIntegrationEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9CD000000000000000104 /* MFAEnrollmentIntegrationEnvironment.swift */; };
 		FAE9CD000000000000000002 /* EntraMFAEnrollmentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9CD000000000000000102 /* EntraMFAEnrollmentTests.swift */; };
 		FAE9CD000000000000000003 /* EEIDMFAEnrollmentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9CD000000000000000103 /* EEIDMFAEnrollmentTests.swift */; };
 		FAE9AB000000000000000005 /* EEIDMFAFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000105 /* EEIDMFAFixture.swift */; };
@@ -2431,8 +2432,9 @@
 		FAE9AB000000000000000103 /* MFAPushScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAPushScenario.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000104 /* EntraMFAFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntraMFAFixture.swift; sourceTree = "<group>"; };
 		FAE9CD000000000000000101 /* MFAEnrollmentScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = scenarios/MFAEnrollmentScenario.swift; sourceTree = "<group>"; };
-		FAE9CD000000000000000102 /* EntraMFAEnrollmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = entra/EntraMFAEnrollmentTests.swift; sourceTree = "<group>"; };
-		FAE9CD000000000000000103 /* EEIDMFAEnrollmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = eeid/EEIDMFAEnrollmentTests.swift; sourceTree = "<group>"; };
+		FAE9CD000000000000000104 /* MFAEnrollmentIntegrationEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/common/MFAEnrollmentIntegrationEnvironment.swift; sourceTree = "<group>"; };
+		FAE9CD000000000000000102 /* EntraMFAEnrollmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/entra/EntraMFAEnrollmentTests.swift; sourceTree = "<group>"; };
+		FAE9CD000000000000000103 /* EEIDMFAEnrollmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/eeid/EEIDMFAEnrollmentTests.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000105 /* EEIDMFAFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EEIDMFAFixture.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000106 /* EntraMFAPushTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntraMFAPushTests.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000107 /* EEIDMFAPushTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EEIDMFAPushTests.swift; sourceTree = "<group>"; };
@@ -3718,6 +3720,7 @@
 			isa = PBXGroup;
 			children = (
 				FAE9CD000000000000000101 /* MFAEnrollmentScenario.swift */,
+				FAE9CD000000000000000104 /* MFAEnrollmentIntegrationEnvironment.swift */,
 				FAE9CD000000000000000102 /* EntraMFAEnrollmentTests.swift */,
 				FAE9CD000000000000000103 /* EEIDMFAEnrollmentTests.swift */,
 			);
@@ -7937,6 +7940,7 @@
 				FAE9AB000000000000000003 /* MFAPushScenario.swift in Sources */,
 				FAE9AB000000000000000004 /* EntraMFAFixture.swift in Sources */,
 				FAE9CD000000000000000001 /* MFAEnrollmentScenario.swift in Sources */,
+				FAE9CD000000000000000004 /* MFAEnrollmentIntegrationEnvironment.swift in Sources */,
 				FAE9CD000000000000000002 /* EntraMFAEnrollmentTests.swift in Sources */,
 				FAE9CD000000000000000003 /* EEIDMFAEnrollmentTests.swift in Sources */,
 				FAE9AB000000000000000005 /* EEIDMFAFixture.swift in Sources */,
