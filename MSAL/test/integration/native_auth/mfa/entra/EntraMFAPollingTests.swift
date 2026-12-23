@@ -24,14 +24,14 @@
 
 import XCTest
 
-final class EntraMFAPollingTests: XCTestCase {
+final class EntraMFAPollingTests: MFAIntegrationTestCase {
     func testScopedDiscoveryReturnsNoSessionsFor101() async throws {
         let scenario = try MFAPollingScenario(entra: EntraMFAFixture())
-        try await scenario.checkResult101()
+        try await scenario.checkResult101(keychain: keychain)
     }
 
     func testScopedDiscoveryFetchesAndApprovesAtReturnedEndpoint() async throws {
         let scenario = try MFAPollingScenario(entra: EntraMFAFixture())
-        try await scenario.fetchAndApprove()
+        try await scenario.fetchAndApprove(keychain: keychain)
     }
 }

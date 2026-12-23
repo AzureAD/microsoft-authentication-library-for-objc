@@ -25,14 +25,14 @@
 import XCTest
 @testable import MSAL
 
-final class EEIDMFAPollingTests: XCTestCase {
+final class EEIDMFAPollingTests: MFAIntegrationTestCase {
     func testSyntheticDirectDiscoveryReportsServiceFailureFor101() async throws {
         let scenario = try MFAPollingScenario(eeid: EEIDMFAFixture())
-        try await scenario.checkResult101(expectedFailure: .serviceFailure(operation: "CheckForAuthentication", code: "101"))
+        try await scenario.checkResult101(keychain: keychain, expectedFailure: .serviceFailure(operation: "CheckForAuthentication", code: "101"))
     }
 
     func testSyntheticDirectDiscoveryFetchesAndApprovesAtReturnedEndpoint() async throws {
         let scenario = try MFAPollingScenario(eeid: EEIDMFAFixture())
-        try await scenario.fetchAndApprove()
+        try await scenario.fetchAndApprove(keychain: keychain)
     }
 }

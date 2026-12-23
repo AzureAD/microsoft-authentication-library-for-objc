@@ -57,8 +57,10 @@ struct MFAPollingScenario: Sendable {
         resolvesEndpoints = false
     }
 
-    func checkResult101(expectedFailure: MSALNativeAuthMFAError.Reason? = nil) async throws {
-        let context = makeContext(checkFields: "<checkForAuthenticationResult>\(Self.result101)</checkForAuthenticationResult>")
+    func checkResult101(keychain: MFAIntegrationKeychain, expectedFailure: MSALNativeAuthMFAError.Reason? = nil) async throws {
+        let context = try makeContext(
+            keychain: keychain, checkFields: "<checkForAuthenticationResult>\(Self.result101)</checkForAuthenticationResult>"
+        )
         let manager = context.makeManager()
 
         do {
@@ -72,9 +74,9 @@ struct MFAPollingScenario: Sendable {
         assertPollingRequests(context.http.state.snapshot.requests, fetched: false)
     }
 
-    func fetchAndApprove() async throws {
+    func fetchAndApprove(keychain: MFAIntegrationKeychain) async throws {
         let account = fixture.account
-        let context = makeContext(checkFields: """
+        let context = try makeContext(keychain: keychain, checkFields: """
         <checkForAuthenticationResult>1</checkForAuthenticationResult><padUrl>\(retrievalURL.absoluteString)</padUrl>
         <phoneAppDetailId>\(account.phoneAppDetailId)</phoneAppDetailId><groupKey>\(account.groupKey)</groupKey>
         <username>\(account.username)</username><oathCounter>\(Self.counter)</oathCounter>
@@ -125,11 +127,11 @@ struct MFAPollingScenario: Sendable {
         XCTAssertEqual(requests.map(\.url), urls)
     }
 
-    private func makeContext(checkFields: String) -> MFAIntegrationContext {
+    private func makeContext(keychain: MFAIntegrationKeychain, checkFields: String) throws -> MFAIntegrationContext {
         var account = fixture.account
         account.replicationScope = Self.scope
         let state = MSALNativeAuthMFAStoredState(accounts: [account], activatedToken: fixture.token)
-        let context = fixture.makeContext(initialState: state)
+        let context = try fixture.makeContext(keychain: keychain, initialState: state)
         context.http.state.withValue {
             $0.respondToRequest = { [self] request in
                 switch request.value(forHTTPHeaderField: Self.actionHeader) {
