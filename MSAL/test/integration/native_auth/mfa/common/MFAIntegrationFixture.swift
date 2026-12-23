@@ -75,8 +75,8 @@ extension MFAIntegrationFixture {
 
     func enrollmentResponse(
         for request: URLRequest,
-        manager: MSALNativeAuthMFAManager,
-        account: MSALNativeAuthMFAAccountRecord
+        account: MSALNativeAuthMFAAccountRecord,
+        deliverValidationPush: @Sendable () async throws -> Void
     ) async throws -> Data {
         if request.value(forHTTPHeaderField: MSALNativeAuthSASPhoneAppRequest.phoneAppActionHeader)
             == MSALNativeAuthSASPhoneAppOperation.validateDeviceToken.rawValue {
@@ -90,7 +90,7 @@ extension MFAIntegrationFixture {
         switch operation {
         case .activateNew:
             // Deliver validation while the activation HTTP request is still in flight.
-            _ = try await manager.handlePushNotification(payload: validationPush(for: account))
+            try await deliverValidationPush()
             fields = """
             <activationInfo><Username>\(account.username)</Username><TenantId>\(account.tenantId)</TenantId>
             <AzureObjectId>\(account.objectId)</AzureObjectId><OathTokenSecretKey>\(account.secret)</OathTokenSecretKey>
