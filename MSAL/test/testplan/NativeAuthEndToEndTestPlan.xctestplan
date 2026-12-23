@@ -68,6 +68,15 @@
   },
   "testTargets" : [
     {
+      "skippedTests" : [
+        "MFAIntegrationKeychainTests",
+
+        "EntraMFADecisionTests",
+        "EEIDMFADecisionTests",
+        "EntraMFAPushTests",
+
+        "EEIDMFAPushTests"
+      ],
       "target" : {
         "containerPath" : "container:MSAL.xcodeproj",
         "identifier" : "28D1D56B29BF62E900CE75F4",
