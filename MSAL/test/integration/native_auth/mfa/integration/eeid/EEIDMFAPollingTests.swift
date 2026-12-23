@@ -26,21 +26,21 @@ import XCTest
 @testable import MSAL
 
 final class EEIDMFAPollingTests: MFAIntegrationTestCase {
+    @MainActor
     func testSyntheticDirectDiscoveryReportsServiceFailureFor101() async throws {
         // Given an enrolled device for which the simulated service returns 101.
         let environment = try makeEnvironment()
         environment.simulateDiscoveryResult101()
 
-        // 1. Refresh manually. A failed device lookup must not appear as an empty inbox.
-        do {
+        try await runMFAStep("1. Refresh manually and expect a service failure, not an empty inbox", expecting: MSALNativeAuthMFAError.self) {
             _ = try await environment.manager.pullPendingNotifications()
-            XCTFail("Expected discovery to fail, not return an empty inbox")
-        } catch let error as MSALNativeAuthMFAError {
+        } verify: { error in
             XCTAssertEqual(error.reason, .serviceFailure(operation: "CheckForAuthentication", code: "101"))
         }
 
-        // 2. Verify that the app stopped after the direct check.
-        environment.assertDiscoveryStoppedBeforeFetch()
+        XCTContext.runActivity(named: "2. Verify that the app stopped after the direct check") { _ in
+            environment.assertDiscoveryStoppedBeforeFetch()
+        }
     }
 
     func testSyntheticDirectDiscoveryFetchesAndApprovesAtReturnedEndpoint() async throws {

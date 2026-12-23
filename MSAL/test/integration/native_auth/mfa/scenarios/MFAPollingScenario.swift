@@ -35,30 +35,39 @@ protocol MFAPollingEnvironment: MFATestEnvironment {
     func displayedNumber() async throws -> String
 }
 
+@MainActor
 enum MFAPollingScenario {
     static func manuallyPollAnEmptyInbox(in environment: any MFATestEnvironment) async throws {
         // Given an enrolled account with no sign-in waiting for approval.
-        // 1. Refresh manually. The app should have no requests to display.
-        let sessions = try await environment.manager.pullPendingNotifications()
-        XCTAssertTrue(sessions.isEmpty)
+        try await runMFAStep("1. Refresh manually. The app should have no requests to display") {
+            try await environment.manager.pullPendingNotifications()
+        } verify: { sessions in
+            XCTAssertTrue(sessions.isEmpty)
+        }
     }
 
     static func manuallyPollAndApproveByNumber(in environment: any MFAPollingEnvironment) async throws {
         // Given an enrolled account on a device that can receive approval requests.
-        // 1. Start a sign-in for that account without delivering a push to the device.
-        let signIn = try await environment.startSignInWithoutPush()
+        let signIn = try await runMFAStep("1. Start a sign-in for that account without delivering a push to the device") {
+            try await environment.startSignInWithoutPush()
+        }
 
-        // 2. Refresh manually. Expect exactly one number-matching request for that sign-in and registration.
-        let sessions = try await environment.manager.pullPendingNotifications()
-        XCTAssertEqual(sessions.count, 1)
-        let session = try XCTUnwrap(sessions.first)
-        XCTAssertEqual(session.guid, signIn.guid)
-        XCTAssertEqual(session.registrationId, signIn.registrationId)
-        XCTAssertTrue(session.requiresNumberMatching)
+        let session = try await runMFAStep("2. Refresh manually. Expect exactly one number-matching request for that sign-in and registration") {
+            try await environment.manager.pullPendingNotifications()
+        } verify: { sessions in
+            XCTAssertEqual(sessions.count, 1)
+            let session = try XCTUnwrap(sessions.first)
+            XCTAssertEqual(session.guid, signIn.guid)
+            XCTAssertEqual(session.registrationId, signIn.registrationId)
+            XCTAssertTrue(session.requiresNumberMatching)
+            return session
+        }
 
-        // 3. Read the number on the sign-in screen, enter it on the device and approve.
-        let number = try await environment.displayedNumber()
-        let decision = try await environment.manager.respond(authSession: session, action: .approve(number: number))
-        XCTAssertEqual(decision, .approved)
+        try await runMFAStep("3. Read the number on the sign-in screen, enter it on the device and approve") {
+            let number = try await environment.displayedNumber()
+            return try await environment.manager.respond(authSession: session, action: .approve(number: number))
+        } verify: { decision in
+            XCTAssertEqual(decision, .approved)
+        }
     }
 }
