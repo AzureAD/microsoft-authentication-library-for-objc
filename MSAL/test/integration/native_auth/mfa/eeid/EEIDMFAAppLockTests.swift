@@ -24,16 +24,16 @@
 
 import XCTest
 
-final class EEIDMFAAppLockTests: XCTestCase {
+final class EEIDMFAAppLockTests: MFAIntegrationTestCase {
     func testNumberApprovalWithoutAppLock() async throws {
-        try await MFAAppLockScenario.approveWithoutAppLock(EEIDMFAFixture())
+        try await MFAAppLockScenario.approveWithoutAppLock(EEIDMFAFixture(), keychain: keychain)
     }
 
     func testAppLockRetryAndNextChallengeRequireFreshVerification() async throws {
-        try await MFAAppLockScenario.retryAndVerifyNextChallenge(EEIDMFAFixture())
+        try await MFAAppLockScenario.retryAndVerifyNextChallenge(EEIDMFAFixture(), keychain: keychain)
     }
 
     func testExpiredApprovalFailsBeforeVerificationOrHTTP() async throws {
-        try await MFAAppLockScenario.rejectExpiredApproval(EEIDMFAFixture())
+        try await MFAAppLockScenario.rejectExpiredApproval(EEIDMFAFixture(), keychain: keychain)
     }
 }

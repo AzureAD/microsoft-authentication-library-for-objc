@@ -39,8 +39,8 @@ enum MFAAppLockScenario {
         }
     }
 
-    static func approveWithoutAppLock(_ fixture: any MFAIntegrationFixture) async throws {
-        let context = approvalContext(fixture)
+    static func approveWithoutAppLock(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) async throws {
+        let context = try approvalContext(fixture, keychain: keychain)
         let manager = context.makeManager(now: { deadline.addingTimeInterval(-1) })
         let payload = enhancedPush(fixture, guid: fixture.guid, requiresAppLock: false)
         let sessions = try await manager.handlePushNotification(payload: payload)
@@ -56,11 +56,11 @@ enum MFAAppLockScenario {
         try assertApproval(XCTUnwrap(requests.first), fixture: fixture, guid: fixture.guid, appLockUsed: false)
     }
 
-    static func retryAndVerifyNextChallenge(_ fixture: any MFAIntegrationFixture) async throws {
+    static func retryAndVerifyNextChallenge(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) async throws {
         enum VerificationFailure: Error {
             case mismatch
         }
-        let context = approvalContext(fixture)
+        let context = try approvalContext(fixture, keychain: keychain)
         let manager = context.makeManager(now: { deadline.addingTimeInterval(-1) })
         let attempts = MSALNativeAuthMFAMockState<[MSALNativeAuthMFAAuthSession]>([])
         let verifier = Verifier { session in
@@ -120,8 +120,8 @@ enum MFAAppLockScenario {
         }
     }
 
-    static func rejectExpiredApproval(_ fixture: any MFAIntegrationFixture) async throws {
-        let context = fixture.makeContext()
+    static func rejectExpiredApproval(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) async throws {
+        let context = try fixture.makeContext(keychain: keychain)
         let clock = MSALNativeAuthMFAMockState(deadline.addingTimeInterval(-1))
         let manager = context.makeManager(now: { clock.snapshot })
         let payload = enhancedPush(fixture, guid: fixture.guid, requiresAppLock: true)
@@ -141,8 +141,8 @@ enum MFAAppLockScenario {
         XCTAssertTrue(context.http.state.snapshot.requests.isEmpty)
     }
 
-    private static func approvalContext(_ fixture: any MFAIntegrationFixture) -> MFAIntegrationContext {
-        let context = fixture.makeContext()
+    private static func approvalContext(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) throws -> MFAIntegrationContext {
+        let context = try fixture.makeContext(keychain: keychain)
         context.http.state.withValue {
             $0.respondToRequest = { request in try fixture.approvalResponse(for: request) }
         }
