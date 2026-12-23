@@ -9,6 +9,9 @@
 /* Begin PBXBuildFile section */
 		FAE9AB000000000000000001 /* MFAIntegrationContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000101 /* MFAIntegrationContext.swift */; };
 		FAE9AB000000000000000002 /* MFAIntegrationFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000102 /* MFAIntegrationFixture.swift */; };
+		FAE7AB000000000000000001 /* MFADecisionScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE7AB000000000000000101 /* MFADecisionScenario.swift */; };
+		FAE7AB000000000000000002 /* EntraMFADecisionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE7AB000000000000000102 /* EntraMFADecisionTests.swift */; };
+		FAE7AB000000000000000003 /* EEIDMFADecisionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE7AB000000000000000103 /* EEIDMFADecisionTests.swift */; };
 		FAE9AB000000000000000003 /* MFAPushScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000103 /* MFAPushScenario.swift */; };
 		FAE9AB000000000000000004 /* EntraMFAFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000104 /* EntraMFAFixture.swift */; };
 		FAE9AB000000000000000005 /* EEIDMFAFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000105 /* EEIDMFAFixture.swift */; };
@@ -2425,6 +2428,9 @@
 /* Begin PBXFileReference section */
 		FAE9AB000000000000000101 /* MFAIntegrationContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAIntegrationContext.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000102 /* MFAIntegrationFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAIntegrationFixture.swift; sourceTree = "<group>"; };
+		FAE7AB000000000000000101 /* MFADecisionScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = scenarios/MFADecisionScenario.swift; sourceTree = "<group>"; };
+		FAE7AB000000000000000102 /* EntraMFADecisionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = entra/EntraMFADecisionTests.swift; sourceTree = "<group>"; };
+		FAE7AB000000000000000103 /* EEIDMFADecisionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = eeid/EEIDMFADecisionTests.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000103 /* MFAPushScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAPushScenario.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000104 /* EntraMFAFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntraMFAFixture.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000105 /* EEIDMFAFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EEIDMFAFixture.swift; sourceTree = "<group>"; };
@@ -3673,6 +3679,7 @@
 			children = (
 				FAE9AB000000000000000202 /* common */,
 				FAE9AB000000000000000203 /* scenarios */,
+				FAE7AB000000000000000201 /* decisions */,
 				FAE9AB000000000000000204 /* entra */,
 				FAE9AB000000000000000205 /* eeid */,
 			);
@@ -3686,6 +3693,16 @@
 				FAE9AB000000000000000102 /* MFAIntegrationFixture.swift */,
 			);
 			path = common;
+			sourceTree = "<group>";
+		};
+		FAE7AB000000000000000201 /* decisions */ = {
+			isa = PBXGroup;
+			children = (
+				FAE7AB000000000000000101 /* MFADecisionScenario.swift */,
+				FAE7AB000000000000000102 /* EntraMFADecisionTests.swift */,
+				FAE7AB000000000000000103 /* EEIDMFADecisionTests.swift */,
+			);
+			name = decisions;
 			sourceTree = "<group>";
 		};
 		FAE9AB000000000000000203 /* scenarios */ = {
@@ -7915,6 +7932,9 @@
 			files = (
 				FAE9AB000000000000000001 /* MFAIntegrationContext.swift in Sources */,
 				FAE9AB000000000000000002 /* MFAIntegrationFixture.swift in Sources */,
+				FAE7AB000000000000000001 /* MFADecisionScenario.swift in Sources */,
+				FAE7AB000000000000000002 /* EntraMFADecisionTests.swift in Sources */,
+				FAE7AB000000000000000003 /* EEIDMFADecisionTests.swift in Sources */,
 				FAE9AB000000000000000003 /* MFAPushScenario.swift in Sources */,
 				FAE9AB000000000000000004 /* EntraMFAFixture.swift in Sources */,
 				FAE9AB000000000000000005 /* EEIDMFAFixture.swift in Sources */,
