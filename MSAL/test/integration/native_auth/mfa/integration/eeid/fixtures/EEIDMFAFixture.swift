@@ -52,7 +52,7 @@ struct EEIDMFAFixture: MFAIntegrationFixture {
         let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
         let message = try xml.child("request")
         let requestId = try XCTUnwrap(message.attributes[MSALNativeAuthSASPhoneAppRequest.requestIdKey])
-        let tag = operation.xmlTags.response
+        let tag = operation.fixtureResponseTag
         return Data("""
         <pfpMessage><response request-id="\(requestId)">
         <status disposition="success"><error-id>\(MSALNativeAuthSASResultCode.noServiceError)</error-id></status>

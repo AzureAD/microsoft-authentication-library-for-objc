@@ -43,7 +43,7 @@ struct EntraMFAFixture: MFAIntegrationFixture {
 
     func phoneAppResponse(for request: URLRequest, operation: MSALNativeAuthSASPhoneAppOperation, fields: String) throws -> Data {
         XCTAssertEqual(request.value(forHTTPHeaderField: MSALNativeAuthSASPhoneAppRequest.phoneAppActionHeader), operation.rawValue)
-        let tag = operation.xmlTags.response
+        let tag = operation.fixtureResponseTag
         return Data("""
         <pfpMessage><response><status disposition="success"/>
         <\(tag)>\(fields)</\(tag)></response></pfpMessage>

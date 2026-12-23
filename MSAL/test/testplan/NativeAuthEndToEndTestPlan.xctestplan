@@ -75,6 +75,8 @@
         "EntraMFAAccountLifecycleTests",
         "EEIDMFAAccountLifecycleTests",
 
+        "EntraMFADecisionTests",
+        "EEIDMFADecisionTests",
         "EntraMFAPushTests",
 
         "EEIDMFAPushTests"
