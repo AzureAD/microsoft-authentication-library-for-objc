@@ -36,7 +36,8 @@ struct MFAAccountLifecycleIntegration<Fixture: MFAIntegrationFixture>: MFAAccoun
     private let replacementAccount: MSALNativeAuthMFAAccountRecord
     private let originalGuid = UUID().uuidString
     private let replacementGuid = UUID().uuidString
-    private let matchingNumber = "11"
+    private let originalNumber = "11"
+    private let replacementNumber = "22"
     private let noContent = 204
 
     init(original: Fixture, replacement: Fixture, keychain: MFAIntegrationKeychain) throws {
@@ -97,14 +98,15 @@ struct MFAAccountLifecycleIntegration<Fixture: MFAIntegrationFixture>: MFAAccoun
     func signInPush(for enrollment: MFAAccountEnrollment) async throws -> MFATestPush {
         let fixture = enrollment == .original ? original : replacement
         let guid = enrollment == .original ? originalGuid : replacementGuid
-        Self.simulateChallengeAndApproval(fixture, guid: guid, context: context)
+        let expectedNumber = enrollment == .original ? originalNumber : replacementNumber
+        Self.simulateChallengeAndApproval(fixture, guid: guid, expectedNumber: expectedNumber, context: context)
         return MFATestPush(guid: guid, registrationId: fixture.account.phoneAppDetailId, payload: fixture.push(guid: guid))
     }
 
     func numberDisplayed(for push: MFATestPush) async throws -> String {
         let previous = push.guid == originalGuid ? [] : fullRound
         try assertSASRequests(expected: previous + enrollmentActions + [Operation.authentication.rawValue])
-        return matchingNumber
+        return push.guid == originalGuid ? originalNumber : replacementNumber
     }
 
     func deletionTokenProvider() throws -> any MSALTokenProvider {
@@ -143,6 +145,7 @@ struct MFAAccountLifecycleIntegration<Fixture: MFAIntegrationFixture>: MFAAccoun
     private static func simulateChallengeAndApproval(
         _ fixture: any MFAIntegrationFixture,
         guid: String,
+        expectedNumber: String,
         context: MFAIntegrationContext
     ) {
         context.http.state.withValue {
@@ -150,9 +153,19 @@ struct MFAAccountLifecycleIntegration<Fixture: MFAIntegrationFixture>: MFAAccoun
                 if request.value(forHTTPHeaderField: actionHeader) == Operation.authentication.rawValue {
                     return try fixture.challengeResponse(for: request, guid: guid)
                 }
+                let payload = try requestPayload(request, operation: .pinValidation)
+                guard try payload.value("selectedEntropyNumber") == expectedNumber else {
+                    XCTFail("The submitted number does not match the current sign-in challenge")
+                    throw MSALNativeAuthMFAError.Reason.invalidNumber
+                }
                 return try fixture.approvalResponse(for: request)
             }
         }
+    }
+
+    private static func requestPayload(_ request: URLRequest, operation: Operation) throws -> MSALNativeAuthMFAXMLElement {
+        let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
+        return try xml.child("request").child(operation.xmlTags.request)
     }
 
     private func assertNumberMatchingRequests(
@@ -163,13 +176,11 @@ struct MFAAccountLifecycleIntegration<Fixture: MFAIntegrationFixture>: MFAAccoun
         let requests = context.http.state.snapshot.requests.suffix(operations.count)
         for (request, operation) in zip(requests, operations) {
             XCTAssertEqual(request.url, fixture.account.endpoint)
-            let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
-            let payload = try xml.child("request").child(operation.xmlTags.request)
+            let payload = try Self.requestPayload(request, operation: operation)
             let phoneAppContext = try payload.child("phoneAppContext")
             XCTAssertEqual(try phoneAppContext.value("guid"), guid)
             XCTAssertEqual(try phoneAppContext.value("deviceToken"), fixture.token)
             if operation.rawValue == Operation.pinValidation.rawValue {
-                XCTAssertEqual(try payload.value("selectedEntropyNumber"), matchingNumber)
                 XCTAssertEqual(try payload.value("authenticate"), fixture.expectedAuthenticate)
             }
         }
