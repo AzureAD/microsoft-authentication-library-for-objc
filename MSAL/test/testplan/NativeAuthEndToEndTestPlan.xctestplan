@@ -81,6 +81,8 @@
         "EntraMFAPollingTests",
         "EEIDMFAPollingTests",
 
+        "EntraMFAEnrollmentTests",
+        "EEIDMFAEnrollmentTests",
         "EEIDMFAPushTests"
       ],
       "target" : {
