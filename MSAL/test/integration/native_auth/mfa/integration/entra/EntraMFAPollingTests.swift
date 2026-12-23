@@ -23,32 +23,32 @@
 // THE SOFTWARE.
 
 import XCTest
-@testable import MSAL
 
-final class EEIDMFAPollingTests: MFAIntegrationTestCase {
-    func testSyntheticDirectDiscoveryReportsServiceFailureFor101() async throws {
-        let scenario = try MFAPollingScenario(eeid: EEIDMFAFixture())
-        try await scenario.manuallyPollWhenDiscoveryReturns101(
-            keychain: keychain, expectedFailure: .serviceFailure(operation: "CheckForAuthentication", code: "101")
-        )
+final class EntraMFAPollingTests: MFAIntegrationTestCase {
+    func testScopedDiscoveryReturnsNoSessionsFor101() async throws {
+        let environment = try makeEnvironment()
+        environment.simulateDiscoveryResult101()
+
+        try await MFAPollingScenario.manuallyPollAnEmptyInbox(in: environment)
+
+        environment.assertDiscoveryStoppedBeforeFetch()
     }
 
-    func testSyntheticDirectDiscoveryFetchesAndApprovesAtReturnedEndpoint() async throws {
-        let scenario = try MFAPollingScenario(eeid: EEIDMFAFixture())
-        try await scenario.manuallyPollAndApproveByNumber(keychain: keychain)
-    }
-}
+    func testScopedDiscoveryFetchesAndApprovesAtReturnedEndpoint() async throws {
+        let environment = try makeEnvironment()
 
-fileprivate extension MFAPollingScenario {
-    init(eeid: EEIDMFAFixture) throws {
-        let discoveryURL = eeid.account.endpoint
-        var components = try XCTUnwrap(URLComponents(url: discoveryURL, resolvingAgainstBaseURL: false))
-        components.queryItems = [URLQueryItem(name: "su", value: "retrieval")]
-        self.init(
-            fixture: eeid,
-            discoveryURL: discoveryURL,
-            retrievalURL: try XCTUnwrap(components.url),
-            resolvesEndpoints: false
+        try await MFAPollingScenario.manuallyPollAndApproveByNumber(in: environment)
+
+        try environment.assertSingleApprovalAtRetrievalEndpoint()
+    }
+
+    private func makeEnvironment() throws -> MFAPollingIntegrationEnvironment {
+        try MFAPollingIntegrationEnvironment(
+            fixture: EntraMFAFixture(),
+            keychain: keychain,
+            discoveryURL: try XCTUnwrap(URL(string: "https://routed.microsoft.com/pad")),
+            retrievalURL: try XCTUnwrap(URL(string: "https://retrieval.microsoft.com/pad")),
+            resolvesEndpoints: true
         )
     }
 }

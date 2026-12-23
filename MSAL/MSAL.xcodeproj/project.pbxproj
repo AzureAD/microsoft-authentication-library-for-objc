@@ -13,6 +13,7 @@
 		FAE8AB000000000000000001 /* MFAPollingScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE8AB000000000000000101 /* MFAPollingScenario.swift */; };
 		FAE8AB000000000000000002 /* EntraMFAPollingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE8AB000000000000000102 /* EntraMFAPollingTests.swift */; };
 		FAE8AB000000000000000003 /* EEIDMFAPollingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE8AB000000000000000103 /* EEIDMFAPollingTests.swift */; };
+		FAE8AB000000000000000004 /* MFAPollingIntegrationEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE8AB000000000000000104 /* MFAPollingIntegrationEnvironment.swift */; };
 		FAE9AB000000000000000004 /* EntraMFAFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000104 /* EntraMFAFixture.swift */; };
 		FAE9AB000000000000000005 /* EEIDMFAFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000105 /* EEIDMFAFixture.swift */; };
 		FAE9AB000000000000000006 /* EntraMFAPushTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE9AB000000000000000106 /* EntraMFAPushTests.swift */; };
@@ -2430,8 +2431,9 @@
 		FAE9AB000000000000000102 /* MFAIntegrationFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAIntegrationFixture.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000103 /* MFAPushScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFAPushScenario.swift; sourceTree = "<group>"; };
 		FAE8AB000000000000000101 /* MFAPollingScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = scenarios/MFAPollingScenario.swift; sourceTree = "<group>"; };
-		FAE8AB000000000000000102 /* EntraMFAPollingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = entra/EntraMFAPollingTests.swift; sourceTree = "<group>"; };
-		FAE8AB000000000000000103 /* EEIDMFAPollingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = eeid/EEIDMFAPollingTests.swift; sourceTree = "<group>"; };
+		FAE8AB000000000000000102 /* EntraMFAPollingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/entra/EntraMFAPollingTests.swift; sourceTree = "<group>"; };
+		FAE8AB000000000000000103 /* EEIDMFAPollingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/eeid/EEIDMFAPollingTests.swift; sourceTree = "<group>"; };
+		FAE8AB000000000000000104 /* MFAPollingIntegrationEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = integration/common/MFAPollingIntegrationEnvironment.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000104 /* EntraMFAFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntraMFAFixture.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000105 /* EEIDMFAFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EEIDMFAFixture.swift; sourceTree = "<group>"; };
 		FAE9AB000000000000000106 /* EntraMFAPushTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntraMFAPushTests.swift; sourceTree = "<group>"; };
@@ -3709,6 +3711,7 @@
 			isa = PBXGroup;
 			children = (
 				FAE8AB000000000000000101 /* MFAPollingScenario.swift */,
+				FAE8AB000000000000000104 /* MFAPollingIntegrationEnvironment.swift */,
 				FAE8AB000000000000000102 /* EntraMFAPollingTests.swift */,
 				FAE8AB000000000000000103 /* EEIDMFAPollingTests.swift */,
 			);
@@ -7938,6 +7941,7 @@
 				FAE8AB000000000000000001 /* MFAPollingScenario.swift in Sources */,
 				FAE8AB000000000000000002 /* EntraMFAPollingTests.swift in Sources */,
 				FAE8AB000000000000000003 /* EEIDMFAPollingTests.swift in Sources */,
+				FAE8AB000000000000000004 /* MFAPollingIntegrationEnvironment.swift in Sources */,
 				FAE9AB000000000000000004 /* EntraMFAFixture.swift in Sources */,
 				FAE9AB000000000000000005 /* EEIDMFAFixture.swift in Sources */,
 				FAE9AB000000000000000006 /* EntraMFAPushTests.swift in Sources */,
