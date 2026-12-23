@@ -96,7 +96,7 @@ enum MFAAccountLifecycleScenario {
         try await runMFAStep("5. Enter the number displayed during sign-in and approve") {
             let number = try await environment.numberDisplayed(for: push)
             return try await restored.respond(authSession: session, action: .approve(number: number))
-        } verify: { decision in
+        } verify: { (decision: MSALNativeAuthMFADecision) in
             XCTAssertEqual(decision, .approved)
         }
 
@@ -154,7 +154,7 @@ enum MFAAccountLifecycleScenario {
         try await runMFAStep("12. Enter the new matching number and confirm the approval succeeds") {
             let nextNumber = try await environment.numberDisplayed(for: nextPush)
             return try await restarted.respond(authSession: nextSession, action: .approve(number: nextNumber))
-        } verify: { nextDecision in
+        } verify: { (nextDecision: MSALNativeAuthMFADecision) in
             XCTAssertEqual(nextDecision, .approved)
         }
     }
