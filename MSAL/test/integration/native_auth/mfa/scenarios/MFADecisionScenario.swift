@@ -42,49 +42,66 @@ protocol MFADecisionEnvironment: MFATestEnvironment {
 struct MFADecisionScenario {
     let environment: any MFADecisionEnvironment
 
+    @MainActor
     func rejectThenApproveFreshChallenge() async throws {
         // Given one enrolled account, use the same manager for both sign-ins.
         let manager = environment.manager
 
-        // 1. Open the first push. Expect one challenge that requires number matching.
         let signIn = try await environment.startSignIn()
-        let firstSessions = try await manager.handlePushNotification(payload: signIn.push.payload)
-        let first = try assertMatchingSession(firstSessions, push: signIn.push)
+        let first = try await runMFAStep("1. Open the first push. Expect one challenge that requires number matching") {
+            try await manager.handlePushNotification(payload: signIn.push.payload)
+        } verify: { firstSessions in
+            try assertMatchingSession(firstSessions, push: signIn.push)
+        }
 
-        // 2. Submit a different number. The server rejects it and the first session ends.
         XCTAssertNotEqual(signIn.incorrectNumber, signIn.displayedNumber)
-        let denial = try await manager.respond(authSession: first, action: .approve(number: signIn.incorrectNumber))
-        XCTAssertEqual(denial, .denied)
-        let firstStillActive = await manager.isActiveSession(first)
-        XCTAssertFalse(firstStillActive)
-        try environment.verifyRejectedNumber()
+        try await runMFAStep("2. Submit a different number. The server rejects it and the first session ends") {
+            let denial = try await manager.respond(authSession: first, action: .approve(number: signIn.incorrectNumber))
+            let firstStillActive = await manager.isActiveSession(first)
+            return (denial, firstStillActive)
+        } verify: { result in
+            let (denial, firstStillActive) = result
+            XCTAssertEqual(denial, .denied)
+            XCTAssertFalse(firstStillActive)
+            try environment.verifyRejectedNumber()
+        }
 
-        // 3. Start another sign-in and open its push. Expect a new challenge for the same enrollment.
         let freshSignIn = try await environment.startSignIn()
-        let freshSessions = try await manager.handlePushNotification(payload: freshSignIn.push.payload)
-        let second = try assertMatchingSession(freshSessions, push: freshSignIn.push)
-        XCTAssertNotEqual(second.guid, first.guid)
-        XCTAssertEqual(second.registrationId, first.registrationId)
+        let second = try await runMFAStep("3. Start another sign-in and open its push. Expect a new challenge for the same enrollment") {
+            try await manager.handlePushNotification(payload: freshSignIn.push.payload)
+        } verify: { freshSessions in
+            let second = try assertMatchingSession(freshSessions, push: freshSignIn.push)
+            XCTAssertNotEqual(second.guid, first.guid)
+            XCTAssertEqual(second.registrationId, first.registrationId)
+            return second
+        }
 
-        // 4. Submit the number displayed for the new sign-in. The server accepts it.
-        let approval = try await manager.respond(authSession: second, action: .approve(number: freshSignIn.displayedNumber))
-        XCTAssertEqual(approval, .approved)
-        try environment.verifyFreshApproval()
+        try await runMFAStep("4. Submit the number displayed for the new sign-in. The server accepts it") {
+            try await manager.respond(authSession: second, action: .approve(number: freshSignIn.displayedNumber))
+        } verify: { approval in
+            XCTAssertEqual(approval, .approved)
+            try environment.verifyFreshApproval()
+        }
     }
 
+    @MainActor
     func denyWithoutPin() async throws {
         // Given an enrolled account, start a sign-in that requires number matching.
         let manager = environment.manager
         let signIn = try await environment.startSignIn()
 
-        // 1. Open the push. Expect one challenge for the enrolled account.
-        let sessions = try await manager.handlePushNotification(payload: signIn.push.payload)
-        let session = try assertMatchingSession(sessions, push: signIn.push)
+        let session = try await runMFAStep("1. Open the push. Expect one challenge for the enrolled account") {
+            try await manager.handlePushNotification(payload: signIn.push.payload)
+        } verify: { sessions in
+            try assertMatchingSession(sessions, push: signIn.push)
+        }
 
-        // 2. Tap Deny without entering a number. The server acknowledges the denial.
-        let decision = try await manager.respond(authSession: session, action: .deny)
-        XCTAssertEqual(decision, .denied)
-        try environment.verifyExplicitDenial()
+        try await runMFAStep("2. Tap Deny without entering a number. The server acknowledges the denial") {
+            try await manager.respond(authSession: session, action: .deny)
+        } verify: { decision in
+            XCTAssertEqual(decision, .denied)
+            try environment.verifyExplicitDenial()
+        }
     }
 
     private func assertMatchingSession(
