@@ -25,150 +25,77 @@
 import XCTest
 @_spi(MFA) @testable import MSAL
 
-struct MFADecisionScenario {
-    private let fixture: any MFAIntegrationFixture
-    private let context: MFAIntegrationContext
-    private let manager: MSALNativeAuthMFAManager
+struct MFANumberMatchingSignIn: Sendable {
+    let push: MFATestPush
+    let displayedNumber: String
+    let incorrectNumber: String
+}
 
-    init(_ fixture: any MFAIntegrationFixture, keychain: MFAIntegrationKeychain) throws {
-        self.fixture = fixture
-        let context = try fixture.makeContext(keychain: keychain)
-        self.context = context
-        manager = context.makeManager()
-    }
+protocol MFADecisionEnvironment: MFATestEnvironment {
+    func startSignIn() async throws -> MFANumberMatchingSignIn
+    func verifyChallenge(_ push: MFATestPush) throws
+    func verifyRejectedNumber() throws
+    func verifyFreshApproval() throws
+    func verifyExplicitDenial() throws
+}
+
+struct MFADecisionScenario {
+    let environment: any MFADecisionEnvironment
 
     func rejectThenApproveFreshChallenge() async throws {
-        // Given one account enrolled in the isolated Keychain, use the same manager for both sign-ins.
-        let freshGuid = "22222222-3333-4444-5555-666666666666"
-        let incorrectNumber = "22"
-        let correctNumber = "11"
+        // Given one enrolled account, use the same manager for both sign-ins.
+        let manager = environment.manager
 
-        // 1. Open the first push. The server returns a challenge that requires number matching.
-        serverReturnsMatchingChallenge(guid: fixture.guid)
-        let firstSessions = try await manager.handlePushNotification(payload: fixture.push(guid: fixture.guid))
-        let first = try assertMatchingSession(firstSessions, guid: fixture.guid)
-        assertRequests([.authentication])
+        // 1. Open the first push. Expect one challenge that requires number matching.
+        let signIn = try await environment.startSignIn()
+        let firstSessions = try await manager.handlePushNotification(payload: signIn.push.payload)
+        let first = try assertMatchingSession(firstSessions, push: signIn.push)
 
-        // 2. Submit the wrong number. The server rejects it (7). The app must not send a separate denial.
-        serverRejectsNumber()
-        let denial = try await manager.respond(authSession: first, action: .approve(number: incorrectNumber))
+        // 2. Submit a different number. The server rejects it and the first session ends.
+        XCTAssertNotEqual(signIn.incorrectNumber, signIn.displayedNumber)
+        let denial = try await manager.respond(authSession: first, action: .approve(number: signIn.incorrectNumber))
         XCTAssertEqual(denial, .denied)
         let firstStillActive = await manager.isActiveSession(first)
         XCTAssertFalse(firstStillActive)
-        assertRequests([.authentication, .pinValidation])
-        try assertPinRequest(guid: fixture.guid, number: incorrectNumber)
+        try environment.verifyRejectedNumber()
 
-        // 3. Start another sign-in and open its push. The server returns a new challenge for the same enrollment.
-        serverReturnsMatchingChallenge(guid: freshGuid)
-        let freshSessions = try await manager.handlePushNotification(payload: fixture.push(guid: freshGuid))
-        let second = try assertMatchingSession(freshSessions, guid: freshGuid)
-        assertRequests([.authentication, .pinValidation, .authentication])
+        // 3. Start another sign-in and open its push. Expect a new challenge for the same enrollment.
+        let freshSignIn = try await environment.startSignIn()
+        let freshSessions = try await manager.handlePushNotification(payload: freshSignIn.push.payload)
+        let second = try assertMatchingSession(freshSessions, push: freshSignIn.push)
+        XCTAssertNotEqual(second.guid, first.guid)
+        XCTAssertEqual(second.registrationId, first.registrationId)
 
-        // 4. Submit the correct number. The server accepts it (6). No further request is needed.
-        serverAcceptsNumber()
-        let approval = try await manager.respond(authSession: second, action: .approve(number: correctNumber))
+        // 4. Submit the number displayed for the new sign-in. The server accepts it.
+        let approval = try await manager.respond(authSession: second, action: .approve(number: freshSignIn.displayedNumber))
         XCTAssertEqual(approval, .approved)
-        assertRequests([.authentication, .pinValidation, .authentication, .pinValidation])
-        try assertPinRequest(guid: freshGuid, number: correctNumber)
+        try environment.verifyFreshApproval()
     }
 
     func denyWithoutPin() async throws {
-        // Given one account enrolled in the isolated Keychain and a pending sign-in for that account.
+        // Given an enrolled account, start a sign-in that requires number matching.
+        let manager = environment.manager
+        let signIn = try await environment.startSignIn()
 
-        // 1. Open the push. The server returns a challenge that requires number matching.
-        serverReturnsMatchingChallenge(guid: fixture.guid)
-        let sessions = try await manager.handlePushNotification(payload: fixture.push(guid: fixture.guid))
-        let session = try assertMatchingSession(sessions, guid: fixture.guid)
-        assertRequests([.authentication])
+        // 1. Open the push. Expect one challenge for the enrolled account.
+        let sessions = try await manager.handlePushNotification(payload: signIn.push.payload)
+        let session = try assertMatchingSession(sessions, push: signIn.push)
 
-        // 2. Tap Deny without entering a number. The server acknowledges (1) the denial (2) without a PIN check.
-        serverAcknowledgesDenial()
+        // 2. Tap Deny without entering a number. The server acknowledges the denial.
         let decision = try await manager.respond(authSession: session, action: .deny)
         XCTAssertEqual(decision, .denied)
-        assertRequests([.authentication, .authenticationResult])
-        try assertDenialWithoutPin(guid: fixture.guid)
-    }
-
-    private func serverReturnsMatchingChallenge(guid: String) {
-        context.http.state.withValue {
-            $0.respondToRequest = { [fixture] request in
-                try fixture.challengeResponse(for: request, guid: guid)
-            }
-        }
-    }
-
-    private func serverRejectsNumber() {
-        context.http.state.withValue {
-            $0.respondToRequest = { [fixture] request in
-                let rejected = "<validationResult>7</validationResult>"
-                return try fixture.phoneAppResponse(for: request, operation: .pinValidation, fields: rejected)
-            }
-        }
-    }
-
-    private func serverAcceptsNumber() {
-        context.http.state.withValue {
-            $0.respondToRequest = { [fixture] request in
-                try fixture.approvalResponse(for: request)
-            }
-        }
-    }
-
-    private func serverAcknowledgesDenial() {
-        context.http.state.withValue {
-            $0.respondToRequest = { [fixture] request in
-                let acknowledgement = "<authenticationResultResult>1</authenticationResultResult>"
-                return try fixture.phoneAppResponse(for: request, operation: .authenticationResult, fields: acknowledgement)
-            }
-        }
-    }
-
-    private func assertRequests(_ expected: [MSALNativeAuthSASPhoneAppOperation], file: StaticString = #filePath, line: UInt = #line) {
-        let requests = context.http.state.snapshot.requests
-        XCTAssertEqual(requests.count, expected.count, file: file, line: line)
-        let actions = requests.map { $0.value(forHTTPHeaderField: MSALNativeAuthSASPhoneAppRequest.phoneAppActionHeader) }
-        XCTAssertEqual(actions, expected.map { $0.rawValue }, file: file, line: line)
+        try environment.verifyExplicitDenial()
     }
 
     private func assertMatchingSession(
-        _ sessions: [MSALNativeAuthMFAAuthSession], guid: String
+        _ sessions: [MSALNativeAuthMFAAuthSession], push: MFATestPush
     ) throws -> MSALNativeAuthMFAAuthSession {
         XCTAssertEqual(sessions.count, 1)
         let session = try XCTUnwrap(sessions.first)
-        XCTAssertEqual(session.guid, guid)
-        XCTAssertEqual(session.registrationId, fixture.account.phoneAppDetailId)
+        XCTAssertEqual(session.guid, push.guid)
+        XCTAssertEqual(session.registrationId, push.registrationId)
         XCTAssertTrue(session.requiresNumberMatching)
-        _ = try lastOperation(expected: .authentication, guid: guid)
+        try environment.verifyChallenge(push)
         return session
-    }
-
-    private func assertPinRequest(guid: String, number: String) throws {
-        let validation = try lastOperation(expected: .pinValidation, guid: guid)
-        XCTAssertEqual(try validation.value("authenticate"), fixture.expectedAuthenticate)
-        XCTAssertEqual(try validation.value("selectedEntropyNumber"), number)
-        XCTAssertNil(try validation.optionalValue("authenticationResult"))
-    }
-
-    private func assertDenialWithoutPin(guid: String) throws {
-        let result = try lastOperation(expected: .authenticationResult, guid: guid)
-        XCTAssertEqual(try result.value("authenticationResult"), "2")
-        XCTAssertNil(try result.optionalValue("pin"))
-        XCTAssertNil(try result.optionalValue("selectedEntropyNumber"))
-        XCTAssertNil(try result.optionalValue("authenticate"))
-    }
-
-    private func lastOperation(expected: MSALNativeAuthSASPhoneAppOperation, guid: String) throws -> MSALNativeAuthMFAXMLElement {
-        let request = try XCTUnwrap(context.http.state.snapshot.requests.last)
-        XCTAssertEqual(request.url, fixture.account.endpoint)
-        XCTAssertEqual(request.httpMethod, "POST")
-        XCTAssertEqual(request.value(forHTTPHeaderField: MSALNativeAuthSASPhoneAppRequest.phoneAppActionHeader), expected.rawValue)
-        let xml = try MSALNativeAuthMFAXMLParser.parse(XCTUnwrap(request.httpBody))
-        let envelope = try xml.child("request")
-        XCTAssertEqual(envelope.children.count, 1)
-        let operation = try envelope.child(expected.xmlTags.request)
-        let phoneAppContext = try operation.child("phoneAppContext")
-        XCTAssertEqual(try phoneAppContext.value("guid"), guid)
-        XCTAssertEqual(try phoneAppContext.value("deviceToken"), fixture.token)
-        return operation
     }
 }
