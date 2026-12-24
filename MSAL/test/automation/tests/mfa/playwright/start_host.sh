@@ -13,13 +13,14 @@ if [ ! -f "$HOME/aadtests/conf.json" ]; then
     exit 0
 fi
 
-for python in "$HOME/.venvs/msal-mfa/bin/python" \
-              /Library/Frameworks/Python.framework/Versions/3.11/bin/python3 \
+for python in /Library/Frameworks/Python.framework/Versions/3.11/bin/python3 \
+              /opt/homebrew/bin/python3 /usr/local/bin/python3 \
+              "$HOME/.venvs/msal-mfa/bin/python" \
               python3; do
-    if "$python" -I -c 'import playwright.sync_api' >/dev/null 2>&1; then
+    if "$python" -I -c 'import sys, venv, ensurepip; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
         echo "Preparing MFA browser host with $python"
-        exec "$python" -I "$(dirname "$0")/browser_host.py" --xcode
+        exec "$python" -I "$(dirname "$0")/host_launcher.py" --xcode
     fi
 done
 
-echo "warning: Chromium MFA tests need Playwright. See MSAL/test/automation/tests/mfa/README.md." >&2
+echo "warning: Chromium MFA tests require Python 3.9+ with venv and ensurepip. See MSAL/test/automation/tests/mfa/README.md." >&2

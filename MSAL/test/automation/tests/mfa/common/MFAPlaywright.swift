@@ -6,6 +6,7 @@
 
 import Darwin
 import Foundation
+import XCTest
 
 /// One simulator test owns one isolated browser context on the Mac.
 final class MFAPlaywright {
@@ -20,11 +21,14 @@ final class MFAPlaywright {
         case invalidPlaywrightAccountConfiguration
         case passwordSubmissionFailed
         case browserFailed
+        case setupFailed(String)
     }
 
     struct Response: Decodable {
         enum State: String, Decodable {
+            case creatingEnvironment, installingPlaywright, installingChromium, launchingChromium
             case ready, activation, challenge, confirmed, invalidConfiguration, passwordSubmissionFailed, failed
+            case invalidPlaywrightPin, environmentCreationFailed, playwrightInstallFailed, chromiumInstallFailed, browserHostStartupFailed
         }
         let state: State
         let url: String?
@@ -41,8 +45,11 @@ final class MFAPlaywright {
     }
 
     private static let maximumResponseBytes = 16 * 1024
+    private static let newline: UInt8 = 0x0A
+    private static let setupTimeoutSeconds = 600
     private static let timeoutSeconds = 330
     private var descriptor: Int32
+    private var pendingData = Data()
 
     init(directory: URL) throws {
         let path = directory.appendingPathComponent(".mfa-playwright/browser.sock").path.utf8CString
@@ -56,7 +63,7 @@ final class MFAPlaywright {
         descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw Failure.socketCreationFailed(errno: errno) }
         do {
-            var timeout = timeval(tv_sec: Self.timeoutSeconds, tv_usec: 0)
+            var timeout = timeval(tv_sec: Self.setupTimeoutSeconds, tv_usec: 0)
             var enabled: Int32 = 1
             let connected = withUnsafePointer(to: &address) { pointer in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -74,7 +81,26 @@ final class MFAPlaywright {
                   setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0 else {
                 throw Failure.socketConfigurationFailed(errno: errno)
             }
-            guard try request("ready").state == .ready else { throw Failure.invalidResponse }
+            var response = try XCTContext.runActivity(named: "Check Playwright setup on the Mac") { _ in
+                try self.request("ready")
+            }
+            while response.state != .ready {
+                let activity: String
+                switch response.state {
+                case .creatingEnvironment: activity = "Creating the Python environment for Playwright"
+                case .installingPlaywright: activity = "Installing Playwright on the Mac"
+                case .installingChromium: activity = "Downloading and installing Chromium on the Mac"
+                case .launchingChromium: activity = "Launching Chromium on the Mac"
+                default: throw Failure.invalidResponse
+                }
+                response = try XCTContext.runActivity(named: activity) { _ in
+                    try self.receiveResponse()
+                }
+            }
+            timeout.tv_sec = Self.timeoutSeconds
+            guard setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0 else {
+                throw Failure.socketConfigurationFailed(errno: errno)
+            }
         } catch {
             close()
             throw error
@@ -114,22 +140,37 @@ final class MFAPlaywright {
         let message = Data((command + "\n").utf8)
         let written = message.withUnsafeBytes { Darwin.send(descriptor, $0.baseAddress, $0.count, 0) }
         guard written == message.count else { throw Failure.connectionLost }
+        return try receiveResponse()
+    }
 
-        var data = Data()
+    private func receiveResponse() throws -> Response {
         var buffer = [UInt8](repeating: 0, count: Self.maximumResponseBytes)
-        while data.count < Self.maximumResponseBytes {
-            let count = buffer.withUnsafeMutableBytes { Darwin.recv(descriptor, $0.baseAddress, $0.count, 0) }
+        while !pendingData.contains(Self.newline) {
+            let remaining = Self.maximumResponseBytes - pendingData.count
+            guard remaining > 0 else { throw Failure.invalidResponse }
+            let count = buffer.withUnsafeMutableBytes { Darwin.recv(descriptor, $0.baseAddress, remaining, 0) }
             guard count > 0 else { throw Failure.connectionLost }
-            data.append(contentsOf: buffer.prefix(count))
-            guard data.count <= Self.maximumResponseBytes else { throw Failure.invalidResponse }
-            if data.last == 0x0A {
-                let response = try JSONDecoder().decode(Response.self, from: data)
-                if response.state == .invalidConfiguration { throw Failure.invalidPlaywrightAccountConfiguration }
-                if response.state == .passwordSubmissionFailed { throw Failure.passwordSubmissionFailed }
-                guard response.state != .failed else { throw Failure.browserFailed }
-                return response
-            }
+            pendingData.append(contentsOf: buffer.prefix(count))
         }
-        throw Failure.invalidResponse
+        let line = pendingData.prefix { $0 != Self.newline }
+        pendingData.removeFirst(line.count + 1)
+        let response = try JSONDecoder().decode(Response.self, from: line)
+        switch response.state {
+        case .invalidPlaywrightPin:
+            throw Failure.setupFailed("Check the playwright==X.Y.Z pin in requirements.txt.")
+        case .environmentCreationFailed:
+            throw Failure.setupFailed("Check Python venv, ensurepip and write access to ~/.venvs/msal-mfa-xcode.")
+        case .playwrightInstallFailed:
+            throw Failure.setupFailed("Playwright installation failed. Check pip registry access and Python compatibility.")
+        case .chromiumInstallFailed:
+            throw Failure.setupFailed("Chromium download failed. Check network access and available disk space.")
+        case .browserHostStartupFailed:
+            throw Failure.setupFailed("Check the Prepare MFA browser host build log and Python environment.")
+        case .invalidConfiguration: throw Failure.invalidPlaywrightAccountConfiguration
+        case .passwordSubmissionFailed: throw Failure.passwordSubmissionFailed
+        case .failed: throw Failure.browserFailed
+        case .creatingEnvironment, .installingPlaywright, .installingChromium, .launchingChromium,
+             .ready, .activation, .challenge, .confirmed: return response
+        }
     }
 }

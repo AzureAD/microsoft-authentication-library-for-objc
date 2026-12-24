@@ -5,24 +5,27 @@ Registration resets the existing Authenticator method and deletion removes it.
 Set `native_auth.eeid_mfa_username` and `native_auth.eeid_mfa_password` in
 `~/aadtests/conf.json` on the Mac. Keep that file private and outside the checkout.
 
-## One-time setup (Chromium tests only)
+## Automatic setup (Chromium tests only)
 
-From the repository root, with Python 3.11:
+Run the tests directly in Xcode. The Mac needs Python 3.9 or newer with `venv`
+and `ensurepip` (Python 3.11 recommended). No manual Playwright installation,
+terminal session, or environment activation is required.
 
-```sh
-cd MSAL/test/automation/tests/mfa/playwright
-python3 -m venv "$HOME/.venvs/msal-mfa"
-source "$HOME/.venvs/msal-mfa/bin/activate"
-python -m pip install -r requirements.txt
-python -m playwright install chromium
-```
+The `MSALMfaE2ETests` simulator build phase and the scheme's Test pre-action
+start or reuse a Python listener. Neither hook installs packages. Only a
+Chromium test's startup request triggers setup:
 
-Run tests directly in Xcode. The `MSALMfaE2ETests` simulator build phase and
-the scheme's Test pre-action start or reuse the same Mac helper. The launcher
-waits for the listener to confirm readiness. It looks for Playwright in the virtual environment above,
-then the Python.org 3.11 installation, then Xcode's `python3` search path.
-No terminal or environment activation is needed after setup. Stop any old
-manually started host with Ctrl+C once before switching to automatic startup.
+1. Reuse Playwright from the launcher's Python or `~/.venvs/msal-mfa` if it
+   imports successfully and matches the exact pin in `playwright/requirements.txt`.
+2. Otherwise, reuse or create `~/.venvs/msal-mfa-xcode/<major.minor>` and install
+   the pin there only if needed. Existing external environments are never modified.
+3. Download Chromium if Playwright's matching executable is not cached.
+
+The Xcode test log shows each setup step as it starts: checking Playwright,
+creating the Python environment, installing Playwright, downloading Chromium,
+and launching the browser. Cached steps are skipped. Only missing packages or
+browser downloads need network access. If setup fails, correct the issue
+reported in Xcode and rerun the test. Safari and model tests do not trigger downloads.
 
 If the host is unavailable, run **Product > Test** with the `MSALMfaSdkSample`
 scheme and check **Prepare MFA browser host** in the UI test target's build log
@@ -52,6 +55,13 @@ sample app. Browser selection is fixed by the test name, with no fallback.
 Run `testMFADeletion` last. The sample uses embedded Safari for deletion in both
 flows. If the simulator is empty, the test first enrolls using standalone Safari.
 
-For offline browser checks, run `python -m unittest test_browser_host` from the
-same directory with the virtual environment active. These use local HTML fixtures
-and intercept browser requests; they do not require an account or the simulator.
+For offline browser checks, use the Python interpreter with Playwright installed.
+For example, with the managed Python 3.11 environment, run the following from
+this README's directory. The checks use
+local HTML fixtures and intercept browser requests; they do not require an
+account or the simulator.
+
+```sh
+cd playwright
+"$HOME/.venvs/msal-mfa-xcode/3.11/bin/python" -m unittest test_browser_host
+```
