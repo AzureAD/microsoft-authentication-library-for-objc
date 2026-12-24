@@ -15,7 +15,7 @@ struct MFASignInScreen {
     private static let usernameLabel = "Enter your email, phone, or Skype."
     private static let safariViewService = "com.apple.SafariViewService"
     private static let passwordPrompt = "Enter the password for "
-    private static let maskedPasswordPredicate = NSPredicate(format: "value MATCHES %@", "^\u{2022}+$")
+    private static let keyboardFocus = NSPredicate(format: "hasKeyboardFocus == YES")
     private static let submitKey = "\n"
     private static let approvalHeadings = ["Approve sign in request", "Approve sign-in request"]
     private static let enrollmentApprovalHeadings = approvalHeadings + ["Let's try it out"]
@@ -36,6 +36,12 @@ struct MFASignInScreen {
         NSPredicate(format: "label ==[c] %@", passwordPrompt + username)
     }
 
+    static func focusedDeletionPasswordPredicate(username: String) -> NSPredicate {
+        NSCompoundPredicate(andPredicateWithSubpredicates: [
+            deletionPasswordPredicate(username: username), keyboardFocus, NSPredicate(format: "enabled == YES")
+        ])
+    }
+
     func signInToDeletion(account: MFATestAccount, in sample: XCUIApplication, result: XCUIElement) throws {
         // SFSafariViewController may expose only a RemoteViewBridge in the sample's accessibility tree.
         let service = XCUIApplication(bundleIdentifier: Self.safariViewService)
@@ -54,15 +60,13 @@ struct MFASignInScreen {
                 if submittedPasswordField == nil && !sawApproval {
                     let password = browser.secureTextFields.matching(passwordPrompt).firstMatch
                     if password.exists && password.isHittable {
-                        // Safari can report focus during the page transition before it accepts keystrokes.
                         password.tap()
-                        password.typeText(account.password)
-                        let input = XCTNSPredicateExpectation(predicate: Self.maskedPasswordPredicate, object: password)
-                        guard XCTWaiter.wait(for: [input], timeout: MFAE2ETestCase.Timeout.page) == .completed else {
-                            throw SignInError.passwordEntryUnavailable
+                        let focused = browser.secureTextFields.matching(Self.focusedDeletionPasswordPredicate(username: account.username)).firstMatch
+                        guard focused.waitForExistence(timeout: MFAE2ETestCase.Timeout.page), focused.isHittable else {
+                            throw SignInError.passwordFocusUnavailable
                         }
-                        // The keyboard accessory bar can cover Sign in even when XCTest reports it as hittable.
-                        password.typeText(Self.submitKey)
+                        // Embedded Safari may hide the secure value. Verify progress from the next screen instead.
+                        focused.typeText(account.password + Self.submitKey)
                         submittedPasswordField = password
                         end = Date().addingTimeInterval(MFAE2ETestCase.Timeout.authentication)
                         break
@@ -113,7 +117,7 @@ struct MFASignInScreen {
                 enteredUsername = true
             } else if password.exists && password.isHittable && !enteredPassword {
                 try safari.verifyAddress(expectedHosts: expectedHosts)
-                let focused = app.secureTextFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
+                let focused = app.secureTextFields.matching(Self.keyboardFocus).firstMatch
                 if !focused.exists { password.tap() }
                 password.typeText(account.password + Self.submitKey)
                 enteredPassword = true
@@ -182,7 +186,7 @@ struct MFASignInScreen {
         guard field.exists && field.isHittable else {
             throw SignInError.formUnavailableAfterAddressCheck
         }
-        let focusedPassword = safari.app.secureTextFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
+        let focusedPassword = safari.app.secureTextFields.matching(Self.keyboardFocus).firstMatch
         if !preserveFocus || !focusedPassword.exists {
             field.tap()
         }
@@ -194,7 +198,7 @@ struct MFASignInScreen {
         case approvalPromptUnavailableAfterResend
         case entraAccountVerificationFailed
         case signInFieldUnavailable
-        case passwordEntryUnavailable
+        case passwordFocusUnavailable
         case passwordPageStillVisible
         case formUnavailableAfterAddressCheck
         case numberMatchingChallengeUnavailable

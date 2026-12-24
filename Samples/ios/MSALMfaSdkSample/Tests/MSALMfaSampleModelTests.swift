@@ -25,9 +25,6 @@
 //
 //------------------------------------------------------------------------------
 
-#if DEBUG && targetEnvironment(simulator)
-import CryptoKit
-#endif
 import XCTest
 import SwiftUI
 import UIKit
@@ -42,20 +39,16 @@ final class MSALMfaSampleModelTests: XCTestCase
 
     #if DEBUG && targetEnvironment(simulator)
     @MainActor
-    func testSimulatedLinkPreservesEncodingAndRejectsAnotherLaunchKey() throws
+    func testSimulatedLinkPreservesEncodingAndRejectsInvalidPayloads()
     {
-        let key = SymmetricKey(size: .bits256)
-        let otherKey = SymmetricKey(size: .bits256)
         let link = "https://login.microsoftonline.com/authenticatorApp/activateAccount?accountType=mfa&code=a%2Bb&url=https%3A%2F%2Fexample.invalid"
-        let sealed = try AES.GCM.seal(Data(link.utf8), using: key)
-        let payload = try XCTUnwrap(sealed.combined).base64EncodedString()
-        let encodedKey = key.withUnsafeBytes { Data($0).base64EncodedString() }
-        let wrongKey = otherKey.withUnsafeBytes { Data($0).base64EncodedString() }
 
-        let received = MSALMfaSampleAccountsView.simulatedLink(payload, key: encodedKey)
+        let received = MSALMfaSampleAccountsView.simulatedLink(Data(link.utf8))
 
         XCTAssertEqual(received?.absoluteString, link)
-        XCTAssertNil(MSALMfaSampleAccountsView.simulatedLink(payload, key: wrongKey))
+        XCTAssertNil(MSALMfaSampleAccountsView.simulatedLink(Data([0xff])))
+        XCTAssertNil(MSALMfaSampleAccountsView.simulatedLink(Data("phonefactor://activate_account".utf8)))
+        XCTAssertNil(MSALMfaSampleAccountsView.simulatedLink(Data((link + "\n").utf8)))
     }
     #endif
 

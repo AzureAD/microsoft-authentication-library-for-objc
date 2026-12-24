@@ -56,11 +56,12 @@ run `MFAAutomationHelperTests/testQRRegistrationPreservesTheOriginalLinkAndRejec
 
 For HTTPS QR codes, the test **simulates Universal Link delivery**, not iOS domain
 association. The simulator's App ID prefix differs from the one on the login site.
-The test replaces the simulator's general clipboard with an encrypted, local-only
-payload and passes a per-launch key to the Debug simulator sample. It taps the
-system Paste button after account restoration. The sample decrypts the original
-HTTPS URL and passes it to the same handler used by `.onOpenURL`. The test clears
-its clipboard entry unless replaced; it also expires after 30 seconds. Legacy
+The test opens a one-use TCP listener on IPv4 loopback and passes only its
+temporary port and a random nonce to the Debug simulator sample. After account
+restoration, the sample sends the nonce. The runner checks it before returning
+the original HTTPS URL and closing the connection. The sample uses the same
+handler as `.onOpenURL`, without a Paste button, clipboard access, or persistent
+storage for the link. Legacy
 `phonefactor://activate_account` links still go through iOS scheme routing.
 
 Both paths confirm **Add account** and check real registration, number matching,

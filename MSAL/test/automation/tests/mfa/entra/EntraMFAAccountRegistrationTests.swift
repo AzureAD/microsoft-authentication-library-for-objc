@@ -4,9 +4,8 @@
 // This code is licensed under the MIT License.
 // See the LICENSE file in the project root for more information.
 
-import CryptoKit
+import Network
 import UIKit
-import UniformTypeIdentifiers
 import XCTest
 
 final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
@@ -35,8 +34,6 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     private static let manualHeading = "Enter the following into Microsoft Authenticator"
     private static let maximumMethodRowLength = 200
     private static let pollingInterval: TimeInterval = 0.5
-    private static let linkKeyEnvironment = "MSAL_MFA_TEST_PASTE_KEY"
-    private static let pasteLink = "mfa.pasteRegistrationLink"
     private static let registrationAlert = "Add account from QR code?"
     private enum RegistrationFlow {
         case safari
@@ -207,33 +204,24 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
         let confirmation = sample.alerts[Self.registrationAlert].buttons["Add account"]
         if link.scheme?.lowercased() == "https" {
             try XCTContext.runActivity(named: "Simulate Universal Link delivery to the sample (no iOS association check)") { _ in
-                // Only ciphertext goes on the cross-app clipboard.
-                let key = SymmetricKey(size: .bits256)
-                let sealed = try AES.GCM.seal(Data(link.absoluteString.utf8), using: key)
-                let payload = try XCTUnwrap(sealed.combined).base64EncodedString()
+                #if DEBUG && targetEnvironment(simulator)
+                let handoff = try MFARegistrationLinkHandoff(link: link)
+                defer { handoff.stop() }
                 let originalEnvironment = sample.launchEnvironment
                 defer { sample.launchEnvironment = originalEnvironment }
-                sample.launchEnvironment[Self.linkKeyEnvironment] = key.withUnsafeBytes { Data($0).base64EncodedString() }
-                let board = UIPasteboard.general
-                board.setItems([[UTType.utf8PlainText.identifier: payload]],
-                               options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(Timeout.authentication)])
-                let changeCount = board.changeCount
-                defer {
-                    if board.changeCount == changeCount { board.items = [] }
-                }
+                let port = try handoff.start()
+                sample.launchEnvironment["MSAL_MFA_TEST_LINK_PORT"] = String(port.rawValue)
+                sample.launchEnvironment["MSAL_MFA_TEST_LINK_NONCE"] = handoff.nonce
                 sample.launch()
-                let paste = sample.descendants(matching: .any)[Self.pasteLink]
-                guard paste.waitForExistence(timeout: Timeout.application),
-                      paste.wait(for: \.isEnabled, toEqual: true, timeout: Timeout.page) else {
-                    throw RegistrationError.controlUnavailable("The Debug simulator Paste control is missing or disabled.")
-                }
-                try tap(paste, in: sample, message: "Cannot tap the registration Paste control.")
-                guard paste.waitForNonExistence(timeout: Timeout.page) else {
-                    throw RegistrationError.controlUnavailable("The sample could not read the test clipboard payload.")
+                guard XCTWaiter.wait(for: [handoff.sent], timeout: Timeout.application) == .completed else {
+                    throw RegistrationError.controlUnavailable("The sample did not complete the loopback QR handoff.")
                 }
                 guard confirmation.waitForExistence(timeout: Timeout.page) else {
-                    throw RegistrationError.controlUnavailable("The sample received the QR link but did not present Add account.")
+                    throw RegistrationError.controlUnavailable("The QR link was sent but the sample did not present Add account.")
                 }
+                #else
+                throw XCTSkip("Simulated Universal Links require a Debug simulator build.")
+                #endif
             }
         } else {
             try XCTContext.runActivity(named: "Open the custom QR scheme through iOS") { _ in
@@ -448,4 +436,60 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
         XCTAssertTrue(account.exists || row.label.caseInsensitiveCompare(username) == .orderedSame,
                       "The registered account does not match the configured test account.")
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    final class MFARegistrationLinkHandoff {
+        enum Failure: Error { case listenerUnavailable }
+
+        let nonce = UUID().uuidString
+        let sent = XCTestExpectation(description: "Sent the QR link to the sample")
+        private let listener: NWListener
+        private let queue = DispatchQueue(label: "com.microsoft.msal.tests.registrationLink")
+        private var peer: NWConnection?
+
+        init(link: URL) throws {
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+            listener = try NWListener(using: parameters)
+            listener.newConnectionLimit = 1
+            listener.newConnectionHandler = { [weak self] connection in
+                guard let self else { connection.cancel(); return }
+                listener.cancel()
+                peer = connection
+                connection.start(queue: queue)
+                let expected = Data(nonce.utf8)
+                connection.receive(minimumIncompleteLength: expected.count, maximumLength: expected.count) { [weak self] data, _, _, error in
+                    guard error == nil, data == expected else { connection.cancel(); return }
+                    connection.send(content: Data(link.absoluteString.utf8), contentContext: .finalMessage,
+                                    completion: .contentProcessed { [weak self] error in
+                        if error == nil { self?.sent.fulfill() }
+                        connection.cancel()
+                    })
+                }
+            }
+        }
+
+        func start() throws -> NWEndpoint.Port {
+            let ready = XCTestExpectation(description: "Bound the QR listener to loopback")
+            listener.stateUpdateHandler = { state in
+                if case .ready = state { ready.fulfill() }
+            }
+            listener.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + MFAE2ETestCase.Timeout.authentication) { [weak self] in
+                self?.listener.cancel()
+                self?.peer?.cancel()
+            }
+            guard XCTWaiter.wait(for: [ready], timeout: MFAE2ETestCase.Timeout.application) == .completed,
+                  let port = listener.port else { throw Failure.listenerUnavailable }
+            return port
+        }
+
+        func stop() {
+            queue.sync {
+                listener.cancel()
+                peer?.cancel()
+            }
+        }
+    }
+    #endif
 }

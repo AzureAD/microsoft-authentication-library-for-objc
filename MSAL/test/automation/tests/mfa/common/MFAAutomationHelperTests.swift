@@ -5,9 +5,34 @@
 // See the LICENSE file in the project root for more information.
 
 import CoreImage
+#if DEBUG && targetEnvironment(simulator)
+import Network
+#endif
 import XCTest
 
 final class MFAAutomationHelperTests: XCTestCase {
+    #if DEBUG && targetEnvironment(simulator)
+    func testQRHandoffClosesWithoutSendingLinkForWrongNonce() throws {
+        let link = try XCTUnwrap(URL(string: "https://example.invalid/fixture"))
+        let handoff = try EntraMFAAccountRegistrationTests.MFARegistrationLinkHandoff(link: link)
+        defer { handoff.stop() }
+        let port = try handoff.start()
+        let client = NWConnection(host: .ipv4(.loopback), port: port, using: .tcp)
+        defer { client.cancel() }
+        let closed = expectation(description: "Rejected connection returned no QR bytes")
+        client.start(queue: .global())
+        client.send(content: Data(UUID().uuidString.utf8), completion: .contentProcessed { error in
+            XCTAssertNil(error)
+        })
+        client.receive(minimumIncompleteLength: 1, maximumLength: 1) { data, _, complete, error in
+            XCTAssertTrue(complete || error != nil)
+            XCTAssertTrue(data?.isEmpty ?? true)
+            closed.fulfill()
+        }
+        wait(for: [closed], timeout: MFAE2ETestCase.Timeout.application)
+    }
+    #endif
+
     func testPlaywrightRequiresAnExplicitTwoDigitChallenge() throws {
         func response(_ state: MFAPlaywright.Response.State, _ number: String?) -> MFAPlaywright.Response {
             MFAPlaywright.Response(state: state, image: nil, url: nil, code: nil, number: number)
@@ -88,6 +113,16 @@ final class MFAAutomationHelperTests: XCTestCase {
         XCTAssertTrue(approval.evaluate(with: ["label": "Enter the number shown in the app to approve the sign-in request."]))
         XCTAssertTrue(approval.evaluate(with: ["label": "Approve sign in request"]))
         XCTAssertFalse(approval.evaluate(with: ["label": "Next"]))
+    }
+
+    @MainActor
+    func testDeletionRequiresFocusedEnabledAccountFieldWithoutReadingSecureValue() {
+        let prompt = MFASignInScreen.focusedDeletionPasswordPredicate(username: "test@example.com")
+        let label = "Enter the password for TEST@example.com"
+        XCTAssertTrue(prompt.evaluate(with: ["label": label, "hasKeyboardFocus": true, "enabled": true]))
+        XCTAssertFalse(prompt.evaluate(with: ["label": label, "hasKeyboardFocus": false, "enabled": true]))
+        XCTAssertFalse(prompt.evaluate(with: ["label": label, "hasKeyboardFocus": true, "enabled": false]))
+        XCTAssertFalse(prompt.evaluate(with: ["label": "Enter the password for other@example.com", "hasKeyboardFocus": true, "enabled": true]))
     }
 
     @MainActor

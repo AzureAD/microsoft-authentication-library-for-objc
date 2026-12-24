@@ -26,7 +26,7 @@
 //------------------------------------------------------------------------------
 
 #if DEBUG && targetEnvironment(simulator)
-import CryptoKit
+import Network
 #endif
 import SwiftUI
 import UIKit
@@ -53,7 +53,7 @@ struct MSALMfaSampleAccountsView: View
     @State private var pendingRegistration: URL?
     @State private var linkRegistrationFailed = false
     #if DEBUG && targetEnvironment(simulator)
-    @State private var testPasteKey = ProcessInfo.processInfo.environment["MSAL_MFA_TEST_PASTE_KEY"]
+    @State private var requestedTestLink = false
     #endif
     private let client: Binding<MSALMfaSampleAppDelegate.Client>?
     private let hasEEID: Bool
@@ -112,20 +112,6 @@ struct MSALMfaSampleAccountsView: View
                             .padding(.horizontal)
                     }
                 }
-                #if DEBUG && targetEnvironment(simulator)
-                if let testPasteKey
-                {
-                    PasteButton(payloadType: String.self) { values in
-                        guard values.count == 1, let payload = values.first,
-                              let url = Self.simulatedLink(payload, key: testPasteKey) else { return }
-                        self.testPasteKey = nil
-                        handleIncomingURL(url)
-                    }
-                    .tint(sampleBlue)
-                    .disabled(!model.hasRestoredRegistrations || !model.canDeleteRegistration)
-                    .accessibilityIdentifier("mfa.pasteRegistrationLink")
-                }
-                #endif
                 Toggle("Require App Lock for approvals", isOn: $model.requiresAppLock)
                     .padding()
                     .disabled(model.isRespondingToChallenge)
@@ -223,6 +209,19 @@ struct MSALMfaSampleAccountsView: View
             }
         }
         .onOpenURL(perform: handleIncomingURL)
+        #if DEBUG && targetEnvironment(simulator)
+        .task(id: model.hasRestoredRegistrations)
+        {
+            guard model.hasRestoredRegistrations, !requestedTestLink else { return }
+            let environment = ProcessInfo.processInfo.environment
+            guard let portString = environment["MSAL_MFA_TEST_LINK_PORT"],
+                  let rawPort = UInt16(portString), rawPort != 0, let port = NWEndpoint.Port(rawValue: rawPort),
+                  let nonce = environment["MSAL_MFA_TEST_LINK_NONCE"], UUID(uuidString: nonce) != nil else { return }
+            requestedTestLink = true
+            guard let url = await Self.receiveSimulatedLink(port: port, nonce: nonce), !Task.isCancelled else { return }
+            handleIncomingURL(url)
+        }
+        #endif
         .alert(
             "Add account from QR code?",
             isPresented: Binding(
@@ -244,13 +243,35 @@ struct MSALMfaSampleAccountsView: View
     }
 
     #if DEBUG && targetEnvironment(simulator)
-    static func simulatedLink(_ payload: String, key: String) -> URL?
+    private static func receiveSimulatedLink(port: NWEndpoint.Port, nonce: String) async -> URL?
     {
-        guard let keyData = Data(base64Encoded: key),
-              let combined = Data(base64Encoded: payload),
-              let box = try? AES.GCM.SealedBox(combined: combined),
-              let data = try? AES.GCM.open(box, using: SymmetricKey(data: keyData)),
-              let link = String(data: data, encoding: .utf8),
+        let connection = NWConnection(host: .ipv4(.loopback), port: port, using: .tcp)
+        let timeout: TimeInterval = 10
+        let maximumResponseBytes = 16 * 1024
+        connection.start(queue: .main)
+        defer { connection.cancel() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak connection] in connection?.cancel() }
+        let response: Data? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                connection.send(content: Data(nonce.utf8), completion: .contentProcessed { error in
+                    guard error == nil else { continuation.resume(returning: nil); return }
+                    // The runner ends the TCP stream after one URL. Never parse a partial read.
+                    connection.receive(minimumIncompleteLength: maximumResponseBytes, maximumLength: maximumResponseBytes) {
+                        data, _, complete, error in
+                        continuation.resume(returning: error == nil && complete ? data : nil)
+                    }
+                })
+            }
+        } onCancel: {
+            connection.cancel()
+        }
+        guard let response else { return nil }
+        return simulatedLink(response)
+    }
+
+    static func simulatedLink(_ response: Data) -> URL?
+    {
+        guard let link = String(data: response, encoding: .utf8),
               let url = URL(string: link, encodingInvalidCharacters: false),
               url.absoluteString == link, url.scheme?.lowercased() == "https" else { return nil }
         return url
