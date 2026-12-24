@@ -10,6 +10,11 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     private static let enrollmentTimeout: TimeInterval = 300
     private static let enrollmentHost = "mysignins.microsoft.com"
     private static let confirmation = "Authenticator Added"
+    private static let nextButton = "Next"
+    private static let backButton = "Back"
+    @MainActor private static let expiredSession = NSPredicate(
+        format: "label CONTAINS[c] %@", "The session has expired. Please choose \"Back\" and try again."
+    )
     private static let emptyState = "mfa.emptyState"
     private static let registrationRow = "mfa.registrationRow"
     private static let delete = "mfa.deleteRegistration"
@@ -36,6 +41,13 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
         XCTAssertEqual(Self.activationCode(from: "Code: 123456789"), "123456789")
         XCTAssertEqual(Self.activationCode(from: "123456"), "123456")
         XCTAssertNil(Self.activationCode(from: "Next"))
+    }
+
+    @MainActor
+    func testEnrollmentRetryRecognizesOnlyExpiredSession() {
+        XCTAssertTrue(Self.expiredSession.evaluate(with: ["label": "The session has expired. Please choose \"Back\" and try again."]))
+        XCTAssertFalse(Self.expiredSession.evaluate(with: ["label": "Something went wrong. Please try again."]))
+        XCTAssertFalse(Self.expiredSession.evaluate(with: ["label": "Let's try it out"]))
     }
 
     @MainActor
@@ -159,10 +171,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
                           "The sample did not display a confirmed registration.")
             verifyAccount(rows, username: account.username)
             try safari.resume()
-            let next = safari.app.buttons["Next"]
-            try tap(next, in: safari.app, message: "The enrollment page did not provide Next.")
-            try signIn.signInToEnrollment(account: account, expectedHosts: Self.securityInfoHosts)
-            try approveEnrollmentNumberIfPresent(in: safari.app, using: challenge)
+            try advanceEnrollment(in: safari, account: account, signIn: signIn, challenge: challenge)
         }
 
         try XCTContext.runActivity(named: "Verify real Entra confirmation and registration persistence") { _ in
@@ -186,7 +195,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
             "label BEGINSWITH[c] 'Choose a method' OR label BEGINSWITH[c] 'Select a method'")).firstMatch
         let method = app.buttons.matching(NSPredicate(format: "label ==[c] %@ OR label ==[c] %@",
                                                        "Microsoft Authenticator", "Authenticator app")).firstMatch
-        let next = app.buttons["Next"]
+        let next = app.buttons[Self.nextButton]
         let other = app.descendants(matching: .any).matching(NSPredicate(format:
             "label BEGINSWITH[c] %@ OR label BEGINSWITH[c] %@",
             "Set up a different authenticator app", "I want to use a different authenticator app")).firstMatch
@@ -312,12 +321,35 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     }
 
     @MainActor
-    private func approveEnrollmentNumberIfPresent(in safari: XCUIApplication, using challenge: MFAChallengeScreen) throws {
-        let heading = safari.descendants(matching: .any).matching(MFASignInScreen.enrollmentApprovalPredicate).firstMatch
-        let outcome = safari.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates:
-            [MFASignInScreen.enrollmentApprovalPredicate, NSPredicate(format: "label ==[c] %@", Self.confirmation)])).firstMatch
-        guard outcome.waitForExistence(timeout: Timeout.authentication), heading.exists else { return }
-        let number = safari.staticTexts.matching(NSPredicate(format: "label MATCHES %@", Self.numberPattern)).firstMatch
+    private func advanceEnrollment(in safari: MFASafariScreen, account: MFATestAccount,
+                                   signIn: MFASignInScreen, challenge: MFAChallengeScreen) throws {
+        let app = safari.app
+        let page = app.descendants(matching: .any)
+        let expired = page.matching(Self.expiredSession).firstMatch
+        let heading = page.matching(MFASignInScreen.enrollmentApprovalPredicate).firstMatch
+        let outcome = page.matching(NSCompoundPredicate(orPredicateWithSubpredicates: [
+            Self.expiredSession, MFASignInScreen.enrollmentApprovalPredicate, NSPredicate(format: "label ==[c] %@", Self.confirmation)
+        ])).firstMatch
+
+        @MainActor
+        func tapNextAndWait() throws {
+            try tap(app.buttons[Self.nextButton], in: app, message: "The enrollment page did not provide Next.")
+            try signIn.signInToEnrollment(account: account, expectedHosts: Self.securityInfoHosts)
+            _ = outcome.waitForExistence(timeout: Timeout.authentication)
+        }
+
+        if !expired.exists { try tapNextAndWait() }
+        if expired.exists {
+            try safari.verifyAddress(expectedHosts: Self.securityInfoHosts)
+            // Use the wizard's Back button, not Safari's history control.
+            let back = app.webViews.buttons[Self.backButton]
+            try tap(back, in: app, message: "The expired enrollment page did not provide Back.")
+            guard expired.waitForNonExistence(timeout: Timeout.page) else { throw RegistrationError.enrollmentSessionExpired }
+            try tapNextAndWait()
+            if expired.exists { throw RegistrationError.enrollmentSessionExpired }
+        }
+        guard heading.exists else { return }
+        let number = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", Self.numberPattern)).firstMatch
         guard number.waitForExistence(timeout: Timeout.page) else { throw RegistrationError.numberUnavailable }
         challenge.completeNumberMatching(number.label)
     }
@@ -338,6 +370,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
 
     private enum RegistrationError: Error {
         case activationUnavailable
+        case enrollmentSessionExpired
         case numberUnavailable
         case controlUnavailable(String)
     }
