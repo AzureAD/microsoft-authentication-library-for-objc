@@ -36,6 +36,8 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     @MainActor
     func testMFARegistration() throws {
         let account = try loadTestAccount()
+        let browser = try playwrightBrowser()
+        defer { browser?.close() }
         let sample = XCUIApplication()
         let safari = MFASafariScreen()
         let signIn = MFASignInScreen(safari: safari)
@@ -47,7 +49,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
             _ = try deleteIfPresent(account: account, in: sample, rows: rows, signIn: signIn)
         }
 
-        try registerMethod(account: account, in: sample, rows: rows, safari: safari, signIn: signIn, challenge: challenge)
+        try registerMethod(account: account, in: sample, rows: rows, safari: safari, signIn: signIn, challenge: challenge, browser: browser)
     }
 
     @MainActor
@@ -117,28 +119,43 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
 
     @MainActor
     private func registerMethod(account: MFATestAccount, in sample: XCUIApplication, rows: XCUIElementQuery,
-                                safari: MFASafariScreen, signIn: MFASignInScreen, challenge: MFAChallengeScreen) throws {
+                                safari: MFASafariScreen, signIn: MFASignInScreen, challenge: MFAChallengeScreen,
+                                browser: MFAPlaywright? = nil) throws {
         try XCTContext.runActivity(named: "Open real Entra security info and automate registration") { _ in
-            try safari.openPrivateTab()
-            addTeardownBlock { try await safari.closePrivateTab(expectedHosts: Self.securityInfoHosts) }
-            try safari.navigateInPrivateTab(to: XCTUnwrap(URL(string: Self.enrollmentAddress)))
-            try signIn.signInToEnrollment(account: account, expectedHosts: Self.securityInfoHosts)
-            let registration = try openRegistration(in: safari.app)
+            let registration: (url: String, code: String)
+            if let browser {
+                registration = try browser.startRegistration()
+            } else {
+                try safari.openPrivateTab()
+                addTeardownBlock { try await safari.closePrivateTab(expectedHosts: Self.securityInfoHosts) }
+                try safari.navigateInPrivateTab(to: XCTUnwrap(URL(string: Self.enrollmentAddress)))
+                try signIn.signInToEnrollment(account: account, expectedHosts: Self.securityInfoHosts)
+                registration = try openRegistration(in: safari.app)
+            }
             try enterRegistration(registration, in: sample)
             XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: Timeout.authentication),
                           "The sample did not display a confirmed registration.")
             verifyAccount(rows, username: account.username)
-            try safari.resume()
-            try advanceEnrollment(in: safari, account: account, signIn: signIn, challenge: challenge)
+            if let browser {
+                if let number = try browser.advanceRegistration() {
+                    challenge.completeNumberMatching(number)
+                    try browser.verifyApproval()
+                }
+            } else {
+                try safari.resume()
+                try advanceEnrollment(in: safari, account: account, signIn: signIn, challenge: challenge)
+            }
         }
 
         try XCTContext.runActivity(named: "Verify real Entra confirmation and registration persistence") { _ in
-            try safari.resume()
-            let confirmation = safari.app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label ==[c] %@", Self.confirmation)).firstMatch
-            XCTAssertTrue(confirmation.waitForExistence(timeout: Self.enrollmentTimeout),
-                          "Entra did not confirm registration.")
-            try safari.verifyAddress(expectedHosts: Self.securityInfoHosts)
+            if browser == nil {
+                try safari.resume()
+                let confirmation = safari.app.descendants(matching: .any)
+                    .matching(NSPredicate(format: "label ==[c] %@", Self.confirmation)).firstMatch
+                XCTAssertTrue(confirmation.waitForExistence(timeout: Self.enrollmentTimeout),
+                              "Entra did not confirm registration.")
+                try safari.verifyAddress(expectedHosts: Self.securityInfoHosts)
+            }
             sample.launch()
             XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: Timeout.application))
             verifyAccount(rows, username: account.username)

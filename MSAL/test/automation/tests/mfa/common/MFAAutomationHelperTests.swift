@@ -7,6 +7,18 @@
 import XCTest
 
 final class MFAAutomationHelperTests: XCTestCase {
+    func testPlaywrightRequiresAnExplicitTwoDigitChallenge() throws {
+        func response(_ state: MFAPlaywright.Response.State, _ number: String?) -> MFAPlaywright.Response {
+            MFAPlaywright.Response(state: state, url: nil, code: nil, number: number)
+        }
+
+        XCTAssertEqual(try response(.challenge, "07").challengeNumber(), "07")
+        XCTAssertThrowsError(try response(.confirmed, "07").challengeNumber())
+        for value in [nil, "7", "007", "12\n", "xx"] {
+            XCTAssertThrowsError(try response(.challenge, value).challengeNumber())
+        }
+    }
+
     @MainActor
     func testSafariAddressAcceptsKeyboardDecorations() {
         let host = "login.microsoftonline.com"

@@ -19,6 +19,7 @@
 		FA3000000000000000000018 /* MSALMfaSampleAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA300000000000000000002B /* MSALMfaSampleAppDelegate.swift */; };
 		FA3200000000000000000011 /* common/MFAE2ETestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000021 /* common/MFAE2ETestCase.swift */; };
 		FA3200000000000000000017 /* common/MFAAutomationHelperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000028 /* common/MFAAutomationHelperTests.swift */; };
+		FA3200000000000000000018 /* common/MFAPlaywright.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000029 /* common/MFAPlaywright.swift */; };
 		FA3200000000000000000012 /* screens/MFASafariScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000022 /* screens/MFASafariScreen.swift */; };
 		FA3200000000000000000013 /* screens/MFASignInScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000023 /* screens/MFASignInScreen.swift */; };
 		FA3200000000000000000014 /* screens/MFAChallengeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000024 /* screens/MFAChallengeScreen.swift */; };
@@ -206,6 +207,7 @@
 		FA300000000000000000002D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		FA3200000000000000000021 /* common/MFAE2ETestCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = common/MFAE2ETestCase.swift; sourceTree = "<group>"; };
 		FA3200000000000000000028 /* common/MFAAutomationHelperTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = common/MFAAutomationHelperTests.swift; sourceTree = "<group>"; };
+		FA3200000000000000000029 /* common/MFAPlaywright.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = common/MFAPlaywright.swift; sourceTree = "<group>"; };
 		FA3200000000000000000022 /* screens/MFASafariScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = screens/MFASafariScreen.swift; sourceTree = "<group>"; };
 		FA3200000000000000000023 /* screens/MFASignInScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = screens/MFASignInScreen.swift; sourceTree = "<group>"; };
 		FA3200000000000000000024 /* screens/MFAChallengeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = screens/MFAChallengeScreen.swift; sourceTree = "<group>"; };
@@ -293,6 +295,7 @@
 			children = (
 				FA3200000000000000000021 /* common/MFAE2ETestCase.swift */,
 				FA3200000000000000000028 /* common/MFAAutomationHelperTests.swift */,
+				FA3200000000000000000029 /* common/MFAPlaywright.swift */,
 				FA3200000000000000000022 /* screens/MFASafariScreen.swift */,
 				FA3200000000000000000023 /* screens/MFASignInScreen.swift */,
 				FA3200000000000000000024 /* screens/MFAChallengeScreen.swift */,
@@ -579,6 +582,7 @@
 			files = (
 				FA3200000000000000000011 /* common/MFAE2ETestCase.swift in Sources */,
 				FA3200000000000000000017 /* common/MFAAutomationHelperTests.swift in Sources */,
+				FA3200000000000000000018 /* common/MFAPlaywright.swift in Sources */,
 				FA3200000000000000000012 /* screens/MFASafariScreen.swift in Sources */,
 				FA3200000000000000000013 /* screens/MFASignInScreen.swift in Sources */,
 				FA3200000000000000000014 /* screens/MFAChallengeScreen.swift in Sources */,

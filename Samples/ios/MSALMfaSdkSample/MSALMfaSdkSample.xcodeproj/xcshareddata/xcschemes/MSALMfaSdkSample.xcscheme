@@ -66,6 +66,11 @@
       </MacroExpansion>
       <EnvironmentVariables>
          <EnvironmentVariable
+            key = "MSAL_MFA_PLAYWRIGHT"
+            value = "1"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
             key = "MSAL_AUTOMATION_CONF_PATH"
             value = "$(HOME)/aadtests/conf.json"
             isEnabled = "YES">

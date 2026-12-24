@@ -7,18 +7,25 @@
 import XCTest
 
 final class EntraMFAAuthenticationTests: MFAE2ETestCase {
-    // Use a dedicated English simulator with an enrolled account and unlocked Private Browsing.
     @MainActor
     func testNumberMatchingSignIn() throws {
         let account = try loadTestAccount()
         let challenge = MFAChallengeScreen()
-        let safari = MFASafariScreen()
-        let signIn = MFASignInScreen(safari: safari)
 
         XCTContext.runActivity(named: "1. Launch the MFA sample with an enrolled account") { _ in
             challenge.launchEnrolledSample()
         }
 
+        if let browser = try playwrightBrowser() {
+            defer { browser.close() }
+            let number = try browser.startSignIn()
+            challenge.completeNumberMatching(number)
+            try browser.verifyApproval()
+            return
+        }
+
+        let safari = MFASafariScreen()
+        let signIn = MFASignInScreen(safari: safari)
         let number = try XCTContext.runActivity(named: "2. Sign in with the configured test account and read the approval number") { _ in
             try safari.openPrivateTab()
             addTeardownBlock {
