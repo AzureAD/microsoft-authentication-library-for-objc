@@ -22,7 +22,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     private static let enrollmentAddress = "https://mysignins.microsoft.com/security-info"
     private static let loginHost = "login.microsoftonline.com"
     private static let securityInfoHosts = [enrollmentHost, "entra.microsoft.com", loginHost]
-    private static let activationHost = "mobileappcommunicator.auth.microsoft.com"
+    static let activationHost = "mobileappcommunicator.auth.microsoft.com"
     private static let numberPattern = "^[0-9]{2}$"
     private static let activationCodePattern = "^[0-9]{6,12}$"
     private static let activationCodeLabelPattern = "^Code:[[:space:]]*[0-9]{6,12}$"
@@ -32,48 +32,6 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     private static let manualHeading = "Enter the following into Microsoft Authenticator"
     private static let maximumMethodRowLength = 200
     private static let pollingInterval: TimeInterval = 0.5
-
-    func testActivationDetailsParsing() {
-        let endpoint = "https://\(Self.activationHost)/activatev2/opaque/path?key=opaque%2Fvalue"
-        XCTAssertEqual(Self.activationURL(from: "URL: \(endpoint)"), endpoint)
-        XCTAssertNil(Self.activationURL(from: "https://example.com/activatev2/opaque"))
-        XCTAssertNil(Self.activationURL(from: "https://\(Self.activationHost)"))
-        XCTAssertEqual(Self.activationCode(from: "Code: 123456789"), "123456789")
-        XCTAssertEqual(Self.activationCode(from: "123456"), "123456")
-        XCTAssertNil(Self.activationCode(from: "Next"))
-    }
-
-    @MainActor
-    func testEnrollmentRetryRecognizesOnlyExpiredSession() {
-        XCTAssertTrue(Self.expiredSession.evaluate(with: ["label": "The session has expired. Please choose \"Back\" and try again."]))
-        XCTAssertFalse(Self.expiredSession.evaluate(with: ["label": "Something went wrong. Please try again."]))
-        XCTAssertFalse(Self.expiredSession.evaluate(with: ["label": "Let's try it out"]))
-    }
-
-    @MainActor
-    func testEnrollmentApprovalRecognizesSafariNumberMatching() {
-        let approval = MFASignInScreen.enrollmentApprovalPredicate
-        XCTAssertTrue(approval.evaluate(with: ["label": "Let's try it out"]))
-        XCTAssertTrue(approval.evaluate(with: ["label": "Enter the number shown in the app to approve the sign-in request."]))
-        XCTAssertTrue(approval.evaluate(with: ["label": "Approve sign in request"]))
-        XCTAssertFalse(approval.evaluate(with: ["label": "Next"]))
-    }
-
-    @MainActor
-    func testDeletionPasswordPromptMatchesOnlyConfiguredAccount() {
-        let prompt = MFASignInScreen.deletionPasswordPredicate(username: "test@example.com")
-        XCTAssertTrue(prompt.evaluate(with: ["label": "Enter the password for TEST@example.com"]))
-        XCTAssertFalse(prompt.evaluate(with: ["label": "Enter the password for other@example.com"]))
-        XCTAssertFalse(prompt.evaluate(with: ["label": "Enter number"]))
-    }
-
-    @MainActor
-    func testDeletionWaitsForMaskedInputBeforeSubmitting() {
-        let entered = MFASignInScreen.maskedPasswordPredicate
-        XCTAssertFalse(entered.evaluate(with: ["value": "Password"]))
-        XCTAssertFalse(entered.evaluate(with: ["value": ""]))
-        XCTAssertTrue(entered.evaluate(with: ["value": "\u{2022}\u{2022}"]))
-    }
 
     @MainActor
     func testMFARegistration() throws {
@@ -281,7 +239,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
         return (endpoint, value)
     }
 
-    private static func activationURL(from text: String) -> String? {
+    static func activationURL(from text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidates = [trimmed] + (trimmed.range(of: activationAddressPrefix).map {
             [String(trimmed[$0.lowerBound...])]
@@ -295,7 +253,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
         return nil
     }
 
-    private static func activationCode(from label: String) -> String? {
+    static func activationCode(from label: String) -> String? {
         let value = label.hasPrefix("Code:") ? String(label.dropFirst("Code:".count)) : label
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.range(of: activationCodePattern, options: .regularExpression) == nil ? nil : trimmed

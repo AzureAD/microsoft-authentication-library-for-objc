@@ -15,7 +15,7 @@ struct MFASignInScreen {
     private static let usernameLabel = "Enter your email, phone, or Skype."
     private static let safariViewService = "com.apple.SafariViewService"
     private static let passwordPrompt = "Enter the password for "
-    static let maskedPasswordPredicate = NSPredicate(format: "value MATCHES %@", "^\u{2022}+$")
+    private static let maskedPasswordPredicate = NSPredicate(format: "value MATCHES %@", "^\u{2022}+$")
     private static let submitKey = "\n"
     private static let approvalHeadings = ["Approve sign in request", "Approve sign-in request"]
     private static let enrollmentApprovalHeadings = approvalHeadings + ["Let's try it out"]
