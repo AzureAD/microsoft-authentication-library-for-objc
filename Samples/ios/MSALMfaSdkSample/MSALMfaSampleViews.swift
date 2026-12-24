@@ -210,7 +210,7 @@ struct MSALMfaSampleAccountsView: View
                     systemImage: "person.crop.rectangle",
                     description: Text("Use the QR button to add an account.")
                 )
-                .accessibilityIdentifier("mfa.emptyState")
+                .accessibilityIdentifier(model.hasRestoredRegistrations ? "mfa.emptyState" : "mfa.registrationListUnavailable")
             }
             else
             {

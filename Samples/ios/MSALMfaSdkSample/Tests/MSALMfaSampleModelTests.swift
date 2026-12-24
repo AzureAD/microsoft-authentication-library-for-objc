@@ -38,6 +38,26 @@ final class MSALMfaSampleModelTests: XCTestCase
     private enum Failure: Error { case detailsLookup }
 
     @MainActor
+    func testEmptyRegistrationListRequiresSuccessfulRestore() async
+    {
+        var shouldFail = false
+        let model = makeModel(loadRegistrations: {
+            if shouldFail { throw Failure.detailsLookup }
+            return []
+        })
+        XCTAssertFalse(model.hasRestoredRegistrations)
+
+        await model.restoreRegistrations()
+        XCTAssertTrue(model.hasRestoredRegistrations)
+        XCTAssertTrue(model.registrations.isEmpty)
+
+        shouldFail = true
+        await model.restoreRegistrations()
+        XCTAssertFalse(model.hasRestoredRegistrations)
+        XCTAssertNotNil(model.serviceFailure)
+    }
+
+    @MainActor
     private final class Gate<Value: Sendable>
     {
         let entered = XCTestExpectation(description: "Operation suspended")

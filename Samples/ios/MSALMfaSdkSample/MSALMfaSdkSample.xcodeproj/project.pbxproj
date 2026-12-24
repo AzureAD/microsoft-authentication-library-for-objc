@@ -22,6 +22,7 @@
 		FA3200000000000000000013 /* screens/MFASignInScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000023 /* screens/MFASignInScreen.swift */; };
 		FA3200000000000000000014 /* screens/MFAChallengeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000024 /* screens/MFAChallengeScreen.swift */; };
 		FA3200000000000000000015 /* entra/EntraMFAAuthenticationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000025 /* entra/EntraMFAAuthenticationTests.swift */; };
+		FA3200000000000000000016 /* entra/EntraMFAAccountRegistrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000027 /* entra/EntraMFAAccountRegistrationTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -208,6 +209,7 @@
 		FA3200000000000000000024 /* screens/MFAChallengeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = screens/MFAChallengeScreen.swift; sourceTree = "<group>"; };
 		FA3200000000000000000025 /* entra/EntraMFAAuthenticationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = entra/EntraMFAAuthenticationTests.swift; sourceTree = "<group>"; };
 		FA3200000000000000000026 /* MSALMfaE2ETests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MSALMfaE2ETests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		FA3200000000000000000027 /* entra/EntraMFAAccountRegistrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = entra/EntraMFAAccountRegistrationTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -292,6 +294,7 @@
 				FA3200000000000000000023 /* screens/MFASignInScreen.swift */,
 				FA3200000000000000000024 /* screens/MFAChallengeScreen.swift */,
 				FA3200000000000000000025 /* entra/EntraMFAAuthenticationTests.swift */,
+				FA3200000000000000000027 /* entra/EntraMFAAccountRegistrationTests.swift */,
 			);
 			name = MSALMfaE2ETests;
 			path = ../../../MSAL/test/automation/tests/mfa;
@@ -576,6 +579,7 @@
 				FA3200000000000000000013 /* screens/MFASignInScreen.swift in Sources */,
 				FA3200000000000000000014 /* screens/MFAChallengeScreen.swift in Sources */,
 				FA3200000000000000000015 /* entra/EntraMFAAuthenticationTests.swift in Sources */,
+				FA3200000000000000000016 /* entra/EntraMFAAccountRegistrationTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

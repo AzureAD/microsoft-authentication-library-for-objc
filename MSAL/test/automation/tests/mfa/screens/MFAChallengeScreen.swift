@@ -14,6 +14,7 @@ struct MFAChallengeScreen {
         static let approve = "Yes"
         static let notificationApp = "MFA Sample"
         static let notificationBundle = "com.microsoft.azureauthenticator"
+        static let notificationBanner = "NotificationShortLookView"
         static let springboard = "com.apple.springboard"
     }
 
@@ -62,12 +63,18 @@ struct MFAChallengeScreen {
 
     private func openNotificationIfPresent() {
         let springboard = XCUIApplication(bundleIdentifier: Identifier.springboard)
-        let notification = springboard.descendants(matching: .any).matching(NSPredicate(
-            format: "label CONTAINS[c] %@ OR identifier CONTAINS[c] %@",
-            Identifier.notificationApp, Identifier.notificationBundle
-        )).firstMatch
+        let application = NSPredicate(format: "label CONTAINS[c] %@ OR identifier CONTAINS[c] %@",
+                                      Identifier.notificationApp, Identifier.notificationBundle)
+        let banner = springboard.descendants(matching: .any).matching(identifier: Identifier.notificationBanner).firstMatch
+        let notification = springboard.descendants(matching: .any).matching(application).firstMatch
         if notification.waitForExistence(timeout: MFAE2ETestCase.Timeout.pushDelivery), notification.isHittable {
             notification.tap()
+        } else if banner.exists {
+            let matching = banner.descendants(matching: .any).matching(application).firstMatch
+            if (matching.exists || banner.label.localizedCaseInsensitiveContains(Identifier.notificationApp))
+                && banner.isHittable {
+                banner.tap()
+            }
         }
     }
 

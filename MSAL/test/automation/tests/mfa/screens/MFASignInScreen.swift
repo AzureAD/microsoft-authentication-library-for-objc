@@ -15,11 +15,52 @@ struct MFASignInScreen {
     private static let usernameLabel = "Enter your email, phone, or Skype."
     private static let submitKey = "\n"
     private static let approvalHeadings = ["Approve sign in request", "Approve sign-in request"]
+    private static let enrollmentApprovalHeadings = approvalHeadings + ["Let's try it out"]
+    private static let enrollmentApprovalTitle = "try it out"
+    private static let enrollmentApprovalInstruction = "Enter the number shown in the app"
+    static var enrollmentApprovalPredicate: NSPredicate {
+        NSPredicate(format: "label IN %@ OR label CONTAINS[c] %@ OR label CONTAINS[c] %@",
+                    enrollmentApprovalHeadings, enrollmentApprovalTitle, enrollmentApprovalInstruction)
+    }
     private static let verificationFailure = "trouble verifying your account"
     private static let authenticatorOption = "Approve a request on my Microsoft Authenticator app"
     private static let portalTitle = "Microsoft Entra admin center"
     private static let numberMatchingPattern = "^\\s*[0-9]{2}\\s*$"
+    private static let enrollmentPollingInterval: TimeInterval = 0.5
     let safari: MFASafariScreen
+
+    func signInToEnrollment(account: MFATestAccount, in app: XCUIApplication, expectedHosts: [String]) throws {
+        let end = Date().addingTimeInterval(MFAE2ETestCase.Timeout.authentication)
+        let username = app.textFields[Self.usernameLabel]
+        let password = app.secureTextFields.firstMatch
+        let otherOutcomes = NSPredicate(format:
+            "label CONTAINS[c] 'security info' OR label CONTAINS[c] 'keep your account secure' OR label CONTAINS[c] 'authenticator' OR identifier == 'mfa.emptyState'")
+        let outcome = app.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates:
+            [otherOutcomes, Self.enrollmentApprovalPredicate])).firstMatch
+        var enteredUsername = false
+        var enteredPassword = false
+        while Date() < end {
+            if outcome.exists && (enteredPassword || !username.exists && !password.exists) { return }
+            if username.exists && username.isHittable && !enteredUsername {
+                if app == safari.app { try safari.verifyAddress(expectedHosts: expectedHosts) }
+                username.tap()
+                username.typeText(account.username + Self.submitKey)
+                enteredUsername = true
+            } else if password.exists && password.isHittable && !enteredPassword {
+                if app == safari.app { try safari.verifyAddress(expectedHosts: expectedHosts) }
+                let focused = app.secureTextFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
+                if !focused.exists { password.tap() }
+                password.typeText(account.password + Self.submitKey)
+                enteredPassword = true
+            } else {
+                _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(value: false), object: app)],
+                                   timeout: Self.enrollmentPollingInterval)
+            }
+        }
+        if !enteredUsername && !enteredPassword && !outcome.exists {
+            throw SignInError.signInFieldUnavailable
+        }
+    }
 
     func openPortalAndWaitForApprovalPrompt(account: MFATestAccount) throws {
         try safari.navigateInPrivateTab(to: XCTUnwrap(URL(string: Self.portalAddress)))
