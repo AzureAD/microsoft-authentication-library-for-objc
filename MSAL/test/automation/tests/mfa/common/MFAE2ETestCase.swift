@@ -27,10 +27,8 @@ class MFAE2ETestCase: XCTestCase {
 
     private static let configurationPathKey = "MSAL_AUTOMATION_CONF_PATH"
 
-    func playwrightBrowser() throws -> MFAPlaywright? {
-        let environment = ProcessInfo.processInfo.environment
-        guard environment["MSAL_MFA_PLAYWRIGHT"] == "1" else { return nil }
-        let path = try XCTUnwrap(environment[Self.configurationPathKey])
+    func playwrightBrowser() throws -> MFAPlaywright {
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment[Self.configurationPathKey])
         return try MFAPlaywright(directory: URL(fileURLWithPath: path).deletingLastPathComponent())
     }
 

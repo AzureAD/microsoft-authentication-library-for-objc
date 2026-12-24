@@ -8,20 +8,24 @@ import XCTest
 
 final class EntraMFAAuthenticationTests: MFAE2ETestCase {
     @MainActor
-    func testNumberMatchingSignIn() throws {
+    func testNumberMatchingSignInMacChromium() throws {
+        let browser = try playwrightBrowser()
+        defer { browser.close() }
+        let challenge = MFAChallengeScreen()
+        challenge.launchEnrolledSample()
+
+        let number = try browser.startSignIn()
+        challenge.completeNumberMatching(number)
+        try browser.verifyApproval()
+    }
+
+    @MainActor
+    func testNumberMatchingSignInSameDeviceSafari() throws {
         let account = try loadTestAccount()
         let challenge = MFAChallengeScreen()
 
         XCTContext.runActivity(named: "1. Launch the MFA sample with an enrolled account") { _ in
             challenge.launchEnrolledSample()
-        }
-
-        if let browser = try playwrightBrowser() {
-            defer { browser.close() }
-            let number = try browser.startSignIn()
-            challenge.completeNumberMatching(number)
-            try browser.verifyApproval()
-            return
         }
 
         let safari = MFASafariScreen()

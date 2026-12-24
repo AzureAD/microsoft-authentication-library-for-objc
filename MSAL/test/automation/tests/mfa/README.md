@@ -5,7 +5,7 @@ Registration resets the existing Authenticator method and deletion removes it.
 Set `native_auth.eeid_mfa_username` and `native_auth.eeid_mfa_password` in
 `~/aadtests/conf.json` on the Mac. Keep that file private and outside the checkout.
 
-## Start the Mac browser
+## Start the Mac browser (Chromium tests only)
 
 From the repository root, with Python 3.11:
 
@@ -27,19 +27,21 @@ live flows. The host only supports one simulator test at a time.
 
 ## Run in Xcode
 
-Select `MSALMfaSdkSample` and run these `MSALMfaE2ETests` cases individually in order:
+Select `MSALMfaSdkSample` and choose a column in `MSALMfaE2ETests`. Run registration
+then sign-in individually. Both flows share the same account and simulator, so
+do not run them in parallel. Each registration replaces the previous enrollment.
 
-1. `testMFARegistration`: Playwright drives Security info. XCUITest enters the
-   activation details in the sample, handles number matching and verifies persistence.
-2. `testNumberMatchingSignIn`: Playwright opens Entra and checks the landing page
-   after XCUITest approves the matching request in the sample.
-3. `testMFADeletion`: XCUITest drives the entire flow, including embedded Safari.
-   If the simulator is empty, its enrollment prerequisite uses Safari Private Browsing.
+| Scenario | Mac Chromium + iOS simulator | Same-device Safari on iOS simulator |
+| --- | --- | --- |
+| Registration | `testMFARegistrationMacChromium` | `testMFARegistrationSameDeviceSafari` |
+| Push sign-in | `testNumberMatchingSignInMacChromium` | `testNumberMatchingSignInSameDeviceSafari` |
 
-The scheme enables `MSAL_MFA_PLAYWRIGHT=1` for tests. Uncheck it under **Edit
-Scheme > Test > Arguments** to use the original Safari-only browser automation
-with unlocked Private Browsing. There is no automatic fallback after a failure.
-No SDK, app runtime, or pipeline depends on Playwright.
+The Safari tests open the simulator's standalone Safari app and require unlocked
+Private Browsing. They do not need the Mac host. Both flows use XCUITest for the
+sample app. Browser selection is fixed by the test name, with no fallback.
+
+Run `testMFADeletion` last. The sample uses embedded Safari for deletion in both
+flows. If the simulator is empty, the test first enrolls using standalone Safari.
 
 For offline browser checks, run `python -m unittest test_browser_host` from the
 same directory with the virtual environment active. These use local HTML fixtures

@@ -34,10 +34,20 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     private static let pollingInterval: TimeInterval = 0.5
 
     @MainActor
-    func testMFARegistration() throws {
+    func testMFARegistrationMacChromium() throws {
         let account = try loadTestAccount()
         let browser = try playwrightBrowser()
-        defer { browser?.close() }
+        defer { browser.close() }
+        try resetAndRegister(account: account, browser: browser)
+    }
+
+    @MainActor
+    func testMFARegistrationSameDeviceSafari() throws {
+        try resetAndRegister(account: loadTestAccount(), browser: nil)
+    }
+
+    @MainActor
+    private func resetAndRegister(account: MFATestAccount, browser: MFAPlaywright?) throws {
         let sample = XCUIApplication()
         let safari = MFASafariScreen()
         let signIn = MFASignInScreen(safari: safari)
