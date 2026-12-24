@@ -34,7 +34,8 @@ struct MFASignInScreen {
         let username = app.textFields[Self.usernameLabel]
         let password = app.secureTextFields.firstMatch
         let otherOutcomes = NSPredicate(format:
-            "label CONTAINS[c] 'security info' OR label CONTAINS[c] 'keep your account secure' OR label CONTAINS[c] 'authenticator' OR identifier == 'mfa.emptyState'")
+            "label CONTAINS[c] 'security info' OR label CONTAINS[c] 'keep your account secure' OR label CONTAINS[c] 'authenticator' OR identifier IN %@",
+            ["mfa.emptyState", "mfa.deletionError"])
         let outcome = app.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates:
             [otherOutcomes, Self.enrollmentApprovalPredicate])).firstMatch
         var enteredUsername = false

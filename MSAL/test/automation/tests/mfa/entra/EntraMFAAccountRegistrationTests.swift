@@ -58,25 +58,81 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
         sample.launch()
 
         try XCTContext.runActivity(named: "Reset only the configured test account through the real SDK deletion flow") { _ in
-            let empty = sample.descendants(matching: .any)[Self.emptyState]
-            let known = sample.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR identifier == %@",
-                                                                                 Self.emptyState, Self.registrationRow)).firstMatch
-            XCTAssertTrue(known.waitForExistence(timeout: Timeout.application), "The sample did not restore registrations.")
-            if empty.exists { return }
-            XCTAssertEqual(rows.count, 1, "Use a dedicated simulator containing only the configured test account.")
-            verifyAccount(rows, username: account.username)
-            let delete = sample.buttons[Self.delete]
-            XCTAssertTrue(delete.waitForExistence(timeout: Timeout.page))
-            delete.tap()
-            let confirm = sample.buttons["Delete registration"]
-            XCTAssertTrue(confirm.waitForExistence(timeout: Timeout.page))
-            confirm.tap()
-            try signIn.signInToEnrollment(account: account, in: sample, expectedHosts: Self.securityInfoHosts)
-            try approveDeletionPromptIfPresent(in: sample)
-            XCTAssertTrue(empty.waitForExistence(timeout: Timeout.authentication), "The server-backed deletion did not finish.")
-            XCTAssertFalse(sample.staticTexts[Self.deletionFailure].exists, "The sample reported a deletion failure.")
+            _ = try deleteIfPresent(account: account, in: sample, rows: rows, signIn: signIn)
         }
 
+        try registerMethod(account: account, in: sample, rows: rows, safari: safari, signIn: signIn, challenge: challenge)
+    }
+
+    @MainActor
+    func testMFADeletion() throws {
+        let account = try loadTestAccount()
+        let sample = XCUIApplication()
+        let safari = MFASafariScreen()
+        let signIn = MFASignInScreen(safari: safari)
+        let challenge = MFAChallengeScreen()
+        let rows = sample.descendants(matching: .any).matching(identifier: Self.registrationRow)
+        sample.launch()
+
+        try XCTContext.runActivity(named: "Ensure the configured test account is registered before deleting it") { _ in
+            let known = registrationState(in: sample)
+            XCTAssertTrue(known.waitForExistence(timeout: Timeout.application), "The sample did not restore registrations.")
+            if sample.descendants(matching: .any)[Self.emptyState].exists {
+                try registerMethod(account: account, in: sample, rows: rows, safari: safari, signIn: signIn, challenge: challenge)
+            }
+            XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: Timeout.application))
+            verifyAccount(rows, username: account.username)
+        }
+
+        try XCTContext.runActivity(named: "Delete the method from the sample through real sign-in and Graph") { _ in
+            XCTAssertTrue(try deleteIfPresent(account: account, in: sample, rows: rows, signIn: signIn),
+                          "The sample did not find the configured registration to delete.")
+        }
+
+        try XCTContext.runActivity(named: "Verify deletion persists after relaunching the sample") { _ in
+            sample.launch()
+            let empty = sample.descendants(matching: .any)[Self.emptyState]
+            XCTAssertTrue(empty.waitForExistence(timeout: Timeout.application), "The deleted registration reappeared after relaunch.")
+            XCTAssertFalse(rows.firstMatch.exists, "The deleted registration is still listed.")
+            XCTAssertFalse(sample.staticTexts[Self.deletionFailure].exists, "The sample reported a deletion failure.")
+        }
+    }
+
+    @MainActor
+    private func deleteIfPresent(account: MFATestAccount, in sample: XCUIApplication, rows: XCUIElementQuery,
+                                 signIn: MFASignInScreen) throws -> Bool {
+        let known = registrationState(in: sample)
+        XCTAssertTrue(known.waitForExistence(timeout: Timeout.application), "The sample did not restore registrations.")
+        let empty = sample.descendants(matching: .any)[Self.emptyState]
+        if empty.exists { return false }
+        XCTAssertEqual(rows.count, 1, "Use a dedicated simulator containing only the configured test account.")
+        verifyAccount(rows, username: account.username)
+        let delete = sample.buttons[Self.delete]
+        XCTAssertTrue(delete.waitForExistence(timeout: Timeout.page))
+        delete.tap()
+        let confirm = sample.buttons["Delete registration"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: Timeout.page))
+        confirm.tap()
+        try signIn.signInToEnrollment(account: account, in: sample, expectedHosts: Self.securityInfoHosts)
+        try approveDeletionPromptIfPresent(in: sample)
+        let failure = sample.staticTexts[Self.deletionFailure]
+        let result = sample.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR identifier == %@",
+                                                                            Self.emptyState, Self.deletionFailure)).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: Timeout.authentication), "The server-backed deletion did not finish.")
+        XCTAssertFalse(failure.exists, "The sample reported a deletion failure.")
+        XCTAssertTrue(empty.exists, "The sample did not remove the registration after deletion.")
+        return true
+    }
+
+    @MainActor
+    private func registrationState(in sample: XCUIApplication) -> XCUIElement {
+        sample.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR identifier == %@",
+                                                                 Self.emptyState, Self.registrationRow)).firstMatch
+    }
+
+    @MainActor
+    private func registerMethod(account: MFATestAccount, in sample: XCUIApplication, rows: XCUIElementQuery,
+                                safari: MFASafariScreen, signIn: MFASignInScreen, challenge: MFAChallengeScreen) throws {
         try XCTContext.runActivity(named: "Open real Entra security info and automate registration") { _ in
             try safari.openPrivateTab()
             addTeardownBlock { try await safari.closePrivateTab(expectedHosts: Self.securityInfoHosts) }
@@ -244,10 +300,12 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     private func approveDeletionPromptIfPresent(in sample: XCUIApplication) throws {
         let prompt = sample.descendants(matching: .any).matching(MFASignInScreen.enrollmentApprovalPredicate).firstMatch
         let empty = sample.descendants(matching: .any)[Self.emptyState]
+        let failure = sample.staticTexts[Self.deletionFailure]
         let result = sample.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates:
-            [NSPredicate(format: "identifier == %@", Self.emptyState), MFASignInScreen.enrollmentApprovalPredicate])).firstMatch
+            [NSPredicate(format: "identifier IN %@", [Self.emptyState, Self.deletionFailure]),
+             MFASignInScreen.enrollmentApprovalPredicate])).firstMatch
         guard result.waitForExistence(timeout: Timeout.authentication) else { throw RegistrationError.deletionAuthenticationUnavailable }
-        if empty.exists { return }
+        if empty.exists || failure.exists { return }
         guard prompt.exists else { throw RegistrationError.deletionAuthenticationUnavailable }
         let number = sample.staticTexts.matching(NSPredicate(format: "label MATCHES %@", Self.numberPattern)).firstMatch
         XCTAssertTrue(number.waitForExistence(timeout: Timeout.page))
