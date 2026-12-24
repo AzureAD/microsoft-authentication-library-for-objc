@@ -161,6 +161,7 @@ final class MSALMfaSampleModel: ObservableObject
     }
 
     @Published private(set) var registrations: [MSALMfaSampleRegistration] = []
+    @Published private(set) var hasRestoredRegistrations = false
     @Published private(set) var isRegistering = false
     @Published private(set) var validationError: ValidationError?
     @Published private(set) var challengePrompt: ChallengePrompt?
@@ -271,6 +272,7 @@ final class MSALMfaSampleModel: ObservableObject
     func restoreRegistrations() async
     {
         guard deletingRegistrationId == nil else { return }
+        hasRestoredRegistrations = false
         outstandingOperations += 1
         defer { outstandingOperations -= 1 }
         let revision = registrationRevision
@@ -283,6 +285,7 @@ final class MSALMfaSampleModel: ObservableObject
                     source: registrations.first(where: { $0.id == result.registrationId })?.source ?? .qrCode)
             }
             serviceFailure = nil
+            hasRestoredRegistrations = true
         }
         catch
         {

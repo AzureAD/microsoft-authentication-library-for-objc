@@ -25,6 +25,9 @@
 //
 //------------------------------------------------------------------------------
 
+#if DEBUG && targetEnvironment(simulator)
+import Network
+#endif
 import SwiftUI
 import UIKit
 import AVFoundation
@@ -47,6 +50,11 @@ struct MSALMfaSampleAccountsView: View
     @ObservedObject private var pushRegistration: MSALMfaSamplePushRegistration
     @State private var path: [MSALMfaSampleRoute] = []
     @State private var deletionCandidate: MSALMfaSampleRegistration?
+    @State private var pendingRegistration: URL?
+    @State private var linkRegistrationFailed = false
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var requestedTestLink = false
+    #endif
     private let client: Binding<MSALMfaSampleAppDelegate.Client>?
     private let hasEEID: Bool
 
@@ -119,6 +127,10 @@ struct MSALMfaSampleAccountsView: View
                 {
                     Text(failure).font(.footnote).padding()
                         .accessibilityIdentifier("mfa.deletionError")
+                }
+                if linkRegistrationFailed
+                {
+                    MSALMfaSampleErrorView(error: model.validationError)
                 }
                 if let failure = pushRegistration.backgroundFailure
                 {
@@ -196,7 +208,108 @@ struct MSALMfaSampleAccountsView: View
                 }
             }
         }
+        .onOpenURL(perform: handleIncomingURL)
+        #if DEBUG && targetEnvironment(simulator)
+        .task(id: model.hasRestoredRegistrations)
+        {
+            guard model.hasRestoredRegistrations, !requestedTestLink else { return }
+            let environment = ProcessInfo.processInfo.environment
+            guard let portString = environment["MSAL_MFA_TEST_LINK_PORT"],
+                  let rawPort = UInt16(portString), rawPort != 0, let port = NWEndpoint.Port(rawValue: rawPort),
+                  let nonce = environment["MSAL_MFA_TEST_LINK_NONCE"], UUID(uuidString: nonce) != nil else { return }
+            requestedTestLink = true
+            guard let url = await Self.receiveSimulatedLink(port: port, nonce: nonce), !Task.isCancelled else { return }
+            handleIncomingURL(url)
+        }
+        #endif
+        .alert(
+            "Add account from QR code?",
+            isPresented: Binding(
+                get: { pendingRegistration != nil },
+                set: { if !$0 { pendingRegistration = nil } }
+            ),
+            presenting: pendingRegistration
+        ) { url in
+            Button("Add account")
+            {
+                linkRegistrationFailed = false
+                Task { linkRegistrationFailed = !(await model.registerQRCode(url.absoluteString)) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Continue only if you started this registration on your own security info page.")
+        }
         .tint(.white)
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private static func receiveSimulatedLink(port: NWEndpoint.Port, nonce: String) async -> URL?
+    {
+        let connection = NWConnection(host: .ipv4(.loopback), port: port, using: .tcp)
+        let timeout: TimeInterval = 10
+        let maximumResponseBytes = 16 * 1024
+        connection.start(queue: .main)
+        defer { connection.cancel() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak connection] in connection?.cancel() }
+        let response: Data? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                connection.send(content: Data(nonce.utf8), completion: .contentProcessed { error in
+                    guard error == nil else { continuation.resume(returning: nil); return }
+                    // The runner ends the TCP stream after one URL. Never parse a partial read.
+                    connection.receive(minimumIncompleteLength: maximumResponseBytes, maximumLength: maximumResponseBytes) {
+                        data, _, complete, error in
+                        continuation.resume(returning: error == nil && complete ? data : nil)
+                    }
+                })
+            }
+        } onCancel: {
+            connection.cancel()
+        }
+        guard let response else { return nil }
+        return simulatedLink(response)
+    }
+
+    static func simulatedLink(_ response: Data) -> URL?
+    {
+        guard let link = String(data: response, encoding: .utf8),
+              let url = URL(string: link, encodingInvalidCharacters: false),
+              url.absoluteString == link, url.scheme?.lowercased() == "https" else { return nil }
+        return url
+    }
+    #endif
+
+    private func handleIncomingURL(_ url: URL)
+    {
+        let scheme = url.scheme?.lowercased()
+        let registrationScheme = Bundle.main.object(forInfoDictionaryKey: "MSALMfaRegistrationScheme") as? String
+        guard scheme == "https" || scheme == registrationScheme else
+        {
+            _ = MSALPublicClientApplication.handleMSALResponse(url, sourceApplication: nil)
+            return
+        }
+        guard Self.isRegistrationLink(url), pendingRegistration == nil, path.isEmpty,
+              deletionCandidate == nil, model.canDeleteRegistration else { return }
+        pendingRegistration = url
+    }
+
+    static func isRegistrationLink(_ url: URL) -> Bool
+    {
+        guard let host = url.host?.lowercased(), url.user == nil, url.password == nil, url.fragment == nil,
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
+        func uniqueValue(_ name: String) -> String?
+        {
+            let values = items.filter { $0.name == name }
+            return values.count == 1 ? values.first?.value : nil
+        }
+        guard uniqueValue("code")?.isEmpty == false, uniqueValue("url")?.isEmpty == false else { return false }
+        if url.scheme?.lowercased() == "https"
+        {
+            let loginHosts = ["login.microsoftonline.com", "login.chinacloudapi.cn", "login.microsoftonline.us"]
+            return loginHosts.contains(host) && (url.port == nil || url.port == 443)
+                && url.path(percentEncoded: true).caseInsensitiveCompare("/authenticatorApp/activateAccount") == .orderedSame
+                && uniqueValue("accountType")?.lowercased() == "mfa"
+        }
+        return host == "activate_account" && url.port == nil && url.path(percentEncoded: true).isEmpty
     }
 
     private var accountsContent: some View
@@ -210,7 +323,7 @@ struct MSALMfaSampleAccountsView: View
                     systemImage: "person.crop.rectangle",
                     description: Text("Use the QR button to add an account.")
                 )
-                .accessibilityIdentifier("mfa.emptyState")
+                .accessibilityIdentifier(model.hasRestoredRegistrations ? "mfa.emptyState" : "mfa.registrationListUnavailable")
             }
             else
             {
