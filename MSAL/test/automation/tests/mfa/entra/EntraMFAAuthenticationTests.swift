@@ -7,9 +7,33 @@
 import XCTest
 
 final class EntraMFAAuthenticationTests: MFAE2ETestCase {
+    @MainActor
+    func testSafariAddressAcceptsKeyboardDecorations() {
+        let host = "login.microsoftonline.com"
+        let suffix = " \u{2014} Private"
+        let addresses = [
+            host,
+            "Secure, \(host)",
+            "\(host), secure",
+            "\(host)\(suffix)",
+            "Secure, \(host)\(suffix)",
+            "Secure, \(host)\(suffix), secure",
+            "\u{200E}Secure, \(host), secure\(suffix)",
+            "https://\(host)/"
+        ]
+
+        for address in addresses {
+            XCTAssertTrue(MFASafariScreen.matchesSafariAddress(address, host: host), "Expected the secure login origin.")
+        }
+        for address in ["http://\(host)/", "https://\(host):443/", "https://user@\(host)/",
+                        "https://\(host).example/", "Secure, other.example\(suffix)"] {
+            XCTAssertFalse(MFASafariScreen.matchesSafariAddress(address, host: host), "Accepted an unexpected origin.")
+        }
+    }
+
     // Use a dedicated English simulator with an enrolled account and unlocked Private Browsing.
     @MainActor
-    func testSupervisedNumberMatchingSignIn() throws {
+    func testNumberMatchingSignIn() throws {
         let account = try loadTestAccount()
         let challenge = MFAChallengeScreen()
         let safari = MFASafariScreen()
@@ -19,13 +43,13 @@ final class EntraMFAAuthenticationTests: MFAE2ETestCase {
             challenge.launchEnrolledSample()
         }
 
-        let number = try XCTContext.runActivity(named: "2. Sign in with the configured test account and copy the approval number") { _ in
+        let number = try XCTContext.runActivity(named: "2. Sign in with the configured test account and read the approval number") { _ in
             try safari.openPrivateTab()
             addTeardownBlock {
                 try await safari.closePrivateTab(expectedHosts: MFASignInScreen.expectedHosts)
             }
             try signIn.openPortalAndWaitForApprovalPrompt(account: account)
-            return try signIn.copyNumberMatchingChallenge()
+            return try signIn.readNumberMatchingChallenge()
         }
 
         XCTContext.runActivity(named: "3. Open the sample notification or refresh Accounts, enter the number, and approve") { _ in

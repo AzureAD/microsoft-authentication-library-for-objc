@@ -150,14 +150,17 @@ struct MFASafariScreen {
         return value
     }
 
-    private static func matchesSafariAddress(_ value: String, host: String) -> Bool {
-        let value = value.trimmingCharacters(in: directionMarks)
-        let privateHost = host + privateAddressSuffix
-        if value == secureAddressPrefix + host || value == host || value == host + secureAddressSuffix
-            || value == privateHost || value == privateHost + secureAddressSuffix {
-            return true
+    static func matchesSafariAddress(_ value: String, host: String) -> Bool {
+        var address = value.trimmingCharacters(in: directionMarks)
+        if address.hasPrefix(secureAddressPrefix) {
+            address.removeFirst(secureAddressPrefix.count)
         }
-        guard let url = URLComponents(string: value) else { return false }
+        let suffixes = [privateAddressSuffix, secureAddressSuffix]
+        while let suffix = suffixes.first(where: { address.hasSuffix($0) }) {
+            address.removeLast(suffix.count)
+        }
+        if address == host { return true }
+        guard let url = URLComponents(string: address) else { return false }
         return url.scheme?.lowercased() == secureScheme && url.host?.lowercased() == host
             && url.port == nil && url.user == nil && url.password == nil
     }

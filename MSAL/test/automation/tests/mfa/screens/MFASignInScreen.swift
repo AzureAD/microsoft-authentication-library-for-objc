@@ -4,7 +4,6 @@
 // This code is licensed under the MIT License.
 // See the LICENSE file in the project root for more information.
 
-import UIKit
 import XCTest
 
 @MainActor
@@ -27,7 +26,7 @@ struct MFASignInScreen {
         let username = safari.app.textFields[Self.usernameLabel]
         try enterAndSubmit(account.username, in: username)
         let password = safari.app.secureTextFields.firstMatch
-        try enterAndSubmit(account.password, in: password)
+        try enterAndSubmit(account.password, in: password, preserveFocus: true)
 
         let outcome = NSPredicate(format: "label IN %@ OR label CONTAINS[c] %@", Self.approvalHeadings, Self.verificationFailure)
         let message = safari.app.descendants(matching: .any).matching(outcome).firstMatch
@@ -52,7 +51,7 @@ struct MFASignInScreen {
         }
     }
 
-    func copyNumberMatchingChallenge() throws -> String {
+    func readNumberMatchingChallenge() throws -> String {
         try safari.verifyAddress(expectedHosts: [Self.loginHost])
         let number = safari.app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", Self.numberMatchingPattern))
         guard number.firstMatch.waitForExistence(timeout: MFAE2ETestCase.Timeout.authentication) else {
@@ -65,11 +64,10 @@ struct MFASignInScreen {
         guard values.count == 1, let value = values.first else {
             throw SignInError.numberMatchingChallengeAmbiguous
         }
-        UIPasteboard.general.string = value
         return value
     }
 
-    private func enterAndSubmit(_ text: String, in field: XCUIElement) throws {
+    private func enterAndSubmit(_ text: String, in field: XCUIElement, preserveFocus: Bool = false) throws {
         let timeout = MFAE2ETestCase.Timeout.page
         guard safari.waitUntilHittable(field, timeout: timeout) else {
             throw SignInError.signInFieldUnavailable
@@ -78,7 +76,10 @@ struct MFASignInScreen {
         guard field.exists && field.isHittable else {
             throw SignInError.formUnavailableAfterAddressCheck
         }
-        field.tap()
+        let focusedPassword = safari.app.secureTextFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
+        if !preserveFocus || !focusedPassword.exists {
+            field.tap()
+        }
         field.typeText(text + Self.submitKey)
     }
 
