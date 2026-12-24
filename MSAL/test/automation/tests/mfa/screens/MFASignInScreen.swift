@@ -13,6 +13,9 @@ struct MFASignInScreen {
     private static let loginHost = "login.microsoftonline.com"
     static let expectedHosts = [portalHost, loginHost]
     private static let usernameLabel = "Enter your email, phone, or Skype."
+    private static let safariViewService = "com.apple.SafariViewService"
+    private static let passwordPrompt = "Enter the password for "
+    static let maskedPasswordPredicate = NSPredicate(format: "value MATCHES %@", "^\u{2022}+$")
     private static let submitKey = "\n"
     private static let approvalHeadings = ["Approve sign in request", "Approve sign-in request"]
     private static let enrollmentApprovalHeadings = approvalHeadings + ["Let's try it out"]
@@ -29,13 +32,74 @@ struct MFASignInScreen {
     private static let enrollmentPollingInterval: TimeInterval = 0.5
     let safari: MFASafariScreen
 
-    func signInToEnrollment(account: MFATestAccount, in app: XCUIApplication, expectedHosts: [String]) throws {
+    static func deletionPasswordPredicate(username: String) -> NSPredicate {
+        NSPredicate(format: "label ==[c] %@", passwordPrompt + username)
+    }
+
+    func signInToDeletion(account: MFATestAccount, in sample: XCUIApplication, result: XCUIElement) throws {
+        // SFSafariViewController may expose only a RemoteViewBridge in the sample's accessibility tree.
+        let service = XCUIApplication(bundleIdentifier: Self.safariViewService)
+        let passwordPrompt = Self.deletionPasswordPredicate(username: account.username)
+        let challenge = MFAChallengeScreen()
+        var enteredUsername = false
+        var submittedPasswordField: XCUIElement?
+        var sawApproval = false
+        var end = Date().addingTimeInterval(MFAE2ETestCase.Timeout.authentication)
+        while Date() < end {
+            if result.exists { return }
+            if challenge.hideNumberPromptIfVisible() { sawApproval = true }
+            for browser in [sample, service] {
+                if browser === service && service.state == .notRunning { continue }
+                let web = browser.webViews
+                if submittedPasswordField == nil && !sawApproval {
+                    let password = browser.secureTextFields.matching(passwordPrompt).firstMatch
+                    if password.exists && password.isHittable {
+                        // Safari can report focus during the page transition before it accepts keystrokes.
+                        password.tap()
+                        password.typeText(account.password)
+                        let input = XCTNSPredicateExpectation(predicate: Self.maskedPasswordPredicate, object: password)
+                        guard XCTWaiter.wait(for: [input], timeout: MFAE2ETestCase.Timeout.page) == .completed else {
+                            throw SignInError.passwordEntryUnavailable
+                        }
+                        // The keyboard accessory bar can cover Sign in even when XCTest reports it as hittable.
+                        password.typeText(Self.submitKey)
+                        submittedPasswordField = password
+                        end = Date().addingTimeInterval(MFAE2ETestCase.Timeout.authentication)
+                        break
+                    }
+                    let username = web.textFields[Self.usernameLabel]
+                    if !enteredUsername && username.exists && username.isHittable {
+                        username.tap()
+                        username.typeText(account.username + Self.submitKey)
+                        enteredUsername = true
+                        break
+                    }
+                }
+                let heading = web.descendants(matching: .any).matching(Self.enrollmentApprovalPredicate).firstMatch
+                guard heading.exists else { continue }
+                sawApproval = true
+                let numbers = web.staticTexts.matching(NSPredicate(format: "label MATCHES %@", Self.numberMatchingPattern))
+                guard numbers.count == 1 else { continue }
+                let number = numbers.firstMatch.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                challenge.completePresentedNumberMatching(number)
+                return
+            }
+            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(value: false), object: sample)],
+                               timeout: Self.enrollmentPollingInterval)
+        }
+        if sawApproval { throw SignInError.numberMatchingChallengeUnavailable }
+        guard let submittedPasswordField else { throw SignInError.signInFieldUnavailable }
+        if submittedPasswordField.exists { throw SignInError.passwordPageStillVisible }
+        throw SignInError.approvalPromptUnavailable
+    }
+
+    func signInToEnrollment(account: MFATestAccount, expectedHosts: [String]) throws {
+        let app = safari.app
         let end = Date().addingTimeInterval(MFAE2ETestCase.Timeout.authentication)
         let username = app.textFields[Self.usernameLabel]
         let password = app.secureTextFields.firstMatch
         let otherOutcomes = NSPredicate(format:
-            "label CONTAINS[c] 'security info' OR label CONTAINS[c] 'keep your account secure' OR label CONTAINS[c] 'authenticator' OR identifier IN %@",
-            ["mfa.emptyState", "mfa.deletionError"])
+            "label CONTAINS[c] 'security info' OR label CONTAINS[c] 'keep your account secure' OR label CONTAINS[c] 'authenticator'")
         let outcome = app.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates:
             [otherOutcomes, Self.enrollmentApprovalPredicate])).firstMatch
         var enteredUsername = false
@@ -43,12 +107,12 @@ struct MFASignInScreen {
         while Date() < end {
             if outcome.exists && (enteredPassword || !username.exists && !password.exists) { return }
             if username.exists && username.isHittable && !enteredUsername {
-                if app == safari.app { try safari.verifyAddress(expectedHosts: expectedHosts) }
+                try safari.verifyAddress(expectedHosts: expectedHosts)
                 username.tap()
                 username.typeText(account.username + Self.submitKey)
                 enteredUsername = true
             } else if password.exists && password.isHittable && !enteredPassword {
-                if app == safari.app { try safari.verifyAddress(expectedHosts: expectedHosts) }
+                try safari.verifyAddress(expectedHosts: expectedHosts)
                 let focused = app.secureTextFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
                 if !focused.exists { password.tap() }
                 password.typeText(account.password + Self.submitKey)
@@ -130,6 +194,8 @@ struct MFASignInScreen {
         case approvalPromptUnavailableAfterResend
         case entraAccountVerificationFailed
         case signInFieldUnavailable
+        case passwordEntryUnavailable
+        case passwordPageStillVisible
         case formUnavailableAfterAddressCheck
         case numberMatchingChallengeUnavailable
         case numberMatchingChallengeAmbiguous

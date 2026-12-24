@@ -11,6 +11,7 @@ struct MFAChallengeScreen {
     private enum Identifier {
         static let registration = "mfa.registrationRow"
         static let number = "mfa.challengeNumber"
+        static let hide = "Hide for 3 seconds"
         static let approve = "Yes"
         static let notificationApp = "MFA Sample"
         static let notificationBundle = "com.microsoft.azureauthenticator"
@@ -43,6 +44,18 @@ struct MFAChallengeScreen {
         if !field.wait(for: \.isHittable, toEqual: true, timeout: MFAE2ETestCase.Timeout.pushDelivery) {
             refreshAccounts()
         }
+        completePresentedNumberMatching(number)
+    }
+
+    func hideNumberPromptIfVisible() -> Bool {
+        let hide = sample.alerts.buttons[Identifier.hide]
+        guard numberField.exists, hide.exists, hide.isHittable else { return false }
+        hide.tap()
+        return true
+    }
+
+    func completePresentedNumberMatching(_ number: String) {
+        let field = numberField
         XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: MFAE2ETestCase.Timeout.authentication),
                       "The number-matching field was not ready for input.")
         field.tap()

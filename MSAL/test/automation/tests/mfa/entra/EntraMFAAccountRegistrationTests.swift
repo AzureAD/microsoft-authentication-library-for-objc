@@ -48,6 +48,22 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     }
 
     @MainActor
+    func testDeletionPasswordPromptMatchesOnlyConfiguredAccount() {
+        let prompt = MFASignInScreen.deletionPasswordPredicate(username: "test@example.com")
+        XCTAssertTrue(prompt.evaluate(with: ["label": "Enter the password for TEST@example.com"]))
+        XCTAssertFalse(prompt.evaluate(with: ["label": "Enter the password for other@example.com"]))
+        XCTAssertFalse(prompt.evaluate(with: ["label": "Enter number"]))
+    }
+
+    @MainActor
+    func testDeletionWaitsForMaskedInputBeforeSubmitting() {
+        let entered = MFASignInScreen.maskedPasswordPredicate
+        XCTAssertFalse(entered.evaluate(with: ["value": "Password"]))
+        XCTAssertFalse(entered.evaluate(with: ["value": ""]))
+        XCTAssertTrue(entered.evaluate(with: ["value": "\u{2022}\u{2022}"]))
+    }
+
+    @MainActor
     func testMFARegistration() throws {
         let account = try loadTestAccount()
         let sample = XCUIApplication()
@@ -85,8 +101,8 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
         }
 
         try XCTContext.runActivity(named: "Delete the method from the sample through real sign-in and Graph") { _ in
-            XCTAssertTrue(try deleteIfPresent(account: account, in: sample, rows: rows, signIn: signIn),
-                          "The sample did not find the configured registration to delete.")
+            let deleted = try deleteIfPresent(account: account, in: sample, rows: rows, signIn: signIn)
+            XCTAssertTrue(deleted, "The sample did not find the configured registration to delete.")
         }
 
         try XCTContext.runActivity(named: "Verify deletion persists after relaunching the sample") { _ in
@@ -113,11 +129,10 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
         let confirm = sample.buttons["Delete registration"]
         XCTAssertTrue(confirm.waitForExistence(timeout: Timeout.page))
         confirm.tap()
-        try signIn.signInToEnrollment(account: account, in: sample, expectedHosts: Self.securityInfoHosts)
-        try approveDeletionPromptIfPresent(in: sample)
         let failure = sample.staticTexts[Self.deletionFailure]
         let result = sample.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR identifier == %@",
                                                                             Self.emptyState, Self.deletionFailure)).firstMatch
+        try signIn.signInToDeletion(account: account, in: sample, result: result)
         XCTAssertTrue(result.waitForExistence(timeout: Timeout.authentication), "The server-backed deletion did not finish.")
         XCTAssertFalse(failure.exists, "The sample reported a deletion failure.")
         XCTAssertTrue(empty.exists, "The sample did not remove the registration after deletion.")
@@ -137,7 +152,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
             try safari.openPrivateTab()
             addTeardownBlock { try await safari.closePrivateTab(expectedHosts: Self.securityInfoHosts) }
             try safari.navigateInPrivateTab(to: XCTUnwrap(URL(string: Self.enrollmentAddress)))
-            try signIn.signInToEnrollment(account: account, in: safari.app, expectedHosts: Self.securityInfoHosts)
+            try signIn.signInToEnrollment(account: account, expectedHosts: Self.securityInfoHosts)
             let registration = try openRegistration(in: safari.app)
             try enterRegistration(registration, in: sample)
             XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: Timeout.authentication),
@@ -146,7 +161,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
             try safari.resume()
             let next = safari.app.buttons["Next"]
             try tap(next, in: safari.app, message: "The enrollment page did not provide Next.")
-            try signIn.signInToEnrollment(account: account, in: safari.app, expectedHosts: Self.securityInfoHosts)
+            try signIn.signInToEnrollment(account: account, expectedHosts: Self.securityInfoHosts)
             try approveEnrollmentNumberIfPresent(in: safari.app, using: challenge)
         }
 
@@ -297,22 +312,6 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     }
 
     @MainActor
-    private func approveDeletionPromptIfPresent(in sample: XCUIApplication) throws {
-        let prompt = sample.descendants(matching: .any).matching(MFASignInScreen.enrollmentApprovalPredicate).firstMatch
-        let empty = sample.descendants(matching: .any)[Self.emptyState]
-        let failure = sample.staticTexts[Self.deletionFailure]
-        let result = sample.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates:
-            [NSPredicate(format: "identifier IN %@", [Self.emptyState, Self.deletionFailure]),
-             MFASignInScreen.enrollmentApprovalPredicate])).firstMatch
-        guard result.waitForExistence(timeout: Timeout.authentication) else { throw RegistrationError.deletionAuthenticationUnavailable }
-        if empty.exists || failure.exists { return }
-        guard prompt.exists else { throw RegistrationError.deletionAuthenticationUnavailable }
-        let number = sample.staticTexts.matching(NSPredicate(format: "label MATCHES %@", Self.numberPattern)).firstMatch
-        XCTAssertTrue(number.waitForExistence(timeout: Timeout.page))
-        MFAChallengeScreen().completeNumberMatching(number.label)
-    }
-
-    @MainActor
     private func approveEnrollmentNumberIfPresent(in safari: XCUIApplication, using challenge: MFAChallengeScreen) throws {
         let heading = safari.descendants(matching: .any).matching(MFASignInScreen.enrollmentApprovalPredicate).firstMatch
         let outcome = safari.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates:
@@ -339,7 +338,6 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
 
     private enum RegistrationError: Error {
         case activationUnavailable
-        case deletionAuthenticationUnavailable
         case numberUnavailable
         case controlUnavailable(String)
     }
