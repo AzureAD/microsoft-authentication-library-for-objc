@@ -4,6 +4,7 @@
 # This code is licensed under the MIT License.
 # See the LICENSE file in the project root for more information.
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,8 @@ ENROLLMENT_TIMEOUT = 300_000
 NATIVE_TIMEOUT = 300
 CHROMIUM_INSTALL_TIMEOUT = 300
 MAX_COMMAND_BYTES = 32
+MAX_QR_BASE64_BYTES = 500 * 1024  # Leave room for JSON framing within the 512 KiB response.
+MAX_QR_DIMENSION = 1024
 MAX_NEXT_STEPS = 4
 APPROVAL = re.compile(r"approve sign[- ]in request|try it out|enter the number shown in the app", re.I)
 EXPIRED = 'The session has expired. Please choose "Back" and try again.'
@@ -134,13 +137,59 @@ def reset_existing_method(page):
     rows.wait_for(state="detached")
 
 
-def open_registration(page, account):
+def open_registration(page, account, *, use_qr=False):
     page.goto(f"{SECURITY}/security-info", wait_until="domcontentloaded")
     sign_in(page, account)
-    return registration_details(page)
+    return registration_details(page, use_qr=use_qr)
 
 
-def registration_details(page):
+def registration_image(page):
+    labelled = page.locator('img[alt*="QR" i], [aria-label*="QR" i]:is(img, canvas, svg)')
+    fallback = page.locator('canvas, img[src^="data:image/"]')
+    image = wait_for_one(labelled, fallback).filter(visible=True)
+    # Visibility alone does not mean a canvas has been painted. Preserve the
+    # original pixels rather than resampling dense codes at the CSS display size.
+    source = image.evaluate("""async (element, limits) => {
+        if (element instanceof HTMLImageElement) {
+            await element.decode();
+            if (!element.currentSrc.startsWith("data:image/")) return null;
+        } else if (element instanceof HTMLCanvasElement) {
+            const context = element.getContext("2d");
+            if (!context) return null;
+            const deadline = performance.now() + 5000;
+            while (true) {
+                const pixels = context.getImageData(0, 0, element.width, element.height).data;
+                if (pixels.some((value, index) => index % 4 === 0 && value < 128 && pixels[index + 3] > 0)) break;
+                if (performance.now() >= deadline) throw new Error("QR canvas remained blank");
+                await new Promise(requestAnimationFrame);
+            }
+        } else {
+            return null;
+        }
+        const width = element.naturalWidth || element.width;
+        const height = element.naturalHeight || element.height;
+        const scale = Math.min(1, limits.dimension / Math.max(width, height));
+        if (scale === 1) {
+            const original = element.currentSrc || element.toDataURL();
+            if (original.startsWith("data:image/png;base64,") && original.length <= limits.bytes) return original;
+        }
+        // Re-encode oversized PNGs without metadata or display-size interpolation.
+        const output = document.createElement("canvas");
+        output.width = Math.round(width * scale);
+        output.height = Math.round(height * scale);
+        const context = output.getContext("2d");
+        context.imageSmoothingEnabled = false;
+        context.drawImage(element, 0, 0, output.width, output.height);
+        return output.toDataURL();
+    }""", {"dimension": MAX_QR_DIMENSION, "bytes": MAX_QR_BASE64_BYTES})
+    encoded = source.partition(",")[2] if source else base64.b64encode(image.screenshot()).decode("ascii")
+    require_origin(page, SECURITY, LOGIN)
+    if len(encoded) > MAX_QR_BASE64_BYTES:
+        return {"state": "qrImageTooLarge"}
+    return {"state": "qrImage", "image": encoded}
+
+
+def registration_details(page, *, use_qr=False):
     stay = page.get_by_text("Stay signed in?", exact=True)
     add = page.get_by_text("Add sign-in method", exact=True)
     picker = page.get_by_text(re.compile(r"^(Choose|Select) a method", re.I))
@@ -165,7 +214,11 @@ def registration_details(page):
         else:
             require_origin(page, SECURITY, LOGIN)
             if action is address or action is manual_heading:
+                if use_qr:
+                    raise FlowError("Expected QR enrollment, not manual setup")
                 break
+            if use_qr and (action is qr or action is manual):
+                return registration_image(page)
             if action is qr:
                 action = manual
             if action is add:
@@ -258,9 +311,10 @@ def run_flow(connection, browser):
             page = context.new_page()
             page.set_default_timeout(PAGE_TIMEOUT)
             send(connection, {"state": "ready"})
-            flow = command(stream, "register", "signIn")
-            if flow == "register":
-                send(connection, open_registration(page, account))
+            flow = command(stream, "register", "registerQR", "signIn")
+            registering = flow in ("register", "registerQR")
+            if registering:
+                send(connection, open_registration(page, account, use_qr=flow == "registerQR"))
                 command(stream, "registered")
                 number = advance_registration(page, account)
             else:
@@ -268,7 +322,7 @@ def run_flow(connection, browser):
             if number is not None:
                 send(connection, {"state": "challenge", "number": number})
                 command(stream, "approved")
-                if flow == "register":
+                if registering:
                     page.get_by_text(CONFIRMATION).first.wait_for(timeout=ENROLLMENT_TIMEOUT)
                     require_origin(page, SECURITY, LOGIN)
                 else:

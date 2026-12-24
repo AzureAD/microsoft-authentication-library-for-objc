@@ -45,8 +45,27 @@ do not run them in parallel. Each registration replaces the previous enrollment.
 
 | Scenario | Mac Chromium + iOS simulator | Same-device Safari on iOS simulator |
 | --- | --- | --- |
-| Registration | `testMFARegistrationMacChromium` | `testMFARegistrationSameDeviceSafari` |
+| Manual registration | `testMFARegistrationMacChromium` | `testMFARegistrationSameDeviceSafari` |
+| QR deep-link registration | `testMFARegistrationQRCodeMacChromium` | Not applicable |
 | Push sign-in | `testNumberMatchingSignInMacChromium` | `testNumberMatchingSignInSameDeviceSafari` |
+
+For QR registration, use a dedicated simulator with no other `phonefactor` handler.
+Playwright captures the QR image in memory and the test runner decodes it using
+Core Image's software renderer. To check decoding without changing enrollment,
+run `MFAAutomationHelperTests/testQRRegistrationPreservesTheOriginalLinkAndRejectsOtherRoutes`.
+
+For HTTPS QR codes, the test **simulates Universal Link delivery**, not iOS domain
+association. The simulator's App ID prefix differs from the one on the login site.
+The test replaces the simulator's general clipboard with an encrypted, local-only
+payload and passes a per-launch key to the Debug simulator sample. It taps the
+system Paste button after account restoration. The sample decrypts the original
+HTTPS URL and passes it to the same handler used by `.onOpenURL`. The test clears
+its clipboard entry unless replaced; it also expires after 30 seconds. Legacy
+`phonefactor://activate_account` links still go through iOS scheme routing.
+
+Both paths confirm **Add account** and check real registration, number matching,
+Entra confirmation, and persistence. Neither uses camera hardware or falls back
+to manual registration. Do not attach the QR image or activation URL to reports.
 
 The Safari tests open the simulator's standalone Safari app and require unlocked
 Private Browsing. They do not need the Mac host. Both flows use XCUITest for the

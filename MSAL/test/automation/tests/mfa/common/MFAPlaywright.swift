@@ -4,6 +4,7 @@
 // This code is licensed under the MIT License.
 // See the LICENSE file in the project root for more information.
 
+import CoreImage
 import Darwin
 import Foundation
 import XCTest
@@ -18,6 +19,18 @@ final class MFAPlaywright {
         case socketConfigurationFailed(errno: Int32)
         case connectionLost
         case invalidResponse
+        case responseSizeLimitExceeded(bytes: Int)
+        case qrImageTooLarge
+        case invalidRegistrationImage
+        case qrDetectorUnavailable
+        case unexpectedQRCount(count: Int, width: Int, height: Int)
+        case missingQRMessage
+        case malformedRegistrationURL
+        case unexpectedHTTPSRegistrationLink
+        case unexpectedRegistrationScheme
+        case unexpectedRegistrationHost
+        case unexpectedRegistrationPath
+        case unexpectedRegistrationURLComponents
         case invalidPlaywrightAccountConfiguration
         case passwordSubmissionFailed
         case browserFailed
@@ -27,10 +40,11 @@ final class MFAPlaywright {
     struct Response: Decodable {
         enum State: String, Decodable {
             case creatingEnvironment, installingPlaywright, installingChromium, launchingChromium
-            case ready, activation, challenge, confirmed, invalidConfiguration, passwordSubmissionFailed, failed
+            case ready, activation, qrImage, qrImageTooLarge, challenge, confirmed, invalidConfiguration, passwordSubmissionFailed, failed
             case invalidPlaywrightPin, environmentCreationFailed, playwrightInstallFailed, chromiumInstallFailed, browserHostStartupFailed
         }
         let state: State
+        let image: Data?
         let url: String?
         let code: String?
         let number: String?
@@ -45,6 +59,7 @@ final class MFAPlaywright {
     }
 
     private static let maximumResponseBytes = 16 * 1024
+    private static let maximumQRResponseBytes = 512 * 1024
     private static let newline: UInt8 = 0x0A
     private static let setupTimeoutSeconds = 600
     private static let timeoutSeconds = 330
@@ -122,6 +137,62 @@ final class MFAPlaywright {
         return (url, code)
     }
 
+    func startQRRegistration() throws -> URL {
+        let response = try request("registerQR", limit: Self.maximumQRResponseBytes)
+        guard response.state == .qrImage, let image = response.image else { throw Failure.invalidResponse }
+        return try Self.registrationLink(from: image)
+    }
+
+    static func registrationLink(from image: Data) throws -> URL {
+        // Vision can fail to create an inference context in the simulator.
+        let context = CIContext(options: [.useSoftwareRenderer: true])
+        guard let input = CIImage(data: image), !input.extent.isEmpty else { throw Failure.invalidRegistrationImage }
+        guard let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: context,
+                                        options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]) else {
+            throw Failure.qrDetectorUnavailable
+        }
+        // A tightly cropped QR may lack the white border needed to locate its corners.
+        let targetSize: CGFloat = 640
+        let scale = max(1, ceil(targetSize / max(input.extent.width, input.extent.height)))
+        let scaled = input.samplingNearest().transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let quietZoneFraction: CGFloat = 0.2
+        let border = ceil(scaled.extent.width * quietZoneFraction)
+        let background = CIImage(color: .white).cropped(to: scaled.extent.insetBy(dx: -border, dy: -border))
+        let results = detector.features(in: scaled.composited(over: background))
+        guard results.count == 1 else {
+            throw Failure.unexpectedQRCount(count: results.count, width: Int(input.extent.width), height: Int(input.extent.height))
+        }
+        guard let qr = results.first as? CIQRCodeFeature, let payload = qr.messageString else { throw Failure.missingQRMessage }
+        return try registrationURL(from: payload)
+    }
+
+    static func registrationURL(from payload: String) throws -> URL {
+        guard let url = URL(string: payload, encodingInvalidCharacters: false), url.absoluteString == payload,
+              let scheme = url.scheme?.lowercased() else { throw Failure.malformedRegistrationURL }
+        // Never include the activation payload in XCTest errors or rewrite it to force a scheme match.
+        guard url.user == nil, url.password == nil, url.fragment == nil else {
+            throw Failure.unexpectedRegistrationURLComponents
+        }
+        if scheme == "https" {
+            let loginHosts = ["login.microsoftonline.com", "login.microsoftonline.us", "login.chinacloudapi.cn"]
+            guard let host = url.host?.lowercased(), loginHosts.contains(host), url.port == nil || url.port == 443,
+                  url.path(percentEncoded: true).caseInsensitiveCompare("/authenticatorApp/activateAccount") == .orderedSame,
+                  let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {
+                throw Failure.unexpectedHTTPSRegistrationLink
+            }
+            let accountTypes = items.filter { $0.name == "accountType" }
+            guard accountTypes.count == 1, accountTypes.first?.value?.lowercased() == "mfa" else {
+                throw Failure.unexpectedHTTPSRegistrationLink
+            }
+            return url
+        }
+        guard scheme == "phonefactor" else { throw Failure.unexpectedRegistrationScheme }
+        guard url.host?.lowercased() == "activate_account" else { throw Failure.unexpectedRegistrationHost }
+        guard url.path(percentEncoded: true).isEmpty else { throw Failure.unexpectedRegistrationPath }
+        guard url.port == nil else { throw Failure.unexpectedRegistrationURLComponents }
+        return url
+    }
+
     func advanceRegistration() throws -> String? {
         let response = try request("registered")
         if response.state == .confirmed { return nil }
@@ -136,18 +207,18 @@ final class MFAPlaywright {
         guard try request("approved").state == .confirmed else { throw Failure.invalidResponse }
     }
 
-    private func request(_ command: String) throws -> Response {
+    private func request(_ command: String, limit: Int = MFAPlaywright.maximumResponseBytes) throws -> Response {
         let message = Data((command + "\n").utf8)
         let written = message.withUnsafeBytes { Darwin.send(descriptor, $0.baseAddress, $0.count, 0) }
         guard written == message.count else { throw Failure.connectionLost }
-        return try receiveResponse()
+        return try receiveResponse(limit: limit)
     }
 
-    private func receiveResponse() throws -> Response {
+    private func receiveResponse(limit: Int = MFAPlaywright.maximumResponseBytes) throws -> Response {
         var buffer = [UInt8](repeating: 0, count: Self.maximumResponseBytes)
         while !pendingData.contains(Self.newline) {
-            let remaining = Self.maximumResponseBytes - pendingData.count
-            guard remaining > 0 else { throw Failure.invalidResponse }
+            let remaining = min(buffer.count, limit - pendingData.count)
+            guard remaining > 0 else { throw Failure.responseSizeLimitExceeded(bytes: limit) }
             let count = buffer.withUnsafeMutableBytes { Darwin.recv(descriptor, $0.baseAddress, remaining, 0) }
             guard count > 0 else { throw Failure.connectionLost }
             pendingData.append(contentsOf: buffer.prefix(count))
@@ -156,6 +227,7 @@ final class MFAPlaywright {
         pendingData.removeFirst(line.count + 1)
         let response = try JSONDecoder().decode(Response.self, from: line)
         switch response.state {
+        case .qrImageTooLarge: throw Failure.qrImageTooLarge
         case .invalidPlaywrightPin:
             throw Failure.setupFailed("Check the playwright==X.Y.Z pin in requirements.txt.")
         case .environmentCreationFailed:
@@ -170,7 +242,7 @@ final class MFAPlaywright {
         case .passwordSubmissionFailed: throw Failure.passwordSubmissionFailed
         case .failed: throw Failure.browserFailed
         case .creatingEnvironment, .installingPlaywright, .installingChromium, .launchingChromium,
-             .ready, .activation, .challenge, .confirmed: return response
+             .ready, .activation, .qrImage, .challenge, .confirmed: return response
         }
     }
 }

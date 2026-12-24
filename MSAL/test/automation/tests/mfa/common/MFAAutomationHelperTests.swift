@@ -4,18 +4,46 @@
 // This code is licensed under the MIT License.
 // See the LICENSE file in the project root for more information.
 
+import CoreImage
 import XCTest
 
 final class MFAAutomationHelperTests: XCTestCase {
     func testPlaywrightRequiresAnExplicitTwoDigitChallenge() throws {
         func response(_ state: MFAPlaywright.Response.State, _ number: String?) -> MFAPlaywright.Response {
-            MFAPlaywright.Response(state: state, url: nil, code: nil, number: number)
+            MFAPlaywright.Response(state: state, image: nil, url: nil, code: nil, number: number)
         }
 
         XCTAssertEqual(try response(.challenge, "07").challengeNumber(), "07")
         XCTAssertThrowsError(try response(.confirmed, "07").challengeNumber())
         for value in [nil, "7", "007", "12\n", "xx"] {
             XCTAssertThrowsError(try response(.challenge, value).challengeNumber())
+        }
+    }
+
+    func testQRRegistrationPreservesTheOriginalLinkAndRejectsOtherRoutes() throws {
+        let context = CIContext(options: [.useSoftwareRenderer: true])
+        func qrImage(_ payload: String) throws -> Data {
+            let generator = try XCTUnwrap(CIFilter(name: "CIQRCodeGenerator"))
+            generator.setValue(Data(payload.utf8), forKey: "inputMessage")
+            let image = try XCTUnwrap(generator.outputImage)
+            return try XCTUnwrap(context.pngRepresentation(of: image,
+                                                           format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB()))
+        }
+
+        let query = "code=A%2BB&url=https%3A%2F%2Fexample.invalid%2Ffixture"
+        let original = "phonefactor://activate_account?\(query)"
+        let image = try qrImage(original)
+        XCTAssertEqual(try MFAPlaywright.registrationLink(from: image).absoluteString, original)
+        let route = "https://login.microsoftonline.com/authenticatorApp/activateAccount"
+        let https = "\(route)?accountType=mfa&\(query)"
+        XCTAssertEqual(try MFAPlaywright.registrationLink(from: qrImage(https)).absoluteString, https)
+        for invalid in ["\(route)?\(query)", "\(route)?accountType=msa&\(query)", "\(https)&accountType=mfa",
+                        "\(https)#fragment", "https://example.invalid/authenticatorApp/activateAccount?accountType=mfa&\(query)"] {
+            XCTAssertThrowsError(try MFAPlaywright.registrationURL(from: invalid))
+        }
+        for other in ["other://activate_account", "phonefactor://other", "phonefactor://user@activate_account",
+                      "phonefactor://activate_account/unexpected", "https://example.invalid/authenticatorApp/activateAccount"] {
+            XCTAssertThrowsError(try MFAPlaywright.registrationURL(from: "\(other)?\(query)"))
         }
     }
 

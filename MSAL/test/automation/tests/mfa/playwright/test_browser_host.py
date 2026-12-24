@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 from playwright.sync_api import sync_playwright
 
 from browser_host import (
-    EXPIRED, LOGIN, SECURITY, FlowError, PasswordSubmissionError, advance_registration,
+    EXPIRED, LOGIN, MAX_QR_BASE64_BYTES, SECURITY, FlowError, PasswordSubmissionError, advance_registration,
     parse_account, read_challenge, registration_details, run_browser, sign_in,
 )
 from host_launcher import SetupError, browser_python, main, serve
@@ -169,6 +169,51 @@ class BrowserHostTests(unittest.TestCase):
         self.page.set_default_timeout(1000)
         with self.assertRaises(PasswordSubmissionError):
             sign_in(self.page, {"eeid_mfa_password": "fixture"}, password_only=True)
+
+    def test_qr_registration_captures_only_the_image_without_advancing(self):
+        self.page.set_content("""
+            <h2>Scan the QR code to add your account</h2>
+            <canvas width="240" height="240" style="width:120px;height:120px"></canvas>
+            <script>
+                const canvas = document.querySelector("canvas");
+                setTimeout(() => canvas.getContext("2d").fillRect(20, 20, 40, 40), 250);
+            </script>
+            <button onclick="document.body.textContent = 'Manual'">Can't scan the QR code?</button>
+            <button onclick="document.body.textContent = 'Authenticator Added'">Next</button>
+        """)
+
+        response = registration_details(self.page, use_qr=True)
+
+        self.assertEqual(response["state"], "qrImage")
+        self.assertEqual(self.page.evaluate('canvas.getContext("2d").getImageData(20, 20, 1, 1).data[3]'), 255)
+        self.assertEqual(response["image"], self.page.evaluate('canvas.toDataURL().split(",")[1]'))
+        self.assertIsNone(advance_registration(self.page, {}))
+
+    def test_oversized_png_is_reencoded_before_socket_transfer(self):
+        self.page.set_content("""
+            <h2>Scan the QR code to add your account</h2>
+            <img alt="QR code">
+        """)
+        original = self.page.evaluate("""async size => {
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = 240;
+            canvas.getContext("2d").fillRect(20, 20, 40, 40);
+            const png = canvas.toDataURL().split(",")[1];
+            const image = document.querySelector("img");
+            image.src = "data:image/png;base64," + btoa(atob(png) + " ".repeat(size));
+            await image.decode();
+            return png;
+        }""", MAX_QR_BASE64_BYTES)
+
+        response = registration_details(self.page, use_qr=True)
+
+        self.assertEqual(response["image"], original)
+        self.assertLessEqual(len(json.dumps(response).encode()) + 1, 512 * 1024)
+
+    def test_qr_registration_never_falls_back_to_manual_details(self):
+        self.page.set_content("<h2>Enter the following into Microsoft Authenticator</h2>")
+        with self.assertRaisesRegex(FlowError, "Expected QR enrollment"):
+            registration_details(self.page, use_qr=True)
 
     def test_reused_next_waits_for_simulator_registration(self):
         self.page.set_content("""

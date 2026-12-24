@@ -4,6 +4,9 @@
 // This code is licensed under the MIT License.
 // See the LICENSE file in the project root for more information.
 
+import CryptoKit
+import UIKit
+import UniformTypeIdentifiers
 import XCTest
 
 final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
@@ -32,22 +35,42 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     private static let manualHeading = "Enter the following into Microsoft Authenticator"
     private static let maximumMethodRowLength = 200
     private static let pollingInterval: TimeInterval = 0.5
+    private static let linkKeyEnvironment = "MSAL_MFA_TEST_PASTE_KEY"
+    private static let pasteLink = "mfa.pasteRegistrationLink"
+    private static let registrationAlert = "Add account from QR code?"
+    private enum RegistrationFlow {
+        case safari
+        case chromium(MFAPlaywright)
+        case chromiumQR(MFAPlaywright)
+    }
 
     @MainActor
     func testMFARegistrationMacChromium() throws {
         let account = try loadTestAccount()
         let browser = try playwrightBrowser()
         defer { browser.close() }
-        try resetAndRegister(account: account, browser: browser)
+        try resetAndRegister(account: account, flow: .chromium(browser))
+    }
+
+    @MainActor
+    func testMFARegistrationQRCodeMacChromium() throws {
+        #if DEBUG && targetEnvironment(simulator)
+        let account = try loadTestAccount()
+        let browser = try playwrightBrowser()
+        defer { browser.close() }
+        try resetAndRegister(account: account, flow: .chromiumQR(browser))
+        #else
+        throw XCTSkip("QR registration requires a Debug simulator build.")
+        #endif
     }
 
     @MainActor
     func testMFARegistrationSameDeviceSafari() throws {
-        try resetAndRegister(account: loadTestAccount(), browser: nil)
+        try resetAndRegister(account: loadTestAccount(), flow: .safari)
     }
 
     @MainActor
-    private func resetAndRegister(account: MFATestAccount, browser: MFAPlaywright?) throws {
+    private func resetAndRegister(account: MFATestAccount, flow: RegistrationFlow) throws {
         let sample = XCUIApplication()
         let safari = MFASafariScreen()
         let signIn = MFASignInScreen(safari: safari)
@@ -59,7 +82,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
             _ = try deleteIfPresent(account: account, in: sample, rows: rows, signIn: signIn)
         }
 
-        try registerMethod(account: account, in: sample, rows: rows, safari: safari, signIn: signIn, challenge: challenge, browser: browser)
+        try registerMethod(account: account, in: sample, rows: rows, safari: safari, signIn: signIn, challenge: challenge, flow: flow)
     }
 
     @MainActor
@@ -130,35 +153,39 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     @MainActor
     private func registerMethod(account: MFATestAccount, in sample: XCUIApplication, rows: XCUIElementQuery,
                                 safari: MFASafariScreen, signIn: MFASignInScreen, challenge: MFAChallengeScreen,
-                                browser: MFAPlaywright? = nil) throws {
+                                flow: RegistrationFlow = .safari) throws {
         try XCTContext.runActivity(named: "Open real Entra security info and automate registration") { _ in
-            let registration: (url: String, code: String)
-            if let browser {
-                registration = try browser.startRegistration()
-            } else {
+            switch flow {
+            case .chromiumQR(let browser):
+                try openRegistrationLink(browser.startQRRegistration(), in: sample)
+            case .chromium(let browser):
+                try enterRegistration(browser.startRegistration(), in: sample)
+            case .safari:
                 try safari.openPrivateTab()
                 addTeardownBlock { try await safari.closePrivateTab(expectedHosts: Self.securityInfoHosts) }
                 try safari.navigateInPrivateTab(to: XCTUnwrap(URL(string: Self.enrollmentAddress)))
                 try signIn.signInToEnrollment(account: account, expectedHosts: Self.securityInfoHosts)
-                registration = try openRegistration(in: safari.app)
+                try enterRegistration(openRegistration(in: safari.app), in: sample)
             }
-            try enterRegistration(registration, in: sample)
             XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: Timeout.authentication),
                           "The sample did not display a confirmed registration.")
             verifyAccount(rows, username: account.username)
-            if let browser {
+            switch flow {
+            case .chromium(let browser), .chromiumQR(let browser):
                 if let number = try browser.advanceRegistration() {
                     challenge.completeNumberMatching(number)
                     try browser.verifyApproval()
+                } else if case .chromiumQR = flow {
+                    throw RegistrationError.numberUnavailable
                 }
-            } else {
+            case .safari:
                 try safari.resume()
                 try advanceEnrollment(in: safari, account: account, signIn: signIn, challenge: challenge)
             }
         }
 
         try XCTContext.runActivity(named: "Verify real Entra confirmation and registration persistence") { _ in
-            if browser == nil {
+            if case .safari = flow {
                 try safari.resume()
                 let confirmation = safari.app.descendants(matching: .any)
                     .matching(NSPredicate(format: "label ==[c] %@", Self.confirmation)).firstMatch
@@ -169,7 +196,60 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
             sample.launch()
             XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: Timeout.application))
             verifyAccount(rows, username: account.username)
+            if case .chromiumQR = flow {
+                XCTAssertFalse(sample.alerts[Self.registrationAlert].exists, "The QR link was replayed on relaunch.")
+            }
         }
+    }
+
+    @MainActor
+    private func openRegistrationLink(_ link: URL, in sample: XCUIApplication) throws {
+        let confirmation = sample.alerts[Self.registrationAlert].buttons["Add account"]
+        if link.scheme?.lowercased() == "https" {
+            try XCTContext.runActivity(named: "Simulate Universal Link delivery to the sample (no iOS association check)") { _ in
+                // Only ciphertext goes on the cross-app clipboard.
+                let key = SymmetricKey(size: .bits256)
+                let sealed = try AES.GCM.seal(Data(link.absoluteString.utf8), using: key)
+                let payload = try XCTUnwrap(sealed.combined).base64EncodedString()
+                let originalEnvironment = sample.launchEnvironment
+                defer { sample.launchEnvironment = originalEnvironment }
+                sample.launchEnvironment[Self.linkKeyEnvironment] = key.withUnsafeBytes { Data($0).base64EncodedString() }
+                let board = UIPasteboard.general
+                board.setItems([[UTType.utf8PlainText.identifier: payload]],
+                               options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(Timeout.authentication)])
+                let changeCount = board.changeCount
+                defer {
+                    if board.changeCount == changeCount { board.items = [] }
+                }
+                sample.launch()
+                let paste = sample.descendants(matching: .any)[Self.pasteLink]
+                guard paste.waitForExistence(timeout: Timeout.application),
+                      paste.wait(for: \.isEnabled, toEqual: true, timeout: Timeout.page) else {
+                    throw RegistrationError.controlUnavailable("The Debug simulator Paste control is missing or disabled.")
+                }
+                try tap(paste, in: sample, message: "Cannot tap the registration Paste control.")
+                guard paste.waitForNonExistence(timeout: Timeout.page) else {
+                    throw RegistrationError.controlUnavailable("The sample could not read the test clipboard payload.")
+                }
+                guard confirmation.waitForExistence(timeout: Timeout.page) else {
+                    throw RegistrationError.controlUnavailable("The sample received the QR link but did not present Add account.")
+                }
+            }
+        } else {
+            try XCTContext.runActivity(named: "Open the custom QR scheme through iOS") { _ in
+                sample.terminate()
+                let opened = expectation(description: "iOS accepted the registration link")
+                UIApplication.shared.open(link, options: [:]) { success in
+                    XCTAssertTrue(success, "iOS could not route the registration scheme.")
+                    opened.fulfill()
+                }
+                wait(for: [opened], timeout: Timeout.application)
+                guard sample.wait(for: .runningForeground, timeout: Timeout.application) else {
+                    throw RegistrationError.controlUnavailable("The QR link did not launch the sample.")
+                }
+            }
+        }
+        try tap(confirmation, in: sample, message: "The sample did not recognize the registration link.")
     }
 
     @MainActor

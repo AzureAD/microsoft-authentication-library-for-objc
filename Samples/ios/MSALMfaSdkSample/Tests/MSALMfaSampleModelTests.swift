@@ -25,6 +25,9 @@
 //
 //------------------------------------------------------------------------------
 
+#if DEBUG && targetEnvironment(simulator)
+import CryptoKit
+#endif
 import XCTest
 import SwiftUI
 import UIKit
@@ -36,6 +39,64 @@ import UserNotifications
 final class MSALMfaSampleModelTests: XCTestCase
 {
     private enum Failure: Error { case detailsLookup }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor
+    func testSimulatedLinkPreservesEncodingAndRejectsAnotherLaunchKey() throws
+    {
+        let key = SymmetricKey(size: .bits256)
+        let otherKey = SymmetricKey(size: .bits256)
+        let link = "https://login.microsoftonline.com/authenticatorApp/activateAccount?accountType=mfa&code=a%2Bb&url=https%3A%2F%2Fexample.invalid"
+        let sealed = try AES.GCM.seal(Data(link.utf8), using: key)
+        let payload = try XCTUnwrap(sealed.combined).base64EncodedString()
+        let encodedKey = key.withUnsafeBytes { Data($0).base64EncodedString() }
+        let wrongKey = otherKey.withUnsafeBytes { Data($0).base64EncodedString() }
+
+        let received = MSALMfaSampleAccountsView.simulatedLink(payload, key: encodedKey)
+
+        XCTAssertEqual(received?.absoluteString, link)
+        XCTAssertNil(MSALMfaSampleAccountsView.simulatedLink(payload, key: wrongKey))
+    }
+    #endif
+
+    @MainActor
+    func testUniversalLinkRequiresTrustedLoginHostAndMFAActivation() throws
+    {
+        let path = "/authenticatorApp/activateAccount"
+        let fields = "code=fixture&url=https%3A%2F%2Fexample.invalid%2Ffixture"
+        for host in ["login.microsoftonline.com", "login.microsoftonline.us", "login.chinacloudapi.cn"]
+        {
+            let url = try XCTUnwrap(URL(string: "https://\(host)\(path)?accountType=mfa&\(fields)"))
+            XCTAssertTrue(MSALMfaSampleAccountsView.isRegistrationLink(url))
+        }
+
+        let route = "https://login.microsoftonline.com\(path)"
+        for link in ["\(route)?\(fields)", "\(route)?accountType=msa&\(fields)",
+                     "\(route)?accountType=mfa&accountType=mfa&\(fields)",
+                     "https://login.microsoftonline.com.example\(path)?accountType=mfa&\(fields)",
+                     "https://login.microsoftonline.com:8443\(path)?accountType=mfa&\(fields)",
+                     "\(route)/other?accountType=mfa&\(fields)"]
+        {
+            let url = try XCTUnwrap(URL(string: link))
+            XCTAssertFalse(MSALMfaSampleAccountsView.isRegistrationLink(url))
+        }
+    }
+
+    @MainActor
+    func testRegistrationLinkRequiresAnActivationRouteAndUniqueFields() throws
+    {
+        let route = "phonefactor://activate_account"
+        let fields = "code=fixture&url=https%3A%2F%2Fexample.invalid%2Ffixture"
+        let valid = try XCTUnwrap(URL(string: "\(route)?\(fields)"))
+        XCTAssertTrue(MSALMfaSampleAccountsView.isRegistrationLink(valid))
+
+        for link in ["phonefactor://auth?\(fields)", "\(route)?code=fixture", "\(route)?\(fields)&code=other",
+                     "\(route)?\(fields)&url=other", "\(route)?\(fields)#fragment"]
+        {
+            let url = try XCTUnwrap(URL(string: link))
+            XCTAssertFalse(MSALMfaSampleAccountsView.isRegistrationLink(url))
+        }
+    }
 
     @MainActor
     func testEmptyRegistrationListRequiresSuccessfulRestore() async

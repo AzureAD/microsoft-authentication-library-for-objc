@@ -40,9 +40,6 @@ struct MSALMfaSdkSampleApp: App
         WindowGroup
         {
             MSALMfaSampleRoot(delegate: appDelegate, phase: scenePhase)
-                .onOpenURL { url in
-                    _ = MSALPublicClientApplication.handleMSALResponse(url, sourceApplication: nil)
-                }
         }
     }
 }

@@ -25,6 +25,9 @@
 //
 //------------------------------------------------------------------------------
 
+#if DEBUG && targetEnvironment(simulator)
+import CryptoKit
+#endif
 import SwiftUI
 import UIKit
 import AVFoundation
@@ -47,6 +50,11 @@ struct MSALMfaSampleAccountsView: View
     @ObservedObject private var pushRegistration: MSALMfaSamplePushRegistration
     @State private var path: [MSALMfaSampleRoute] = []
     @State private var deletionCandidate: MSALMfaSampleRegistration?
+    @State private var pendingRegistration: URL?
+    @State private var linkRegistrationFailed = false
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var testPasteKey = ProcessInfo.processInfo.environment["MSAL_MFA_TEST_PASTE_KEY"]
+    #endif
     private let client: Binding<MSALMfaSampleAppDelegate.Client>?
     private let hasEEID: Bool
 
@@ -104,6 +112,20 @@ struct MSALMfaSampleAccountsView: View
                             .padding(.horizontal)
                     }
                 }
+                #if DEBUG && targetEnvironment(simulator)
+                if let testPasteKey
+                {
+                    PasteButton(payloadType: String.self) { values in
+                        guard values.count == 1, let payload = values.first,
+                              let url = Self.simulatedLink(payload, key: testPasteKey) else { return }
+                        self.testPasteKey = nil
+                        handleIncomingURL(url)
+                    }
+                    .tint(sampleBlue)
+                    .disabled(!model.hasRestoredRegistrations || !model.canDeleteRegistration)
+                    .accessibilityIdentifier("mfa.pasteRegistrationLink")
+                }
+                #endif
                 Toggle("Require App Lock for approvals", isOn: $model.requiresAppLock)
                     .padding()
                     .disabled(model.isRespondingToChallenge)
@@ -119,6 +141,10 @@ struct MSALMfaSampleAccountsView: View
                 {
                     Text(failure).font(.footnote).padding()
                         .accessibilityIdentifier("mfa.deletionError")
+                }
+                if linkRegistrationFailed
+                {
+                    MSALMfaSampleErrorView(error: model.validationError)
                 }
                 if let failure = pushRegistration.backgroundFailure
                 {
@@ -196,7 +222,73 @@ struct MSALMfaSampleAccountsView: View
                 }
             }
         }
+        .onOpenURL(perform: handleIncomingURL)
+        .alert(
+            "Add account from QR code?",
+            isPresented: Binding(
+                get: { pendingRegistration != nil },
+                set: { if !$0 { pendingRegistration = nil } }
+            ),
+            presenting: pendingRegistration
+        ) { url in
+            Button("Add account")
+            {
+                linkRegistrationFailed = false
+                Task { linkRegistrationFailed = !(await model.registerQRCode(url.absoluteString)) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Continue only if you started this registration on your own security info page.")
+        }
         .tint(.white)
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    static func simulatedLink(_ payload: String, key: String) -> URL?
+    {
+        guard let keyData = Data(base64Encoded: key),
+              let combined = Data(base64Encoded: payload),
+              let box = try? AES.GCM.SealedBox(combined: combined),
+              let data = try? AES.GCM.open(box, using: SymmetricKey(data: keyData)),
+              let link = String(data: data, encoding: .utf8),
+              let url = URL(string: link, encodingInvalidCharacters: false),
+              url.absoluteString == link, url.scheme?.lowercased() == "https" else { return nil }
+        return url
+    }
+    #endif
+
+    private func handleIncomingURL(_ url: URL)
+    {
+        let scheme = url.scheme?.lowercased()
+        let registrationScheme = Bundle.main.object(forInfoDictionaryKey: "MSALMfaRegistrationScheme") as? String
+        guard scheme == "https" || scheme == registrationScheme else
+        {
+            _ = MSALPublicClientApplication.handleMSALResponse(url, sourceApplication: nil)
+            return
+        }
+        guard Self.isRegistrationLink(url), pendingRegistration == nil, path.isEmpty,
+              deletionCandidate == nil, model.canDeleteRegistration else { return }
+        pendingRegistration = url
+    }
+
+    static func isRegistrationLink(_ url: URL) -> Bool
+    {
+        guard let host = url.host?.lowercased(), url.user == nil, url.password == nil, url.fragment == nil,
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
+        func uniqueValue(_ name: String) -> String?
+        {
+            let values = items.filter { $0.name == name }
+            return values.count == 1 ? values.first?.value : nil
+        }
+        guard uniqueValue("code")?.isEmpty == false, uniqueValue("url")?.isEmpty == false else { return false }
+        if url.scheme?.lowercased() == "https"
+        {
+            let loginHosts = ["login.microsoftonline.com", "login.chinacloudapi.cn", "login.microsoftonline.us"]
+            return loginHosts.contains(host) && (url.port == nil || url.port == 443)
+                && url.path(percentEncoded: true).caseInsensitiveCompare("/authenticatorApp/activateAccount") == .orderedSame
+                && uniqueValue("accountType")?.lowercased() == "mfa"
+        }
+        return host == "activate_account" && url.port == nil && url.path(percentEncoded: true).isEmpty
     }
 
     private var accountsContent: some View
