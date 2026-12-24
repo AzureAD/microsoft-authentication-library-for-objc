@@ -350,6 +350,7 @@
 			buildConfigurationList = FA3200000000000000000092 /* Build configuration list for PBXNativeTarget "MSALMfaE2ETests" */;
 			buildPhases = (
 				FA3200000000000000000050 /* Sources */,
+				FA3200000000000000000051 /* Prepare MFA browser host */,
 			);
 			buildRules = (
 			);
@@ -553,6 +554,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		FA3200000000000000000051 /* Prepare MFA browser host */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			name = "Prepare MFA browser host";
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ \"$PLATFORM_NAME\" = iphonesimulator ]; then\n    /bin/sh \"$SRCROOT/../../../MSAL/test/automation/tests/mfa/playwright/start_host.sh\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		FA3100000000000000000071 /* Sources */ = {

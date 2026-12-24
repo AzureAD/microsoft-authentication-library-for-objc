@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import re
 import socket
+import subprocess
+import sys
 from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout, sync_playwright
@@ -24,6 +26,9 @@ ACTIVATION_HOST = "mobileappcommunicator.auth.microsoft.com"
 PAGE_TIMEOUT = 30_000
 ENROLLMENT_TIMEOUT = 300_000
 NATIVE_TIMEOUT = 300
+XCODE_IDLE_TIMEOUT = 600
+STARTUP_TIMEOUT = 10
+HOST_READY = b"1"
 MAX_COMMAND_BYTES = 32
 MAX_NEXT_STEPS = 4
 APPROVAL = re.compile(r"approve sign[- ]in request|try it out|enter the number shown in the app", re.I)
@@ -276,31 +281,83 @@ def run_flow(connection, browser):
             send(connection, {"state": "confirmed"})
 
 
+def serve(listener):
+    while True:
+        try:
+            connection, _ = listener.accept()
+        except TimeoutError:
+            return
+        with connection:
+            try:
+                # The scheme's liveness probe connects and closes without a test command.
+                connection.settimeout(NATIVE_TIMEOUT)
+                if not connection.recv(1, socket.MSG_PEEK):
+                    continue
+                with sync_playwright() as playwright:
+                    with playwright.chromium.launch(headless=False) as browser:
+                        run_flow(connection, browser)
+            except (FlowError, PlaywrightError, OSError, KeyError, ValueError, TypeError) as error:
+                # Playwright diagnostics can include typed values and redirect URLs.
+                print(str(error) if isinstance(error, FlowError) else type(error).__name__, flush=True)
+                try:
+                    state = "passwordSubmissionFailed" if isinstance(error, PasswordSubmissionError) else "failed"
+                    send(connection, {"state": state})
+                except OSError:
+                    print("Simulator disconnected.", flush=True)
+
+
 def main():
     os.umask(0o077)
-    SOCKET_DIRECTORY.mkdir(mode=0o700)
+    inherited = sys.argv[1:2] == ["--listener"]
+    if inherited:
+        listener = socket.socket(fileno=int(sys.argv[2]))
+        listener.settimeout(XCODE_IDLE_TIMEOUT)
+    else:
+        SOCKET_DIRECTORY.mkdir(mode=0o700, exist_ok=True)
+        directory = SOCKET_DIRECTORY.lstat()
+        if SOCKET_DIRECTORY.is_symlink() or directory.st_uid != os.getuid() or directory.st_mode & 0o077:
+            raise FlowError("The MFA socket directory must be private and owned by the current user")
+        if SOCKET_PATH.is_socket():
+            with socket.socket(socket.AF_UNIX) as probe:
+                probe.settimeout(1)
+                try:
+                    probe.connect(str(SOCKET_PATH))
+                except ConnectionRefusedError:
+                    SOCKET_PATH.unlink()
+                else:
+                    print("Reusing the running MFA browser host.")
+                    return
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(str(SOCKET_PATH))
+        listener.listen(1)
+    handed_off = False
     try:
-        with socket.socket(socket.AF_UNIX) as listener, sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=False)
-            listener.bind(str(SOCKET_PATH))
-            listener.listen(1)
+        with listener:
+            if sys.argv[1:] == ["--xcode"]:
+                # Bind before returning to Xcode so the first simulator connection can queue.
+                parent, child = socket.socketpair()
+                with parent:
+                    with child:
+                        subprocess.Popen(
+                            [sys.executable, "-I", __file__, "--listener", str(listener.fileno()), str(child.fileno())],
+                            pass_fds=(listener.fileno(), child.fileno()), start_new_session=True,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        )
+                    parent.settimeout(STARTUP_TIMEOUT)
+                    if parent.recv(len(HOST_READY)) != HOST_READY:
+                        raise FlowError("MFA browser host exited before accepting connections")
+                handed_off = True
+                print("MFA browser host is ready.")
+                return
+            if inherited:
+                with socket.socket(fileno=int(sys.argv[3])) as startup:
+                    startup.sendall(HOST_READY)
             print("Ready for MFA simulator tests. Stop with Ctrl+C.", flush=True)
-            while True:
-                connection, _ = listener.accept()
-                with connection:
-                    try:
-                        run_flow(connection, browser)
-                    except (FlowError, PlaywrightError, OSError, KeyError, ValueError, TypeError) as error:
-                        # Playwright diagnostics can include typed values and redirect URLs.
-                        print(str(error) if isinstance(error, FlowError) else type(error).__name__, flush=True)
-                        try:
-                            state = "passwordSubmissionFailed" if isinstance(error, PasswordSubmissionError) else "failed"
-                            send(connection, {"state": state})
-                        except OSError:
-                            print("Simulator disconnected.", flush=True)
+            serve(listener)
     finally:
-        SOCKET_PATH.unlink(missing_ok=True)
-        SOCKET_DIRECTORY.rmdir()
+        if not handed_off:
+            SOCKET_PATH.unlink(missing_ok=True)
+            SOCKET_DIRECTORY.rmdir()
 
 
 if __name__ == "__main__":

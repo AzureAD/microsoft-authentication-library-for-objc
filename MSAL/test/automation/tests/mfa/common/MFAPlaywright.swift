@@ -10,7 +10,11 @@ import Foundation
 /// One simulator test owns one isolated browser context on the Mac.
 final class MFAPlaywright {
     enum Failure: Error {
-        case startPlaywrightHostOnMac
+        case socketPathTooLong
+        case socketCreationFailed(errno: Int32)
+        case browserHostUnavailable(errno: Int32)
+        case connectionFailed(errno: Int32)
+        case socketConfigurationFailed(errno: Int32)
         case connectionLost
         case invalidResponse
         case invalidPlaywrightAccountConfiguration
@@ -45,12 +49,12 @@ final class MFAPlaywright {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-        guard path.count <= MemoryLayout.size(ofValue: address.sun_path) else { throw Failure.startPlaywrightHostOnMac }
+        guard path.count <= MemoryLayout.size(ofValue: address.sun_path) else { throw Failure.socketPathTooLong }
         withUnsafeMutableBytes(of: &address.sun_path) { destination in
             path.withUnsafeBytes { destination.copyBytes(from: $0) }
         }
         descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard descriptor >= 0 else { throw Failure.startPlaywrightHostOnMac }
+        guard descriptor >= 0 else { throw Failure.socketCreationFailed(errno: errno) }
         do {
             var timeout = timeval(tv_sec: Self.timeoutSeconds, tv_usec: 0)
             var enabled: Int32 = 1
@@ -59,10 +63,16 @@ final class MFAPlaywright {
                     Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
                 }
             }
-            guard connected == 0,
-                  setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size)) == 0,
+            guard connected == 0 else {
+                let code = errno
+                if code == ENOENT || code == ECONNREFUSED {
+                    throw Failure.browserHostUnavailable(errno: code)
+                }
+                throw Failure.connectionFailed(errno: code)
+            }
+            guard setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size)) == 0,
                   setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0 else {
-                throw Failure.startPlaywrightHostOnMac
+                throw Failure.socketConfigurationFailed(errno: errno)
             }
             guard try request("ready").state == .ready else { throw Failure.invalidResponse }
         } catch {

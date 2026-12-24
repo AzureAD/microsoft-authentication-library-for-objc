@@ -5,7 +5,7 @@ Registration resets the existing Authenticator method and deletion removes it.
 Set `native_auth.eeid_mfa_username` and `native_auth.eeid_mfa_password` in
 `~/aadtests/conf.json` on the Mac. Keep that file private and outside the checkout.
 
-## Start the Mac browser (Chromium tests only)
+## One-time setup (Chromium tests only)
 
 From the repository root, with Python 3.11:
 
@@ -15,13 +15,22 @@ python3 -m venv "$HOME/.venvs/msal-mfa"
 source "$HOME/.venvs/msal-mfa/bin/activate"
 python -m pip install -r requirements.txt
 python -m playwright install chromium
-python browser_host.py
 ```
 
-Leave the terminal open at `Ready for MFA simulator tests`. On subsequent runs,
-activate the environment and start `browser_host.py` again. Stop it with Ctrl+C.
-The host uses a private Unix socket under `~/aadtests/.mfa-playwright` and a fresh
-Chromium context per test. Both processes read the same configuration; passwords
+Run tests directly in Xcode. The `MSALMfaE2ETests` simulator build phase and
+the scheme's Test pre-action start or reuse the same Mac helper. The launcher
+waits for the listener to confirm readiness. It looks for Playwright in the virtual environment above,
+then the Python.org 3.11 installation, then Xcode's `python3` search path.
+No terminal or environment activation is needed after setup. Stop any old
+manually started host with Ctrl+C once before switching to automatic startup.
+
+If the host is unavailable, run **Product > Test** with the `MSALMfaSdkSample`
+scheme and check **Prepare MFA browser host** in the UI test target's build log
+for the chosen interpreter, missing prerequisites, or a startup error.
+
+The helper opens Chromium only when a Chromium test connects, closes the browser
+after each test, and exits after 10 idle minutes. It uses a private Unix socket
+under `~/aadtests/.mfa-playwright`. Both processes read the same configuration; passwords
 are not sent over the socket. Do not enable Playwright debug logs or tracing for
 live flows. The host only supports one simulator test at a time.
 
