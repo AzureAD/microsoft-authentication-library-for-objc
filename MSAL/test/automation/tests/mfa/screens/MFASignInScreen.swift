@@ -56,7 +56,8 @@ struct MFASignInScreen {
         while Date() < end {
             if result.exists { return }
             if challenge.hideNumberPromptIfVisible() { sawApproval = true }
-            for browser in [sample, service] {
+            // The sample can expose the web form without exposing Safari's address controls.
+            for browser in [service, sample] {
                 if browser === service && service.state == .notRunning { continue }
                 let web = browser.webViews
                 if submittedPasswordField == nil && !sawApproval {
@@ -68,7 +69,7 @@ struct MFASignInScreen {
                             throw SignInError.passwordFocusUnavailable
                         }
                         // Embedded Safari may hide the secure value. Verify progress from the next screen instead.
-                        try MFASafariScreen.verifyEmbeddedAddress(in: browser, host: Self.loginHost)
+                        try MFASafariScreen.verifyEmbeddedAddress(in: browser, above: focused.frame, host: Self.loginHost)
                         focused.typeText(account.password + Self.submitKey)
                         submittedPasswordField = password
                         end = Date().addingTimeInterval(MFAE2ETestCase.Timeout.authentication)
@@ -77,7 +78,7 @@ struct MFASignInScreen {
                     let username = web.textFields[Self.usernameLabel]
                     if !enteredUsername && username.exists && username.isHittable {
                         username.tap()
-                        try MFASafariScreen.verifyEmbeddedAddress(in: browser, host: Self.loginHost)
+                        try MFASafariScreen.verifyEmbeddedAddress(in: browser, above: username.frame, host: Self.loginHost)
                         username.typeText(account.username + Self.submitKey)
                         enteredUsername = true
                         break

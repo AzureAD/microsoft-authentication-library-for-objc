@@ -108,7 +108,7 @@ final class MFAAutomationHelperTests: XCTestCase {
     @MainActor
     func testEmbeddedSafariRequiresExplicitTransportSecurityAndExactLoginHost() {
         let host = "login.microsoftonline.com"
-        for address in ["https://\(host)/common", "Secure, \(host)", "\(host), secure"] {
+        for address in ["https://\(host)/common", "Secure, \(host)", "\(host), secure", "\(host), Secure", "Secure Connection, \(host)"] {
             XCTAssertTrue(MFASafariScreen.matchesEmbeddedAddress(address, host: host))
         }
         for address in [host, "http://\(host)", "Secure, other.example", "https://\(host).example",
@@ -118,12 +118,59 @@ final class MFAAutomationHelperTests: XCTestCase {
     }
 
     @MainActor
+    func testEmbeddedSafariMultipleDoneButtonsOnlyMatchTitleAboveInput() {
+        let done = CGRect(x: 8, y: 74, width: 60, height: 44)
+        let accessory = done.offsetBy(dx: 0, dy: 500)
+        let buttons = [accessory, done]
+        let title = CGRect(x: 96, y: 84, width: 220, height: 24)
+        let input = CGRect(x: 24, y: 300, width: 320, height: 40)
+        let lock = CGRect(x: 74, y: 88, width: 14, height: 16)
+
+        XCTAssertTrue(MFASafariScreen.isEmbeddedTitleFrame(title, beside: buttons, above: input))
+        XCTAssertTrue(MFASafariScreen.isEmbeddedTitleFrame(title, beside: [done, done], above: input))
+        XCTAssertFalse(MFASafariScreen.isEmbeddedTitleFrame(title.offsetBy(dx: 0, dy: 100), beside: buttons, above: input))
+        XCTAssertFalse(MFASafariScreen.isEmbeddedTitleFrame(title.offsetBy(dx: 0, dy: 500), beside: buttons, above: input))
+        XCTAssertTrue(MFASafariScreen.isEmbeddedLockFrame(lock, before: title, beside: buttons))
+        XCTAssertFalse(MFASafariScreen.isEmbeddedLockFrame(lock.offsetBy(dx: 0, dy: 500), before: title, beside: buttons))
+    }
+
+    @MainActor
+    func testEmbeddedSafariTitleRequiresMatchingHostAndSecureEvidence() {
+        let host = "login.microsoftonline.com"
+        func matches(_ label: String, _ value: String, secureIcon: Bool = false) -> Bool {
+            MFASafariScreen.matchesEmbeddedTitle(label: MFASafariScreen.embeddedPart(label, host: host),
+                                                 value: MFASafariScreen.embeddedPart(value, host: host),
+                                                 secureIcon: secureIcon)
+        }
+
+        XCTAssertTrue(matches(host, "Secure"))
+        XCTAssertTrue(matches(host, "Secure Connection"))
+        XCTAssertTrue(matches(host, "", secureIcon: true))
+        XCTAssertTrue(matches("Secure, \(host)", ""))
+        XCTAssertTrue(matches("Address", "https://\(host)/"))
+        XCTAssertTrue(matches("Address", "\u{200E}\(host)\u{200E}, secure"))
+        XCTAssertTrue(matches("Address", "secure and validated, \u{200E}\(host)\u{200E}"))
+        XCTAssertTrue(matches("Address", "\(host),\u{00A0}secure and validated"))
+        XCTAssertFalse(matches("Address", "\u{200E}\(host)\u{200E}, not secure"))
+        XCTAssertFalse(matches("Address", "\(host).example, secure and validated"))
+        XCTAssertFalse(matches("Address", "\(host), secure, not secure"))
+        XCTAssertFalse(matches("Address", "\(host), secure and validated,"))
+        XCTAssertFalse(matches(host, ""))
+        XCTAssertFalse(matches(host, "Not secure", secureIcon: true))
+        XCTAssertFalse(matches(host, "https://other.example", secureIcon: true))
+        XCTAssertFalse(matches("\(host).example", "Secure", secureIcon: true))
+        XCTAssertFalse(matches("Not secure, \(host)", "Secure"))
+        XCTAssertFalse(matches("Address", "Secure", secureIcon: true))
+    }
+
+    @MainActor
     func testEnrollmentDestinationExcludesIntermediateSignInScreens() {
         let destination = EntraMFAAccountRegistrationTests.enrollmentDestination
-        for label in ["Security info", "Add sign-in method", "Scan the QR code to add your account"] {
+        for label in ["Security info", "Add sign-in method", "Scan the QR code to add your account",
+                      "Keep your account secure", "Let's keep your account secure", "Let\u{2019}s keep your account secure"] {
             XCTAssertTrue(destination.evaluate(with: ["label": label]))
         }
-        for label in ["Stay signed in?", "Enter password", "Sign in with Microsoft Authenticator", "Sign in failed"] {
+        for label in ["Stay signed in?", "Enter password", "Sign in with Microsoft Authenticator", "Sign in failed", "Next"] {
             XCTAssertFalse(destination.evaluate(with: ["label": label]))
         }
     }

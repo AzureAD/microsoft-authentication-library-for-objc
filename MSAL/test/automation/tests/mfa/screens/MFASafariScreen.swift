@@ -15,6 +15,11 @@ struct MFASafariScreen {
     private static let secureScheme = "https"
     private static let secureAddressPrefix = "Secure, "
     private static let secureAddressSuffix = ", secure"
+    private static let secureIndicator = "secure"
+    private static let secureConnection = "secure connection"
+    private static let secureValidatedIndicator = "secure and validated"
+    private static let addressSeparator = ","
+    private static let addressPadding = directionMarks.union(.whitespaces)
     private static let privateAddressSuffix = " \u{2014} Private"
     let app = XCUIApplication(bundleIdentifier: MFASafariScreen.bundleIdentifier)
 
@@ -150,25 +155,86 @@ struct MFASafariScreen {
         return value
     }
 
-    static func verifyEmbeddedAddress(in browser: XCUIApplication, host: String) throws {
-        // Unlike standalone Safari, the sheet has no independently verified secure window.
-        let address = NSPredicate(format: "identifier == %@ OR (elementType == %@ AND label == %@)",
-                                  addressIdentifier, NSNumber(value: XCUIElement.ElementType.textField.rawValue), Tab.address)
-        let bars = browser.descendants(matching: .any).matching(NSPredicate(
-            format: "elementType IN %@", [XCUIElement.ElementType.navigationBar.rawValue, XCUIElement.ElementType.toolbar.rawValue]
-        ))
-        let fields = bars.descendants(matching: .any).matching(address)
-        guard fields.count == 1, browser.webViews.descendants(matching: .any).matching(address).count == 0,
-              let value = fields.element.value as? String, matchesEmbeddedAddress(value, host: host) else {
-            throw SignInError.unverifiedEmbeddedOrigin
+    static func verifyEmbeddedAddress(in browser: XCUIApplication, above input: CGRect, host: String) throws {
+        // Read one snapshot so the title and TLS indicator belong to the same sheet and navigation.
+        func nativeElements(_ node: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+            guard node.elementType != .webView, node.elementType != .keyboard else { return [] }
+            return [node] + node.children.flatMap(nativeElements)
+        }
+        let elements = nativeElements(try browser.snapshot())
+        let bars = elements.filter { $0.elementType == .navigationBar || $0.elementType == .toolbar }
+        let done = elements.filter { $0.elementType == .button && $0.label == Tab.done }.map(\.frame)
+        // Safari can expose multiple Done buttons. Count each address once, not once per matching button.
+        let titles = elements.filter { element in
+            guard isEmbeddedTitleFrame(element.frame, beside: done, above: input) else { return false }
+            let value = element.value as? String ?? ""
+            return [element.label, value].contains { $0.contains(".") || $0.contains("://") }
+        }
+        let fields = bars.flatMap(nativeElements).filter {
+            $0.identifier == addressIdentifier || ($0.elementType == .textField && $0.label == Tab.address)
+        }
+        let candidates = titles.isEmpty ? fields : titles
+        let secureIcon = titles.count == 1 && elements.contains { icon in
+            icon.elementType == .image && isSecureIndicator(icon.label)
+                && isEmbeddedLockFrame(icon.frame, before: titles[0].frame, beside: done)
+        }
+        guard fields.count <= 1, candidates.count == 1, let title = candidates.first,
+              fields.allSatisfy({ $0.frame == title.frame && $0.label == title.label && ($0.value as? String) == (title.value as? String) }) else {
+            throw SignInError.unverifiedEmbeddedOrigin(barCount: bars.count, doneCount: done.count, titleCount: titles.count,
+                                                       fieldCount: fields.count, secureIcon: secureIcon)
+        }
+        let label = embeddedPart(title.label, host: host)
+        let value = embeddedPart(title.value as? String ?? "", host: host)
+        guard matchesEmbeddedTitle(label: label, value: value, secureIcon: secureIcon) else {
+            throw SignInError.unverifiedEmbeddedTitle(label: label, value: value, secureIcon: secureIcon)
         }
     }
 
+    static func isEmbeddedTitleFrame(_ frame: CGRect, beside buttons: [CGRect], above input: CGRect) -> Bool {
+        guard !input.isEmpty, !frame.isEmpty, frame.maxY <= input.minY else { return false }
+        return buttons.contains { !$0.isEmpty && frame.minX >= $0.maxX && frame.minY <= $0.midY && frame.maxY >= $0.midY }
+    }
+
+    static func isEmbeddedLockFrame(_ icon: CGRect, before title: CGRect, beside buttons: [CGRect]) -> Bool {
+        guard !icon.isEmpty, icon.maxX <= title.minX else { return false }
+        return buttons.contains {
+            !$0.isEmpty && $0.maxX <= icon.minX && (icon.minY...icon.maxY).contains($0.midY)
+                && (title.minY...title.maxY).contains($0.midY)
+        }
+    }
+
+    enum EmbeddedPart {
+        case empty, addressLabel, expectedHost, secureHost, securityIndicator, unrecognizedDecoration, unexpected
+    }
+
+    private static func isSecureIndicator(_ text: String) -> Bool {
+        let normalized = text.lowercased()
+        return normalized == secureIndicator || normalized == secureConnection || normalized == secureValidatedIndicator
+    }
+
+    static func embeddedPart(_ text: String, host: String) -> EmbeddedPart {
+        let part = text.trimmingCharacters(in: addressPadding).lowercased()
+        if part.isEmpty { return .empty }
+        if part == Tab.address.lowercased() { return .addressLabel }
+        if isSecureIndicator(part) { return .securityIndicator }
+        if part == host { return .expectedHost }
+        if matchesEmbeddedAddress(part, host: host) { return .secureHost }
+        return part.contains(host) ? .unrecognizedDecoration : .unexpected
+    }
+
+    static func matchesEmbeddedTitle(label: EmbeddedPart, value: EmbeddedPart, secureIcon: Bool) -> Bool {
+        let parts = [label, value]
+        guard !parts.contains(.unexpected), !parts.contains(.unrecognizedDecoration) else { return false }
+        return parts.contains(.secureHost) || (parts.contains(.expectedHost) && (secureIcon || parts.contains(.securityIndicator)))
+    }
+
     static func matchesEmbeddedAddress(_ value: String, host: String) -> Bool {
-        let address = value.trimmingCharacters(in: directionMarks)
-        guard address.hasPrefix(secureAddressPrefix) || address.hasSuffix(secureAddressSuffix)
-                || address.lowercased().hasPrefix("\(secureScheme)://") else { return false }
-        return matchesSafariAddress(address, host: host)
+        let address = value.trimmingCharacters(in: addressPadding).lowercased()
+        if address.hasPrefix("\(secureScheme)://") { return matchesSafariAddress(address, host: host) }
+        // Safari can wrap just the host in left-to-right marks before appending its security label.
+        let parts = address.components(separatedBy: addressSeparator).map { $0.trimmingCharacters(in: addressPadding) }
+        return parts.count == 2 && ((parts[0] == host && isSecureIndicator(parts[1]))
+            || (isSecureIndicator(parts[0]) && parts[1] == host))
     }
 
     static func matchesSafariAddress(_ value: String, host: String) -> Bool {
@@ -197,7 +263,8 @@ struct MFASafariScreen {
         case addressValueUnavailable
         case ambiguousAddressField
         case unexpectedSignInOrigin
-        case unverifiedEmbeddedOrigin
+        case unverifiedEmbeddedOrigin(barCount: Int, doneCount: Int, titleCount: Int, fieldCount: Int, secureIcon: Bool)
+        case unverifiedEmbeddedTitle(label: EmbeddedPart, value: EmbeddedPart, secureIcon: Bool)
     }
 
     private func waitForWindow() throws {

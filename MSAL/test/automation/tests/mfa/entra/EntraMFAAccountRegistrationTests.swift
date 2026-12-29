@@ -244,8 +244,11 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
 
     @MainActor
     static var enrollmentDestination: NSPredicate {
-        NSPredicate(format: "label BEGINSWITH[c] %@ OR label IN[c] %@",
-                    addMethod, ["Security info", "Keep your account secure", "Set up your account", qrHeading, manualHeading])
+        let headings = [
+            "Security info", "Keep your account secure", "Let's keep your account secure",
+            "Let\u{2019}s keep your account secure", "Set up your account", qrHeading, manualHeading
+        ]
+        return NSPredicate(format: "label BEGINSWITH[c] %@ OR label IN[c] %@", addMethod, headings)
     }
 
     @MainActor

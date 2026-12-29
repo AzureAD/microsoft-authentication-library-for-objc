@@ -85,9 +85,13 @@ Safari declines “Stay signed in?” on the verified login host. Both browsers
 stay in the Microsoft Authenticator push wizard rather than choosing another app.
 
 Run `testMFADeletion` last. The sample uses embedded Safari for deletion in both
-flows. If embedded Safari does not expose a unique address with an explicit HTTPS
-or secure indicator in browser chrome, automated credential entry stops with
-`unverifiedEmbeddedOrigin`. If the simulator is empty, the test first enrolls
+flows. The test checks the browser address or the Safari sheet's read-only title
+and requires HTTPS or an explicit secure indicator in the same browser row.
+It checks SafariViewService first and excludes web content and the keyboard.
+`unverifiedEmbeddedOrigin` reports missing or ambiguous controls. For a single
+title, `unverifiedEmbeddedTitle` reports only label and value categories and
+whether a secure icon was recognized. A bare host is not proof of HTTPS.
+If the simulator is empty, the test first enrolls
 using standalone Safari.
 
 For offline browser checks, use the Python interpreter with Playwright installed.
