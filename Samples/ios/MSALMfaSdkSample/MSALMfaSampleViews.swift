@@ -555,6 +555,7 @@ final class MSALMfaSampleChallengeAlertController: UIViewController, UIScrollVie
         guard isRefreshPending, !isDraggingAccounts, refreshTask == nil else { return }
         isRefreshPending = false
         refreshTask = Task { @MainActor in
+            guard !Task.isCancelled else { return }
             await self.model.refreshChallengeFromAccounts()
             guard !Task.isCancelled else { return }
             // End the owned indicator before presenting UIKit's modal alert.
@@ -569,10 +570,13 @@ final class MSALMfaSampleChallengeAlertController: UIViewController, UIScrollVie
         cancelTemporaryHide()
         isRefreshPending = false
         isDraggingAccounts = false
-        refreshTask?.cancel()
-        refreshTask = nil
+        if let refreshTask
+        {
+            refreshTask.cancel()
+            self.refreshTask = nil
+            model.cancelAccountsRefresh()
+        }
         endRefreshing()
-        model.cancelChallengeFlow()
     }
 
     private func endRefreshing()

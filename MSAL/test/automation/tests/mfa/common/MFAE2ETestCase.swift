@@ -26,10 +26,15 @@ class MFAE2ETestCase: XCTestCase {
     }
 
     private static let configurationPathKey = "MSAL_AUTOMATION_CONF_PATH"
+    private static let playwrightDirectoryKey = "MSAL_MFA_PLAYWRIGHT_DIRECTORY"
+    private static let liveTestsKey = "MSAL_MFA_LIVE_TESTS"
 
     func playwrightBrowser() throws -> MFAPlaywright {
-        let path = try XCTUnwrap(ProcessInfo.processInfo.environment[Self.configurationPathKey])
-        return try MFAPlaywright(directory: URL(fileURLWithPath: path).deletingLastPathComponent())
+        let environment = ProcessInfo.processInfo.environment
+        let config = try XCTUnwrap(environment[Self.configurationPathKey])
+        let scripts = try XCTUnwrap(environment[Self.playwrightDirectoryKey])
+        return try MFAPlaywright(configurationDirectory: URL(fileURLWithPath: config).deletingLastPathComponent(),
+                                 scriptsDirectory: URL(fileURLWithPath: scripts))
     }
 
     enum Timeout {
@@ -39,15 +44,17 @@ class MFAE2ETestCase: XCTestCase {
         static let pushDelivery: TimeInterval = 3
     }
 
-    override func setUp() {
-        super.setUp()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        try XCTSkipUnless(ProcessInfo.processInfo.environment[Self.liveTestsKey] == "YES",
+                          "Select MSALMfaE2ETests to run live tests that change MFA registrations.")
         continueAfterFailure = false
     }
 
     func loadTestAccount() throws -> MFATestAccount {
         // The simulator reads the automation file in place; never bundle the lab's credentials with the sample.
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment[Self.configurationPathKey],
-                                 "Run with the MSALMfaSdkSample scheme to locate ~/aadtests/conf.json.")
+                                 "Run with the MSALMfaE2ETests scheme to locate ~/aadtests/conf.json.")
         let data = try Data(contentsOf: URL(fileURLWithPath: path))
         let account = try JSONDecoder().decode(Configuration.self, from: data).account
         XCTAssertFalse(account.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

@@ -8,6 +8,10 @@
 set -eu
 
 # Single-test runs and Test Without Building can use different Xcode hooks.
+if [ "${PLATFORM_NAME:-}" != iphonesimulator ]; then
+    exit 0
+fi
+
 if [ ! -f "$HOME/aadtests/conf.json" ]; then
     echo "Skipping MFA browser host: ~/aadtests/conf.json is missing."
     exit 0

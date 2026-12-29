@@ -5,6 +5,7 @@
 // See the LICENSE file in the project root for more information.
 
 import CoreImage
+import CryptoKit
 import Darwin
 import Foundation
 import XCTest
@@ -66,8 +67,17 @@ final class MFAPlaywright {
     private var descriptor: Int32
     private var pendingData = Data()
 
-    init(directory: URL) throws {
-        let path = directory.appendingPathComponent(".mfa-playwright/browser.sock").path.utf8CString
+    static func socketName(scriptsDirectory: URL) -> String {
+        // Match host_launcher.py and keep the Unix socket path within sun_path.
+        let directory = scriptsDirectory.standardizedFileURL.resolvingSymlinksInPath().path.precomposedStringWithCanonicalMapping
+        let digestBytes = 12
+        let key = SHA256.hash(data: Data(directory.utf8)).prefix(digestBytes).map { String(format: "%02x", $0) }.joined()
+        return "\(key).sock"
+    }
+
+    init(configurationDirectory: URL, scriptsDirectory: URL) throws {
+        let directory = configurationDirectory.appendingPathComponent(".mfa-playwright")
+        let path = directory.appendingPathComponent(Self.socketName(scriptsDirectory: scriptsDirectory)).path.utf8CString
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
@@ -237,7 +247,7 @@ final class MFAPlaywright {
         case .chromiumInstallFailed:
             throw Failure.setupFailed("Chromium download failed. Check network access and available disk space.")
         case .browserHostStartupFailed:
-            throw Failure.setupFailed("Check the Prepare MFA browser host build log and Python environment.")
+            throw Failure.setupFailed("Check the MSALMfaE2ETests scheme's Prepare MFA browser host action and Python environment.")
         case .invalidConfiguration: throw Failure.invalidPlaywrightAccountConfiguration
         case .passwordSubmissionFailed: throw Failure.passwordSubmissionFailed
         case .failed: throw Failure.browserFailed

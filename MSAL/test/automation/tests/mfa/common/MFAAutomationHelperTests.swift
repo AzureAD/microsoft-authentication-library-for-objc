@@ -11,6 +11,15 @@ import Network
 import XCTest
 
 final class MFAAutomationHelperTests: XCTestCase {
+    func testBrowserSocketMatchesLauncherForCanonicalCheckoutPath() {
+        let scripts = URL(fileURLWithPath: "/worktrees/one/./playwright")
+        let other = URL(fileURLWithPath: "/worktrees/two/playwright")
+        let socket = MFAPlaywright.socketName(scriptsDirectory: scripts)
+
+        XCTAssertEqual(socket, "f640c23dfb6f962770cff219.sock")
+        XCTAssertNotEqual(socket, MFAPlaywright.socketName(scriptsDirectory: other))
+    }
+
     #if DEBUG && targetEnvironment(simulator)
     func testQRHandoffClosesWithoutSendingLinkForWrongNonce() throws {
         let link = try XCTUnwrap(URL(string: "https://example.invalid/fixture"))

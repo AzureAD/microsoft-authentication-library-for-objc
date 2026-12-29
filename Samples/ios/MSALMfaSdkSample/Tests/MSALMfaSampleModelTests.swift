@@ -26,6 +26,7 @@
 //------------------------------------------------------------------------------
 
 import XCTest
+import Combine
 import SwiftUI
 import UIKit
 import LocalAuthentication
@@ -185,6 +186,43 @@ final class MSALMfaSampleModelTests: XCTestCase
         delegate.select(.legacy)
         XCTAssertTrue(delegate.model === legacy)
         XCTAssertTrue(delegate.model.requiresAppLock)
+    }
+
+    @MainActor
+    func testCancelRefresh_doesNotPublishDuringTeardownOrDiscardPendingChallenge()
+    {
+        let model = makeModel()
+        let challenge = session()
+        model.receivePushSessions([challenge])
+        let controller = MSALMfaSampleChallengeAlertController(model: model, content: AnyView(EmptyView()), onResponse: { _, _, _ in })
+        var published = false
+        let observation = model.objectWillChange.sink { _ in published = true }
+
+        controller.cancelRefresh()
+
+        observation.cancel()
+        XCTAssertFalse(published)
+        XCTAssertTrue(model.challengePrompt?.session === challenge)
+    }
+
+    @MainActor
+    func testCancelAccountsRefresh_defersPublicationAndIgnoresLateResult() async
+    {
+        let discovery = Gate<[MSALNativeAuthMFAAuthSession]>()
+        let model = makeModel(loadChallenges: { await discovery.wait() })
+        let refresh = Task { await model.refreshChallengeFromAccounts() }
+        await fulfillment(of: [discovery.entered], timeout: 2)
+        var published = false
+        let observation = model.objectWillChange.sink { _ in published = true }
+
+        model.cancelAccountsRefresh()
+
+        observation.cancel()
+        XCTAssertFalse(published)
+        discovery.resume([session()])
+        await refresh.value
+        XCTAssertFalse(model.isLoadingChallenge)
+        XCTAssertNil(model.challengePrompt)
     }
 
     @MainActor

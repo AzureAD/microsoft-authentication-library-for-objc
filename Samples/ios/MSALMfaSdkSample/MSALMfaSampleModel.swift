@@ -723,9 +723,15 @@ final class MSALMfaSampleModel: ObservableObject
         presentNextPush()
     }
 
+    func cancelAccountsRefresh()
+    {
+        // SwiftUI can dismantle the controller during a view update. Let the task publish cleanup when it returns.
+        accountsRefresh?.task.cancel()
+    }
+
     func cancelChallengeFlow()
     {
-        accountsRefresh?.task.cancel()
+        cancelAccountsRefresh()
         accountsRefresh = nil
         challengePrompt = nil
         isLoadingChallenge = false

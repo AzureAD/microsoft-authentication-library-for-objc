@@ -4,9 +4,12 @@
 # This code is licensed under the MIT License.
 # See the LICENSE file in the project root for more information.
 
+from contextlib import ExitStack
+import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -23,6 +26,51 @@ from host_launcher import SetupError, browser_python, main, remove_owned_socket,
 
 
 class BrowserLifecycleTests(unittest.TestCase):
+    @patch("host_launcher.sys.argv", ["host_launcher.py", "--xcode"])
+    def test_two_checkouts_keep_independent_listeners_and_browser_files(self):
+        original_mask = os.umask(0o077)
+        self.addCleanup(os.umask, original_mask)
+        with tempfile.TemporaryDirectory(dir="/tmp") as root, ExitStack() as stack:
+            home = Path(root)
+            (home / "aadtests").mkdir()
+            stack.enter_context(patch.object(Path, "home", return_value=home))
+            listeners = []
+
+            def inherit_listener(command, *, pass_fds, **kwargs):
+                # Keep both real listening sockets open without leaving background processes.
+                listener, startup = pass_fds
+                listeners.append(stack.enter_context(socket.socket(fileno=os.dup(listener))))
+                with socket.socket(fileno=os.dup(startup)) as handshake:
+                    handshake.sendall(launcher.HOST_READY)
+
+            launchers = []
+            for checkout, version in [("first", "1.2.3"), ("second", "4.5.6")]:
+                scripts = home / checkout / "playwright"
+                scripts.mkdir(parents=True)
+                script = shutil.copy(Path(__file__).with_name("host_launcher.py"), scripts)
+                (scripts / "requirements.txt").write_text(f"playwright=={version}\n")
+                (scripts / "browser_host.py").write_text(
+                    f"import socket, sys\nsocket.socket(fileno=int(sys.argv[1])).sendall(b'{checkout}')\n"
+                )
+                spec = importlib.util.spec_from_file_location(checkout, script)
+                launcher = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(launcher)
+                with patch.object(subprocess, "Popen", side_effect=inherit_listener):
+                    launcher.main()
+                launchers.append((launcher, checkout, version))
+
+            self.assertEqual(len(listeners), 2)
+            for listener, (launcher, checkout, version) in zip(listeners, launchers):
+                with socket.socket(socket.AF_UNIX) as client, patch.object(launcher, "has_playwright", return_value=True) as installed:
+                    client.settimeout(launcher.STARTUP_TIMEOUT)
+                    client.connect(str(launcher.SOCKET_PATH))
+                    client.sendall(launcher.TEST_READY)
+                    single_request = Mock()
+                    single_request.accept.side_effect = [listener.accept(), socket.timeout()]
+                    launcher.serve(single_request)
+                    installed.assert_called_once_with(launcher.EXISTING_PYTHONS[0], version)
+                    self.assertEqual(client.recv(64), checkout.encode())
+
     @patch("host_launcher.STARTUP_TIMEOUT", 0.05)
     @patch("host_launcher.sys.argv", ["host_launcher.py", "--xcode"])
     @patch("host_launcher.subprocess.Popen")

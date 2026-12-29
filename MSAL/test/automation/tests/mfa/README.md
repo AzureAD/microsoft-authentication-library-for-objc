@@ -1,7 +1,13 @@
 # Entra MFA UI tests
 
-Use a dedicated English-language iOS simulator and a disposable test account.
-Registration resets the existing Authenticator method and deletion removes it.
+**Offline (default):** In `MSAL.xcworkspace`, select `MSALMfaSdkSample` and use
+**Product > Test** to run the sample model and automation helper tests. This
+does not start the browser host or use a configured account.
+
+**Live (opt-in):** Select `MSALMfaE2ETests` only with a dedicated English-language
+iOS simulator and a disposable test account. Registration resets the existing
+Authenticator method and deletion removes it. The live test classes require the
+scheme's `MSAL_MFA_LIVE_TESTS=YES` setting even when selected individually.
 Set `native_auth.eeid_mfa_username` and `native_auth.eeid_mfa_password` in
 `~/aadtests/conf.json` on the Mac. Keep that file private and outside the checkout.
 
@@ -11,7 +17,7 @@ Run the tests directly in Xcode. The Mac needs Python 3.9 or newer with `venv`
 and `ensurepip` (Python 3.11 recommended). No manual Playwright installation,
 terminal session, or environment activation is required.
 
-The `MSALMfaE2ETests` simulator build phase and the scheme's Test pre-action
+The `MSALMfaE2ETests` scheme's Build and Test pre-actions
 start or reuse a Python listener. Neither hook installs packages. Only a
 Chromium test's startup request triggers setup:
 
@@ -27,19 +33,21 @@ and launching the browser. Cached steps are skipped. Only missing packages or
 browser downloads need network access. If setup fails, correct the issue
 reported in Xcode and rerun the test. Safari and model tests do not trigger downloads.
 
-If the host is unavailable, run **Product > Test** with the `MSALMfaSdkSample`
-scheme and check **Prepare MFA browser host** in the UI test target's build log
+If the host is unavailable, run **Product > Build For > Testing** with the
+`MSALMfaE2ETests` scheme and check **Prepare MFA browser host** in the build log
 for the chosen interpreter, missing prerequisites, or a startup error.
 
 The helper opens Chromium only when a Chromium test connects, closes the browser
 after each test, and exits after 10 idle minutes. It uses a private Unix socket
-under `~/aadtests/.mfa-playwright`. Both processes read the same configuration; passwords
+under `~/aadtests/.mfa-playwright`. The socket name is derived from the resolved
+Playwright script directory so each checkout uses its own listener, browser script,
+and dependency pin. Both processes read the same configuration; passwords
 are not sent over the socket. Do not enable Playwright debug logs or tracing for
 live flows. The host only supports one simulator test at a time.
 
 ## Run in Xcode
 
-Select `MSALMfaSdkSample` and choose a column in `MSALMfaE2ETests`. Run registration
+Select the `MSALMfaE2ETests` scheme and choose a column below. Run registration
 then sign-in individually. Both flows share the same account and simulator, so
 do not run them in parallel. Each registration replaces the previous enrollment.
 

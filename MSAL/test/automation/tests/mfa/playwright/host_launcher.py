@@ -6,6 +6,7 @@
 
 """Standard-library listener. Only a Chromium test may trigger installation."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,12 +14,17 @@ import re
 import socket
 import subprocess
 import sys
+import unicodedata
 
 
+SCRIPT_DIRECTORY = Path(__file__).resolve().parent
+# Match MFAPlaywright.socketName without putting a full checkout path in sun_path.
+SOCKET_KEY_BYTES = 12
+SOCKET_KEY = hashlib.sha256(unicodedata.normalize("NFC", str(SCRIPT_DIRECTORY)).encode()).digest()[:SOCKET_KEY_BYTES].hex()
 SOCKET_DIRECTORY = Path.home() / "aadtests" / ".mfa-playwright"
-SOCKET_PATH = SOCKET_DIRECTORY / "browser.sock"
-REQUIREMENTS = Path(__file__).with_name("requirements.txt")
-BROWSER_HOST = Path(__file__).with_name("browser_host.py")
+SOCKET_PATH = SOCKET_DIRECTORY / f"{SOCKET_KEY}.sock"
+REQUIREMENTS = SCRIPT_DIRECTORY / "requirements.txt"
+BROWSER_HOST = SCRIPT_DIRECTORY / "browser_host.py"
 ENVIRONMENT = Path.home() / ".venvs" / "msal-mfa-xcode" / f"{sys.version_info.major}.{sys.version_info.minor}"
 EXISTING_PYTHONS = (Path(sys.executable), Path.home() / ".venvs" / "msal-mfa" / "bin" / "python")
 XCODE_IDLE_TIMEOUT = 600
@@ -88,7 +94,7 @@ def serve(listener):
             try:
                 connection.settimeout(STARTUP_TIMEOUT)
                 with connection.makefile("rb") as stream:
-                    # Xcode's pre-action and build phase also connect as liveness probes.
+                    # The live scheme's Build and Test pre-actions also connect as liveness probes.
                     if stream.readline(len(TEST_READY)) != TEST_READY:
                         continue
                 python = browser_python(connection)
