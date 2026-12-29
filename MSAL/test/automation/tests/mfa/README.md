@@ -69,11 +69,18 @@ Entra confirmation, and persistence. Neither uses camera hardware or falls back
 to manual registration. Do not attach the QR image or activation URL to reports.
 
 The Safari tests open the simulator's standalone Safari app and require unlocked
-Private Browsing. They do not need the Mac host. Both flows use XCUITest for the
-sample app. Browser selection is fixed by the test name, with no fallback.
+Private Browsing. They do not need the Mac host. Close existing private sessions
+before starting. Safari resets
+only the configured registration through the sample, never through the portal's
+Delete button. If a method exists only on the server, clean it up separately.
+Safari declines “Stay signed in?” on the verified login host. Both browsers
+stay in the Microsoft Authenticator push wizard rather than choosing another app.
 
 Run `testMFADeletion` last. The sample uses embedded Safari for deletion in both
-flows. If the simulator is empty, the test first enrolls using standalone Safari.
+flows. If embedded Safari does not expose a unique address with an explicit HTTPS
+or secure indicator in browser chrome, automated credential entry stops with
+`unverifiedEmbeddedOrigin`. If the simulator is empty, the test first enrolls
+using standalone Safari.
 
 For offline browser checks, use the Python interpreter with Playwright installed.
 For example, with the managed Python 3.11 environment, run the following from

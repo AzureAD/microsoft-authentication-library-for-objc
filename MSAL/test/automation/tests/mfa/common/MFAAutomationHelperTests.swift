@@ -96,6 +96,29 @@ final class MFAAutomationHelperTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testEmbeddedSafariRequiresExplicitTransportSecurityAndExactLoginHost() {
+        let host = "login.microsoftonline.com"
+        for address in ["https://\(host)/common", "Secure, \(host)", "\(host), secure"] {
+            XCTAssertTrue(MFASafariScreen.matchesEmbeddedAddress(address, host: host))
+        }
+        for address in [host, "http://\(host)", "Secure, other.example", "https://\(host).example",
+                        "https://\(host)@example.invalid", "https://\(host):8080", "Not secure, \(host)"] {
+            XCTAssertFalse(MFASafariScreen.matchesEmbeddedAddress(address, host: host))
+        }
+    }
+
+    @MainActor
+    func testEnrollmentDestinationExcludesIntermediateSignInScreens() {
+        let destination = EntraMFAAccountRegistrationTests.enrollmentDestination
+        for label in ["Security info", "Add sign-in method", "Scan the QR code to add your account"] {
+            XCTAssertTrue(destination.evaluate(with: ["label": label]))
+        }
+        for label in ["Stay signed in?", "Enter password", "Sign in with Microsoft Authenticator", "Sign in failed"] {
+            XCTAssertFalse(destination.evaluate(with: ["label": label]))
+        }
+    }
+
     func testActivationDetailsParsing() {
         let endpoint = "https://\(EntraMFAAccountRegistrationTests.activationHost)/activatev2/opaque/path?key=opaque%2Fvalue"
         XCTAssertEqual(EntraMFAAccountRegistrationTests.activationURL(from: "URL: \(endpoint)"), endpoint)

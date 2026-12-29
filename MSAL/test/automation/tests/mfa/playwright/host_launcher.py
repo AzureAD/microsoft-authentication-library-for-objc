@@ -104,31 +104,45 @@ def serve(listener):
                     print("Simulator disconnected during setup.", flush=True)
 
 
+def remove_owned_socket(identity):
+    try:
+        current = SOCKET_PATH.lstat()
+        if (current.st_dev, current.st_ino) == identity:
+            SOCKET_PATH.unlink()
+    except FileNotFoundError:
+        pass
+
+
 def main():
     os.umask(0o077)
     inherited = sys.argv[1:2] == ["--listener"]
     if inherited:
         listener = socket.socket(fileno=int(sys.argv[2]))
         listener.settimeout(XCODE_IDLE_TIMEOUT)
+        identity = (int(sys.argv[4]), int(sys.argv[5]))
     else:
         SOCKET_DIRECTORY.mkdir(mode=0o700, exist_ok=True)
         directory = SOCKET_DIRECTORY.lstat()
         if SOCKET_DIRECTORY.is_symlink() or directory.st_uid != os.getuid() or directory.st_mode & 0o077:
             raise SetupError("The MFA socket directory must be private and owned by the current user")
         if SOCKET_PATH.is_socket():
+            previous = SOCKET_PATH.lstat()
             with socket.socket(socket.AF_UNIX) as probe:
                 probe.settimeout(1)
                 try:
                     probe.connect(str(SOCKET_PATH))
                 except ConnectionRefusedError:
-                    SOCKET_PATH.unlink()
+                    remove_owned_socket((previous.st_dev, previous.st_ino))
                 else:
                     print("Reusing the running MFA browser host.")
                     return
         listener = socket.socket(socket.AF_UNIX)
         listener.bind(str(SOCKET_PATH))
+        bound = SOCKET_PATH.lstat()
+        identity = (bound.st_dev, bound.st_ino)
         listener.listen(1)
-    handed_off = False
+    # The parent owns cleanup until the child has acknowledged readiness.
+    owns_path = not inherited
     try:
         with listener:
             if sys.argv[1:] == ["--xcode"]:
@@ -136,25 +150,35 @@ def main():
                 parent, child = socket.socketpair()
                 with parent:
                     with child:
-                        subprocess.Popen(
-                            [sys.executable, "-I", __file__, "--listener", str(listener.fileno()), str(child.fileno())],
+                        process = subprocess.Popen(
+                            [sys.executable, "-I", __file__, "--listener", str(listener.fileno()), str(child.fileno()),
+                             str(identity[0]), str(identity[1])],
                             pass_fds=(listener.fileno(), child.fileno()), start_new_session=True,
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                         )
-                    parent.settimeout(STARTUP_TIMEOUT)
-                    if parent.recv(len(HOST_READY)) != HOST_READY:
-                        raise SetupError("MFA browser host exited before accepting connections")
-                handed_off = True
+                    try:
+                        parent.settimeout(STARTUP_TIMEOUT)
+                        if parent.recv(len(HOST_READY)) != HOST_READY:
+                            raise SetupError("MFA browser host exited before accepting connections")
+                        owns_path = False
+                    finally:
+                        if owns_path:
+                            process.terminate()
+                            try:
+                                process.wait(timeout=STARTUP_TIMEOUT)
+                            except subprocess.TimeoutExpired:
+                                process.kill()
+                                process.wait()
                 print("MFA browser host is ready.")
                 return
             if inherited:
                 with socket.socket(fileno=int(sys.argv[3])) as startup:
                     startup.sendall(HOST_READY)
+                    owns_path = True
             serve(listener)
     finally:
-        if not handed_off:
-            SOCKET_PATH.unlink(missing_ok=True)
-            SOCKET_DIRECTORY.rmdir()
+        if owns_path:
+            remove_owned_socket(identity)
 
 
 if __name__ == "__main__":

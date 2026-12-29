@@ -323,6 +323,8 @@ final class MSALMfaSampleModel: ObservableObject
         {
             try await deleteRegistrationRequest(id)
             registrations.removeAll { $0.id == id }
+            // Deletion invalidates any foreground restore that cleared the ready flag.
+            hasRestoredRegistrations = true
             if challengeStatus != .incorrectNumber { challengeStatus = nil }
         }
         catch is CancellationError

@@ -150,6 +150,27 @@ struct MFASafariScreen {
         return value
     }
 
+    static func verifyEmbeddedAddress(in browser: XCUIApplication, host: String) throws {
+        // Unlike standalone Safari, the sheet has no independently verified secure window.
+        let address = NSPredicate(format: "identifier == %@ OR (elementType == %@ AND label == %@)",
+                                  addressIdentifier, NSNumber(value: XCUIElement.ElementType.textField.rawValue), Tab.address)
+        let bars = browser.descendants(matching: .any).matching(NSPredicate(
+            format: "elementType IN %@", [XCUIElement.ElementType.navigationBar.rawValue, XCUIElement.ElementType.toolbar.rawValue]
+        ))
+        let fields = bars.descendants(matching: .any).matching(address)
+        guard fields.count == 1, browser.webViews.descendants(matching: .any).matching(address).count == 0,
+              let value = fields.element.value as? String, matchesEmbeddedAddress(value, host: host) else {
+            throw SignInError.unverifiedEmbeddedOrigin
+        }
+    }
+
+    static func matchesEmbeddedAddress(_ value: String, host: String) -> Bool {
+        let address = value.trimmingCharacters(in: directionMarks)
+        guard address.hasPrefix(secureAddressPrefix) || address.hasSuffix(secureAddressSuffix)
+                || address.lowercased().hasPrefix("\(secureScheme)://") else { return false }
+        return matchesSafariAddress(address, host: host)
+    }
+
     static func matchesSafariAddress(_ value: String, host: String) -> Bool {
         var address = value.trimmingCharacters(in: directionMarks)
         if address.hasPrefix(secureAddressPrefix) {
@@ -176,6 +197,7 @@ struct MFASafariScreen {
         case addressValueUnavailable
         case ambiguousAddressField
         case unexpectedSignInOrigin
+        case unverifiedEmbeddedOrigin
     }
 
     private func waitForWindow() throws {

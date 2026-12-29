@@ -28,6 +28,8 @@ struct MFASignInScreen {
     private static let verificationFailure = "trouble verifying your account"
     private static let authenticatorOption = "Approve a request on my Microsoft Authenticator app"
     private static let portalTitle = "Microsoft Entra admin center"
+    private static let staySignedIn = "Stay signed in?"
+    private static let declineStaySignedIn = "No"
     private static let numberMatchingPattern = "^\\s*[0-9]{2}\\s*$"
     private static let enrollmentPollingInterval: TimeInterval = 0.5
     let safari: MFASafariScreen
@@ -66,6 +68,7 @@ struct MFASignInScreen {
                             throw SignInError.passwordFocusUnavailable
                         }
                         // Embedded Safari may hide the secure value. Verify progress from the next screen instead.
+                        try MFASafariScreen.verifyEmbeddedAddress(in: browser, host: Self.loginHost)
                         focused.typeText(account.password + Self.submitKey)
                         submittedPasswordField = password
                         end = Date().addingTimeInterval(MFAE2ETestCase.Timeout.authentication)
@@ -74,6 +77,7 @@ struct MFASignInScreen {
                     let username = web.textFields[Self.usernameLabel]
                     if !enteredUsername && username.exists && username.isHittable {
                         username.tap()
+                        try MFASafariScreen.verifyEmbeddedAddress(in: browser, host: Self.loginHost)
                         username.typeText(account.username + Self.submitKey)
                         enteredUsername = true
                         break
@@ -97,26 +101,40 @@ struct MFASignInScreen {
         throw SignInError.approvalPromptUnavailable
     }
 
-    func signInToEnrollment(account: MFATestAccount, expectedHosts: [String]) throws {
+    private func dismissStaySignedInIfNeeded() throws -> Bool {
+        let web = safari.app.webViews
+        let prompt = web.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", Self.staySignedIn)).firstMatch
+        guard prompt.exists else { return false }
+        let decline = web.buttons[Self.declineStaySignedIn]
+        guard safari.waitUntilHittable(decline, timeout: MFAE2ETestCase.Timeout.page) else {
+            throw SignInError.staySignedInPromptUnavailable
+        }
+        try safari.verifyAddress(expectedHosts: [Self.loginHost])
+        guard prompt.exists, decline.isHittable else { throw SignInError.staySignedInPromptUnavailable }
+        decline.tap()
+        guard prompt.waitForNonExistence(timeout: MFAE2ETestCase.Timeout.page) else {
+            throw SignInError.staySignedInPromptUnavailable
+        }
+        return true
+    }
+
+    func signInToEnrollment(account: MFATestAccount, destination: XCUIElement) throws {
         let app = safari.app
         let end = Date().addingTimeInterval(MFAE2ETestCase.Timeout.authentication)
         let username = app.textFields[Self.usernameLabel]
         let password = app.secureTextFields.firstMatch
-        let otherOutcomes = NSPredicate(format:
-            "label CONTAINS[c] 'security info' OR label CONTAINS[c] 'keep your account secure' OR label CONTAINS[c] 'authenticator'")
-        let outcome = app.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates:
-            [otherOutcomes, Self.enrollmentApprovalPredicate])).firstMatch
         var enteredUsername = false
         var enteredPassword = false
         while Date() < end {
-            if outcome.exists && (enteredPassword || !username.exists && !password.exists) { return }
+            if try dismissStaySignedInIfNeeded() { continue }
+            if destination.exists && !username.exists && !password.exists { return }
             if username.exists && username.isHittable && !enteredUsername {
-                try safari.verifyAddress(expectedHosts: expectedHosts)
+                try safari.verifyAddress(expectedHosts: [Self.loginHost])
                 username.tap()
                 username.typeText(account.username + Self.submitKey)
                 enteredUsername = true
             } else if password.exists && password.isHittable && !enteredPassword {
-                try safari.verifyAddress(expectedHosts: expectedHosts)
+                try safari.verifyAddress(expectedHosts: [Self.loginHost])
                 let focused = app.secureTextFields.matching(Self.keyboardFocus).firstMatch
                 if !focused.exists { password.tap() }
                 password.typeText(account.password + Self.submitKey)
@@ -126,9 +144,7 @@ struct MFASignInScreen {
                                    timeout: Self.enrollmentPollingInterval)
             }
         }
-        if !enteredUsername && !enteredPassword && !outcome.exists {
-            throw SignInError.signInFieldUnavailable
-        }
+        throw SignInError.enrollmentSignInTimedOut
     }
 
     func openPortalAndWaitForApprovalPrompt(account: MFATestAccount) throws {
@@ -198,6 +214,9 @@ struct MFASignInScreen {
         case approvalPromptUnavailableAfterResend
         case entraAccountVerificationFailed
         case signInFieldUnavailable
+        case enrollmentSignInTimedOut
+        case staySignedInPromptUnavailable
+        case portalUnavailable
         case passwordFocusUnavailable
         case passwordPageStillVisible
         case formUnavailableAfterAddressCheck
@@ -209,7 +228,15 @@ struct MFASignInScreen {
         try safari.resume()
         let title = NSPredicate(format: "label CONTAINS[c] %@", Self.portalTitle)
         let portal = safari.app.descendants(matching: .any).matching(title).firstMatch
-        XCTAssertTrue(portal.waitForExistence(timeout: MFAE2ETestCase.Timeout.authentication),
-                      "Safari did not reach the Microsoft Entra admin center after approval.")
+        let end = Date().addingTimeInterval(MFAE2ETestCase.Timeout.authentication)
+        while Date() < end {
+            if try dismissStaySignedInIfNeeded() { continue }
+            if portal.exists {
+                try safari.verifyAddress(expectedHosts: [Self.portalHost])
+                return
+            }
+            _ = portal.waitForExistence(timeout: Self.enrollmentPollingInterval)
+        }
+        throw SignInError.portalUnavailable
     }
 }

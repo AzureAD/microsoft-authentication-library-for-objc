@@ -112,6 +112,29 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
+    func testSuccessfulDeletionSupersedesForegroundRestore() async
+    {
+        let saved = result()
+        let restore = Gate<Void>()
+        var suspendRestore = false
+        let model = makeModel(loadRegistrations: {
+            if suspendRestore { await restore.wait() }
+            return [saved]
+        })
+        await model.restoreRegistrations()
+        suspendRestore = true
+        let refresh = Task { await model.restoreRegistrations() }
+        await fulfillment(of: [restore.entered], timeout: 2)
+
+        await model.deleteRegistration(id: saved.registrationId)
+        restore.resume(())
+        await refresh.value
+
+        XCTAssertTrue(model.hasRestoredRegistrations)
+        XCTAssertTrue(model.registrations.isEmpty)
+    }
+
+    @MainActor
     private final class Gate<Value: Sendable>
     {
         let entered = XCTestExpectation(description: "Operation suspended")

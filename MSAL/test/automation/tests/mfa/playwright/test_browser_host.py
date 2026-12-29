@@ -19,10 +19,46 @@ from browser_host import (
     EXPIRED, LOGIN, MAX_QR_BASE64_BYTES, SECURITY, FlowError, PasswordSubmissionError, advance_registration,
     parse_account, read_challenge, registration_details, run_browser, sign_in,
 )
-from host_launcher import SetupError, browser_python, main, serve
+from host_launcher import SetupError, browser_python, main, remove_owned_socket, serve
 
 
 class BrowserLifecycleTests(unittest.TestCase):
+    @patch("host_launcher.STARTUP_TIMEOUT", 0.05)
+    @patch("host_launcher.sys.argv", ["host_launcher.py", "--xcode"])
+    @patch("host_launcher.subprocess.Popen")
+    def test_timeout_reaps_child_before_retry_and_late_cleanup_preserves_retry(self, spawn):
+        original_mask = os.umask(0o077)
+        self.addCleanup(os.umask, original_mask)
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root) / "host"
+            path = directory / "browser.sock"
+            delayed = []
+
+            def delay_child(command, **kwargs):
+                # Keep the inherited descriptors alive to replay the late child's handshake after retry.
+                argv = command[2:]
+                argv[2] = str(os.dup(int(argv[2])))
+                argv[3] = str(os.dup(int(argv[3])))
+                delayed.extend(argv)
+                return spawn.return_value
+
+            spawn.side_effect = delay_child
+            spawn.return_value.wait.side_effect = lambda **kwargs: self.assertTrue(path.is_socket())
+            with patch("host_launcher.SOCKET_DIRECTORY", directory), patch("host_launcher.SOCKET_PATH", path):
+                with self.assertRaises(socket.timeout):
+                    main()
+                spawn.return_value.terminate.assert_called_once()
+                spawn.return_value.wait.assert_called_once()
+                self.assertFalse(path.exists())
+
+                with socket.socket(socket.AF_UNIX) as retry, socket.socket(socket.AF_UNIX) as probe:
+                    retry.bind(str(path))
+                    retry.listen(1)
+                    with patch("host_launcher.sys.argv", delayed), self.assertRaises((BrokenPipeError, ConnectionResetError)):
+                        main()
+                    remove_owned_socket((int(delayed[4]), int(delayed[5])))
+                    probe.connect(str(path))
+
     @patch("host_launcher.sys.argv", ["host_launcher.py", "--xcode"])
     @patch("host_launcher.subprocess.Popen")
     def test_failed_listener_start_does_not_leave_a_stale_socket(self, spawn):
@@ -218,6 +254,7 @@ class BrowserHostTests(unittest.TestCase):
     def test_reused_next_waits_for_simulator_registration(self):
         self.page.set_content("""
             <h2>Set up your account</h2>
+            <a href="#" onclick="document.body.textContent = 'Wrong wizard'">I want to use a different authenticator app</a>
             <div id="details"></div>
             <button onclick="advance()">Next</button>
             <script>

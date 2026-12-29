@@ -194,7 +194,6 @@ def registration_details(page, *, use_qr=False):
     add = page.get_by_text("Add sign-in method", exact=True)
     picker = page.get_by_text(re.compile(r"^(Choose|Select) a method", re.I))
     method = page.get_by_role("button", name=re.compile(r"^(Microsoft Authenticator|Authenticator app)$", re.I))
-    other = page.get_by_text(re.compile(r"^(Set up|I want to use) a different authenticator app", re.I))
     show = page.get_by_text("Show QR code", exact=True)
     manual = page.get_by_text(re.compile(r"scan the QR code\?", re.I))
     address = page.get_by_text(ADDRESS)
@@ -205,7 +204,7 @@ def registration_details(page, *, use_qr=False):
     activation = address.or_(manual_heading).or_(qr).or_(manual).filter(visible=True)
     setup = page.locator("body").filter(has_not=activation)
     next_button = setup.get_by_role("button", name="Next", exact=True)
-    actions = [stay, manual, qr, other, show, method, picker, next_button, add]
+    actions = [stay, manual, qr, show, method, picker, next_button, add]
     for _ in range(len(actions) + MAX_NEXT_STEPS):
         action = wait_for_one(address, manual_heading, *actions)
         if action is stay:

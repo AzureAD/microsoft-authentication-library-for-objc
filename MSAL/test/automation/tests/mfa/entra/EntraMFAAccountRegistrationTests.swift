@@ -19,6 +19,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     )
     private static let emptyState = "mfa.emptyState"
     private static let registrationRow = "mfa.registrationRow"
+    private static let addMethod = "Add sign-in method"
     private static let delete = "mfa.deleteRegistration"
     private static let deletionFailure = "mfa.deletionError"
     private static let enrollmentAddress = "https://mysignins.microsoft.com/security-info"
@@ -32,7 +33,6 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     private static let activationAddressPrefix = "\(activationScheme)://"
     private static let qrHeading = "Scan the QR code to add your account"
     private static let manualHeading = "Enter the following into Microsoft Authenticator"
-    private static let maximumMethodRowLength = 200
     private static let pollingInterval: TimeInterval = 0.5
     private static let registrationAlert = "Add account from QR code?"
     private enum RegistrationFlow {
@@ -161,7 +161,9 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
                 try safari.openPrivateTab()
                 addTeardownBlock { try await safari.closePrivateTab(expectedHosts: Self.securityInfoHosts) }
                 try safari.navigateInPrivateTab(to: XCTUnwrap(URL(string: Self.enrollmentAddress)))
-                try signIn.signInToEnrollment(account: account, expectedHosts: Self.securityInfoHosts)
+                let destination = safari.app.webViews.descendants(matching: .any).matching(Self.enrollmentDestination).firstMatch
+                try signIn.signInToEnrollment(account: account, destination: destination)
+                try safari.verifyAddress(expectedHosts: [Self.enrollmentHost, Self.loginHost])
                 try enterRegistration(openRegistration(in: safari.app), in: sample)
             }
             XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: Timeout.authentication),
@@ -241,17 +243,20 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     }
 
     @MainActor
+    static var enrollmentDestination: NSPredicate {
+        NSPredicate(format: "label BEGINSWITH[c] %@ OR label IN[c] %@",
+                    addMethod, ["Security info", "Keep your account secure", "Set up your account", qrHeading, manualHeading])
+    }
+
+    @MainActor
     private func openRegistration(in app: XCUIApplication) throws -> (url: String, code: String) {
         let end = Date().addingTimeInterval(Self.enrollmentTimeout)
-        let add = element(in: app, matching: "Add sign-in method")
+        let add = element(in: app, matching: Self.addMethod)
         let picker = app.descendants(matching: .any).matching(NSPredicate(format:
             "label BEGINSWITH[c] 'Choose a method' OR label BEGINSWITH[c] 'Select a method'")).firstMatch
         let method = app.buttons.matching(NSPredicate(format: "label ==[c] %@ OR label ==[c] %@",
                                                        "Microsoft Authenticator", "Authenticator app")).firstMatch
         let next = app.buttons[Self.nextButton]
-        let other = app.descendants(matching: .any).matching(NSPredicate(format:
-            "label BEGINSWITH[c] %@ OR label BEGINSWITH[c] %@",
-            "Set up a different authenticator app", "I want to use a different authenticator app")).firstMatch
         let showQR = element(in: app, matching: "Show QR code")
         let cannotScan = app.descendants(matching: .any).matching(NSPredicate(format:
             "elementType IN %@ AND label CONTAINS[c] 'scan the QR code?'",
@@ -261,22 +266,16 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
         let manual = element(in: app, matching: Self.manualHeading)
         var selected = false
         var opened = false
-        var handledOther = false
-        var resetRemote = false
         var openedPicker = false
         var handledCannotScan = false
         while Date() < end {
             if let registration = registrationDetails(in: app) { return registration }
-            if add.exists && !resetRemote && resetExistingMethod(in: app) { resetRemote = true }
             if cannotScan.exists && !handledCannotScan {
                 try tap(cannotScan, in: app, message: "The QR fallback link is unavailable.")
                 handledCannotScan = true
             } else if qr.exists || cannotScan.exists || manual.exists {
                 _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(value: false), object: app)],
                                    timeout: Self.pollingInterval)
-            } else if other.exists && other.isHittable && !handledOther {
-                other.tap()
-                handledOther = true
             } else if showQR.exists && showQR.isHittable {
                 showQR.tap()
             } else if next.exists && next.isHittable {
@@ -296,21 +295,6 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
             }
         }
         throw RegistrationError.activationUnavailable
-    }
-
-    @MainActor
-    private func resetExistingMethod(in app: XCUIApplication) -> Bool {
-        let row = app.descendants(matching: .any).matching(NSPredicate(format:
-            "label CONTAINS[c] 'Microsoft Authenticator' AND label CONTAINS[c] 'Delete' AND elementType IN %@",
-            [XCUIElement.ElementType.cell.rawValue, XCUIElement.ElementType.other.rawValue, XCUIElement.ElementType.group.rawValue])).firstMatch
-        guard row.exists, row.label.count < Self.maximumMethodRowLength else { return false }
-        let delete = row.descendants(matching: .button).matching(NSPredicate(format:
-            "label ==[c] 'Delete' OR label ==[c] 'Delete Microsoft Authenticator'")).firstMatch
-        guard delete.exists && delete.isHittable else { return false }
-        delete.tap()
-        let confirmation = app.buttons.matching(NSPredicate(format: "label ==[c] 'Delete' OR label ==[c] 'Yes'")).firstMatch
-        if confirmation.waitForExistence(timeout: Timeout.page), confirmation.isHittable { confirmation.tap() }
-        return row.waitForNonExistence(timeout: Timeout.authentication)
     }
 
     @MainActor
@@ -387,8 +371,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
         @MainActor
         func tapNextAndWait() throws {
             try tap(app.buttons[Self.nextButton], in: app, message: "The enrollment page did not provide Next.")
-            try signIn.signInToEnrollment(account: account, expectedHosts: Self.securityInfoHosts)
-            _ = outcome.waitForExistence(timeout: Timeout.authentication)
+            try signIn.signInToEnrollment(account: account, destination: outcome)
         }
 
         if !expired.exists { try tapNextAndWait() }
