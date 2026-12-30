@@ -760,36 +760,62 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
-    func testLateConfirmation_presentsUnrelatedQueuedPromptThroughVisibilityGuard() async
+    func testLateConfirmation_keepsActiveReplacementAheadOfUnrelatedPrompt() async
+    {
+        let activation = Gate<MSALNativeAuthMFARegistrationResult>()
+        let replacement = session()
+        let unrelated = session(registrationId: "other", guid: UUID().uuidString)
+        let model = makeModel(activate: { _ in await activation.wait() })
+        let registration = Task { await model.registerQRCode("replacement") }
+        await fulfillment(of: [activation.entered], timeout: 2)
+        model.cancelRegistration()
+        model.receivePushSessions([replacement, unrelated])
+        await model.presentationTask?.value
+        XCTAssertTrue(model.challengePrompt?.session === replacement)
+
+        activation.resume(result())
+        let navigates = await registration.value
+        await model.presentationTask?.value
+
+        XCTAssertFalse(navigates)
+        XCTAssertTrue(model.challengePrompt?.session === replacement)
+        model.dismissChallenge()
+        await model.presentationTask?.value
+        XCTAssertTrue(model.challengePrompt?.session === unrelated)
+    }
+
+    @MainActor
+    func testLateConfirmation_skipsInactiveOriginalThroughVisibilityGuard() async
     {
         for accountsVisible in [false, true]
         {
             let activation = Gate<MSALNativeAuthMFARegistrationResult>()
-            let old = session()
+            let check = Gate<Bool>()
+            let old = session(activityCheck: { _ in await check.wait() })
             let unrelated = session(registrationId: "other", guid: UUID().uuidString)
             let model = makeModel(activate: { _ in await activation.wait() })
             let registration = Task { await model.registerQRCode("replacement") }
             await fulfillment(of: [activation.entered], timeout: 2)
             model.cancelRegistration()
             model.receivePushSessions([old, unrelated])
+            await fulfillment(of: [check.entered], timeout: 2)
+            check.resume(true)
             await model.presentationTask?.value
             XCTAssertTrue(model.challengePrompt?.session === old)
             model.setAccountsVisible(accountsVisible)
+
             activation.resume(result())
             let navigates = await registration.value
             XCTAssertFalse(navigates)
-            await model.presentationTask?.value
-            if accountsVisible
-            {
-                XCTAssertTrue(model.challengePrompt?.session === unrelated)
-            }
-            else
+            if !accountsVisible
             {
                 XCTAssertNil(model.challengePrompt)
                 model.setAccountsVisible(true)
-                await model.presentationTask?.value
-                XCTAssertTrue(model.challengePrompt?.session === unrelated)
             }
+            await fulfillment(of: [check.entered], timeout: 2)
+            check.resume(false)
+            await model.presentationTask?.value
+            XCTAssertTrue(model.challengePrompt?.session === unrelated)
         }
     }
 

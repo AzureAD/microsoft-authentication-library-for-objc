@@ -398,9 +398,7 @@ final class MSALMfaSampleModel: ObservableObject
            prompt.key.registrationId != deletingRegistrationId,
            !submittedSessions.contains(prompt.key)
         {
-            receivedSessions.remove(prompt.key)
-            queuedSessions.removeAll { $0 === prompt.session }
-            queuedSessions.insert(prompt.session, at: 0)
+            requeuePrompt(prompt)
         }
         challengePrompt = nil
         // The token response can arrive before the approval HTTP response. Do not start deletion until both finish.
@@ -538,13 +536,25 @@ final class MSALMfaSampleModel: ObservableObject
         }
     }
 
-    private func invalidateRegistrationChallenges(_ registrationId: String, keepQueuedSessions: Bool = false)
+    private func requeuePrompt(_ prompt: ChallengePrompt)
+    {
+        receivedSessions.remove(prompt.key)
+        queuedSessions.removeAll { $0 === prompt.session }
+        queuedSessions.insert(prompt.session, at: 0)
+    }
+
+    private func invalidateRegistrationChallenges(_ registrationId: String, preserveSessions: Bool = false)
     {
         registrationGenerations[registrationId] = UUID()
         receivedSessions = receivedSessions.filter { $0.registrationId != registrationId }
         submittedSessions = submittedSessions.filter { $0.registrationId != registrationId }
-        if !keepQueuedSessions { queuedSessions.removeAll { $0.registrationId == registrationId } }
-        if challengePrompt?.key.registrationId == registrationId { challengePrompt = nil }
+        if !preserveSessions { queuedSessions.removeAll { $0.registrationId == registrationId } }
+        if let prompt = challengePrompt, prompt.key.registrationId == registrationId
+        {
+            // The SDK may have issued this session before the sample received enrollment confirmation.
+            if preserveSessions { requeuePrompt(prompt) }
+            challengePrompt = nil
+        }
     }
 
     private var canPresentPush: Bool
@@ -867,7 +877,7 @@ final class MSALMfaSampleModel: ObservableObject
                 id: result.registrationId, name: result.accountName, username: result.username, source: source
             )
             confirmedRegistrationRequests[result.registrationId] = requestSequence
-            invalidateRegistrationChallenges(result.registrationId, keepQueuedSessions: true)
+            invalidateRegistrationChallenges(result.registrationId, preserveSessions: true)
             registrationRevision += 1
             if let index = registrations.firstIndex(where: { $0.id == result.registrationId })
             {
