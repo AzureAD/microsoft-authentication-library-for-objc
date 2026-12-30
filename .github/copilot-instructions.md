@@ -53,7 +53,6 @@
 
 **ALWAYS:**
 - Use parameter-builder APIs: `MSALInteractiveTokenParameters`, `MSALSilentTokenParameters`, `MSALSignoutParameters`.
-- Never run Xcode builds or tests in an interactive session on a developer's Mac; ask the user to run the relevant scheme from `MSAL.xcworkspace`.
 - Keep public headers in `MSAL/src/public/` (shared), `MSAL/src/public/ios/` (iOS-only), `MSAL/src/public/mac/` (macOS-only), or `MSAL/src/public/configuration/`.
 - Import new public headers through the umbrella `MSAL/src/public/MSAL.h`.
 - Add or update unit tests for any behavior change or bug fix; add a regression test for every bug fix.
@@ -228,17 +227,7 @@ Review the diff against these rules:
 
 The repository uses a Python script `build.py` to manage build and test operations.
 
-### AI Agent Execution Safety
-
-In interactive sessions on a developer's Mac, AI agents MUST NOT invoke `build.py`, `xcodebuild`, `simctl`, or any command that starts an Xcode build, test, or simulator. The automation can perform clean builds, tests, simulator startup, code coverage, and multiple targets, creating substantially more load than Xcode's incremental Build action. Ask the user to run the relevant scheme from `MSAL.xcworkspace` in Xcode and report the result instead.
-
-If the user explicitly requests a local CLI command instead of using Xcode:
-
-- Always specify exactly one `--targets` value.
-- Prefer `--no-clean` for local incremental validation.
-- Never suggest bare `./build.py`, multiple targets, concurrent/background builds, or ad-hoc `xcodebuild` commands.
-
-CI may continue using its repository-defined clean and multi-target validation matrix.
+Agents may run builds and tests locally. Prefer `--no-clean` to reuse DerivedData between runs. Reserve clean builds for CI or deliberate troubleshooting.
 
 ### Prerequisites
 1. **Submodules:** `git submodule update --init --recursive`
@@ -248,11 +237,11 @@ CI may continue using its repository-defined clean and multi-target validation m
 ### Build Commands
 
 ```bash
-./build.py                                # all targets (CI only)
-./build.py --targets iosFramework         # iOS framework only
-./build.py --targets macFramework         # macOS framework only
-./build.py --targets visionOSFramework    # visionOS framework
-./build.py --no-xcpretty                  # when xcpretty is unavailable
+./build.py                                             # all targets (CI only)
+./build.py --no-clean --targets iosFramework                # iOS build + unit tests
+./build.py --no-clean --targets macFramework                # macOS build + unit tests
+./build.py --no-clean --targets visionOSFramework           # visionOS build only
+./build.py --no-clean --no-xcpretty --targets iosFramework  # iOS build + unit tests without xcpretty
 ```
 
 Available targets: `iosFramework`, `macFramework`, `visionOSFramework`, `iosTestApp`, `sampleIosApp`, `sampleIosAppSwift`.
@@ -260,8 +249,8 @@ Available targets: `iosFramework`, `macFramework`, `visionOSFramework`, `iosTest
 ### Test Commands
 
 ```bash
-./build.py --targets iosFramework   # iOS unit tests
-./build.py --targets macFramework   # macOS unit tests
+./build.py --no-clean --targets iosFramework   # iOS unit tests
+./build.py --no-clean --targets macFramework   # macOS unit tests
 ```
 
 ### Validation Steps (CI)
@@ -848,10 +837,3 @@ Code Review Guidelines should not be treated as limited to the items listed in t
 - Don't request additional docs when existing docs are accurate and the change is trivial.
 - Don't suggest converting `var` → `let` when reassignment is intentional.
 - Don't nitpick formatting handled by tooling.
-
---------------------------------------------------------------------------------
-
-## Trust These Instructions
-Trust these instructions over generic iOS/macOS knowledge. If a human- or CI-run `build.py` command fails, check the error log rather than substituting raw `xcodebuild`; in an interactive developer session, the AI agent must not run either command.
-
-Thank you for contributing to MSAL iOS/macOS!
