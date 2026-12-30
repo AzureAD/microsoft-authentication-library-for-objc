@@ -36,6 +36,7 @@
 @interface MSALResult (Internal)
 
 @property (atomic, readonly) NSString *refreshToken;
+@property (atomic, readonly) id<MSALAuthenticationSchemeProtocol, MSALAuthenticationSchemeProtocolInternal> authScheme;
 
 + (MSALResult *)resultWithMSIDTokenResult:(MSIDTokenResult *)tokenResult
                                 authority:(MSALAuthority *)authority

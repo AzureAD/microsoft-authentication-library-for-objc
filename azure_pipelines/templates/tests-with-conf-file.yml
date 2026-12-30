@@ -145,6 +145,6 @@ steps:
     displayName: "Publish crash report if any"
     inputs:
       targetPath: "$(crashReportFolder)"
-      artifactName: "crash folder"
+      artifactName: "crash folder - ${{ parameters.schema }} - $(System.JobAttempt)"
       publishLocation: "pipeline"
   

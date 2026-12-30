@@ -69,6 +69,16 @@ static NSString *keyDelimiter = @" ";
     return accessToken.accessToken;
 }
 
+- (instancetype)prepareForResultWithAccessToken:(nullable MSIDAccessToken *)accessToken
+                                     popManager:(nullable MSIDDevicePopManager *)popManager
+                                  correlationId:(nullable __unused NSUUID *)correlationId
+                              clientAccessToken:(NSString * _Nullable * _Nonnull)clientAccessToken
+                                          error:(NSError * _Nullable * _Nullable)error
+{
+    *clientAccessToken = accessToken ? [self getClientAccessToken:accessToken popManager:popManager error:error] : @"";
+    return self;
+}
+
 - (NSString *)getAuthorizationHeader:(NSString *)accessToken
 {
     return [NSString stringWithFormat:@"%@%@%@", self.authenticationScheme, keyDelimiter, accessToken];

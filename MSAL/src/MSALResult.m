@@ -139,20 +139,38 @@
         account.accountClaims = claims.jsonDictionary;
     }
     
-    NSString *resultAccessToken = @"";
-    NSArray *resultScopes = @[];
-    
-    if (![NSString msidIsStringNilOrBlank:tokenResult.accessToken.accessToken])
+    MSIDAccessToken *accessToken = tokenResult.accessToken;
+    if ([NSString msidIsStringNilOrBlank:accessToken.accessToken])
     {
-        MSID_LOG_WITH_CTX(MSIDLogLevelInfo, nil, @"Parsing result access token");
-        resultAccessToken = [authScheme getClientAccessToken:tokenResult.accessToken popManager:popManager error:error];
-        resultScopes = [tokenResult.accessToken.scopes array];
+        accessToken = nil;
     }
     else
     {
+        MSID_LOG_WITH_CTX(MSIDLogLevelInfo, nil, @"Parsing result access token");
+    }
+
+    // Error conversion can also project metadata without a request scheme.
+    NSString *resultAccessToken = accessToken ? nil : @"";
+    id<MSALAuthenticationSchemeProtocol, MSALAuthenticationSchemeProtocolInternal> resultScheme = authScheme;
+    if (authScheme)
+    {
+        resultScheme = [authScheme prepareForResultWithAccessToken:accessToken
+                                                        popManager:popManager
+                                                     correlationId:tokenResult.correlationId
+                                                 clientAccessToken:&resultAccessToken
+                                                             error:error];
+        if (!resultScheme)
+        {
+            return nil;
+        }
+    }
+
+    if (!accessToken)
+    {
         MSID_LOG_WITH_CTX(MSIDLogLevelInfo, nil, @"Access token missing in token result. Continuing without it");
     }
-        
+
+    NSArray *resultScopes = accessToken ? [accessToken.scopes array] : @[];
     return [self resultWithAccessToken:resultAccessToken
                           refreshToken:tokenResult.refreshToken.refreshToken
                              expiresOn:tokenResult.accessToken.expiresOn
@@ -163,7 +181,7 @@
                                 scopes:resultScopes
                              authority:authority
                          correlationId:tokenResult.correlationId
-                            authScheme:authScheme];
+                            authScheme:resultScheme];
 }
 
 @end

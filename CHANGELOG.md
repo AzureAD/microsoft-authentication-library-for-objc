@@ -1,4 +1,11 @@
 #TBD
+
+* Preserve the selected DPoP token type and caller confirmation when extra token parameters are supplied through the updated IdentityCore dependency.
+* Consume the default-off caller-key DPoP acquisition-parity flight for local interactive acquisition, caller-selected refresh-token policy and configured fallback while preserving token/key validation.
+* Support caller-key DPoP on eligible, explicitly selected macOS XPC Broker routes through the updated IdentityCore dependency, preserving token binding and the configured acquisition policy.
+* Use one internal result-preparation contract for all authentication schemes, allowing caller-key DPoP results to retain the raw access token without SDK-managed signing.
+* Reject authentication-scheme construction failures consistently in silent and interactive token acquisition.
+* Update IdentityCore to preserve caller-key DPoP Broker cache isolation and return interaction-required when silent acquisition needs an interactive Broker route.
 * Add an experimental EEID SAS client and a Legacy/EEID selector to the iOS MFA sample. Legacy remains the default. The two clients use separate registration and push state. Both can skip the initial challenge lookup for complete enhanced pushes and still submit decisions to SAS.
 * Add host-provided App Lock verification for experimental MFA approvals. Legacy SAS or the app can require fresh verification; denial skips it. The iOS sample supports biometrics or device passcode.
 * Implement the concrete legacy SAS client for experimental MFA enrollment, V2 push-token validation, pending-request discovery, enhanced-push challenges, and approval/denial. Validate service endpoints and XML responses, cache endpoint discovery in memory, and use global activated/previous tokens for legacy polling.
