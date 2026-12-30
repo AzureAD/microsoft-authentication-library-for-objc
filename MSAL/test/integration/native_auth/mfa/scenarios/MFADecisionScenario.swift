@@ -23,7 +23,7 @@
 // THE SOFTWARE.
 
 import XCTest
-@_spi(MFA) import MSAL
+import MSAL
 
 struct MFANumberMatchingSignIn: Sendable {
     let push: MFATestPush
@@ -57,7 +57,7 @@ struct MFADecisionScenario {
         XCTAssertNotEqual(signIn.incorrectNumber, signIn.displayedNumber)
         try await runMFAStep("2. Submit a different number. The server rejects it and the first session ends") {
             let denial = try await manager.respond(authSession: first, action: .approve(number: signIn.incorrectNumber))
-            let firstStillActive = await manager.isActiveSession(first)
+            let firstStillActive = await first.isActive
             return (denial, firstStillActive)
         } verify: { result in
             let (denial, firstStillActive) = result

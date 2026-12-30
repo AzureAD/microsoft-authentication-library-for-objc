@@ -138,10 +138,8 @@ final class MSALMfaSampleModelTests: XCTestCase
     @MainActor
     private final class Gate<Value: Sendable>
     {
-        let entered = XCTestExpectation(description: "Operation suspended")
+        private(set) var entered = XCTestExpectation(description: "Operation suspended")
         private var continuation: CheckedContinuation<Value, Never>?
-
-        var isWaiting: Bool { continuation != nil }
 
         func wait() async -> Value
         {
@@ -156,6 +154,7 @@ final class MSALMfaSampleModelTests: XCTestCase
         {
             let pending = continuation
             continuation = nil
+            entered = XCTestExpectation(description: "Operation suspended")
             XCTAssertNotNil(pending)
             pending?.resume(returning: value)
         }
@@ -189,11 +188,12 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
-    func testCancelRefresh_doesNotPublishDuringTeardownOrDiscardPendingChallenge()
+    func testCancelRefresh_doesNotPublishDuringTeardownOrDiscardPendingChallenge() async
     {
         let model = makeModel()
         let challenge = session()
         model.receivePushSessions([challenge])
+        await model.presentationTask?.value
         let controller = MSALMfaSampleChallengeAlertController(model: model, content: AnyView(EmptyView()), onResponse: { _, _, _ in })
         var published = false
         let observation = model.objectWillChange.sink { _ in published = true }
@@ -266,6 +266,7 @@ final class MSALMfaSampleModelTests: XCTestCase
         XCTAssertTrue(delegate.model === eeid)
         XCTAssertEqual(eeid.registrations.map(\.id), [saved.registrationId])
         let handled = await delegate.model.processPush([:])
+        await eeid.presentationTask?.value
         XCTAssertTrue(handled)
         XCTAssertTrue(eeid.challengePrompt?.session === challenge)
     }
@@ -407,22 +408,26 @@ final class MSALMfaSampleModelTests: XCTestCase
             }
             XCTAssertEqual(pushCalls, 1)
             XCTAssertEqual(discoveries, 1)
+            await model.presentationTask?.value
             XCTAssertTrue(model.challengePrompt?.session === replacement)
         }
     }
 
     @MainActor
-    func testEnrollmentReplay_whenDuplicate_preservesOnlyCurrentSessionEvenIfDiscoveryFindsAnotherAccount() async
+    func testEnrollment_keepsCurrentSessionWithoutReplayingPushEvenIfDiscoveryFindsAnotherAccount() async
     {
         let activation = Gate<MSALNativeAuthMFARegistrationResult>()
-        let stale = session()
+        let stale = session(activityCheck: { _ in false })
         let current = session()
         let unrelated = session(registrationId: "other", guid: UUID().uuidString)
         var deliveries = [[stale], [current]]
+        var pushCalls = 0
         let model = makeModel(
             loadChallenges: { [unrelated] },
-            handlePush: { _ in deliveries.isEmpty ? [] : deliveries.removeFirst() },
-            isActiveSession: { $0 === current },
+            handlePush: { _ in
+                pushCalls += 1
+                return deliveries.isEmpty ? [] : deliveries.removeFirst()
+            },
             activate: { _ in await activation.wait() }
         )
         let registration = Task { await model.registerQRCode("replacement") }
@@ -437,10 +442,14 @@ final class MSALMfaSampleModelTests: XCTestCase
         XCTAssertTrue(beforeConfirmation)
         XCTAssertTrue(afterConfirmation)
         XCTAssertTrue(registered)
+        XCTAssertEqual(pushCalls, 2)
+        await model.presentationTask?.value
         XCTAssertTrue(model.challengePrompt?.session === current)
         model.dismissChallenge()
+        await model.presentationTask?.value
         XCTAssertTrue(model.challengePrompt?.session === unrelated)
         model.dismissChallenge()
+        await model.presentationTask?.value
         XCTAssertNil(model.challengePrompt)
     }
 
@@ -461,55 +470,53 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
-    func testRecoverySnapshot_closesBufferButStillQueuesIncomingSessions() async
+    func testPushCompletingAfterEnrollment_isValidatedWithoutReplay() async
     {
-        let activation = Gate<MSALNativeAuthMFARegistrationResult>()
-        let recovery = Gate<Void>()
-        let recovered = session()
-        let unrelated = session(registrationId: "unrelated", guid: UUID().uuidString)
-        var pushCalls = 0
-        var discoveries = 0
-        let model = makeModel(
-            loadChallenges: { discoveries += 1; return [] },
-            handlePush: { _ in
-                pushCalls += 1
-                let call = pushCalls
-                if call == 17 { await recovery.wait() }
-                return (18...34).contains(call) ? [unrelated] : [recovered]
-            },
-            activate: { _ in await activation.wait() }
-        )
-        let registration = Task { await model.registerQRCode("replacement") }
-        await fulfillment(of: [activation.entered], timeout: 2)
-        for _ in 0..<16
-        {
-            let handled = await model.processPush([:])
-            XCTAssertTrue(handled)
-        }
-        activation.resume(result())
-        guard await XCTWaiter.fulfillment(of: [recovery.entered], timeout: 2) == .completed else
-        {
-            registration.cancel()
-            model.cancelRegistration()
-            if recovery.isWaiting { recovery.resume(()) }
-            XCTFail("Buffered replay did not reach the recovery gate.")
-            return
-        }
-        for _ in 0..<17
-        {
-            let handled = await model.processPush([:])
-            XCTAssertTrue(handled)
-        }
-        XCTAssertNil(model.serviceFailure)
-        recovery.resume(())
-        let registered = await registration.value
+        let delivery = Gate<[MSALNativeAuthMFAAuthSession]>()
+        let current = session()
+        var calls = 0
+        let model = makeModel(handlePush: { _ in
+            calls += 1
+            guard calls == 1 else { return [] }
+            return await delivery.wait()
+        })
+        let push = Task { await model.processPush([:]) }
+        await fulfillment(of: [delivery.entered], timeout: 2)
+
+        let registered = await model.registerQRCode("replacement")
+        delivery.resume([current])
+        let handled = await push.value
+        await model.presentationTask?.value
+
         XCTAssertTrue(registered)
-        XCTAssertEqual(pushCalls, 49)
-        XCTAssertEqual(discoveries, 1)
-        XCTAssertNil(model.serviceFailure)
-        XCTAssertTrue(model.challengePrompt?.session === unrelated)
+        XCTAssertTrue(handled)
+        XCTAssertEqual(calls, 1)
+        XCTAssertTrue(model.challengePrompt?.session === current)
+    }
+
+    @MainActor
+    func testPresentation_rechecksVisibilityAfterActivityCheckAndSkipsInactiveSession() async
+    {
+        let check = Gate<Bool>()
+        let model = makeModel()
+        let first = session(activityCheck: { _ in await check.wait() })
+        let second = session(registrationId: "other", guid: UUID().uuidString)
+        model.receivePushSessions([first, second, second])
+        await fulfillment(of: [check.entered], timeout: 2)
+
+        model.setAccountsVisible(false)
+        check.resume(true)
+        await model.presentationTask?.value
+        XCTAssertNil(model.challengePrompt)
+
+        model.setAccountsVisible(true)
+        await fulfillment(of: [check.entered], timeout: 2)
+        check.resume(false)
+        await model.presentationTask?.value
+        XCTAssertTrue(model.challengePrompt?.session === second)
         model.dismissChallenge()
-        XCTAssertTrue(model.challengePrompt?.session === recovered)
+        await model.presentationTask?.value
+        XCTAssertNil(model.challengePrompt)
     }
 
     @MainActor
@@ -527,6 +534,7 @@ final class MSALMfaSampleModelTests: XCTestCase
             activate: { _ in await activation.wait() }
         )
         model.receivePushSessions([original])
+        await model.presentationTask?.value
         let prompt = try XCTUnwrap(model.challengePrompt)
         let decision = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: "42"))
         await decision.value
@@ -547,8 +555,10 @@ final class MSALMfaSampleModelTests: XCTestCase
         XCTAssertNil(model.challengePrompt)
         XCTAssertEqual(model.challengeStatus, .incorrectNumber)
         model.acknowledgeIncorrectNumber()
+        await model.presentationTask?.value
         XCTAssertTrue(model.challengePrompt?.session === unrelated)
         model.dismissChallenge()
+        await model.presentationTask?.value
         XCTAssertTrue(model.challengePrompt?.session === replacement)
     }
 
@@ -585,6 +595,7 @@ final class MSALMfaSampleModelTests: XCTestCase
             newerActivation.resume(result(name: "Newer"))
             let registered = await newer.value
             XCTAssertTrue(registered)
+            await model.presentationTask?.value
             XCTAssertTrue(model.challengePrompt?.session === current)
             if newerFinishesFirst
             {
@@ -656,6 +667,7 @@ final class MSALMfaSampleModelTests: XCTestCase
                 )
                 await model.restoreRegistrations()
                 model.receivePushSessions([session()])
+                await model.presentationTask?.value
                 let oldPrompt = try XCTUnwrap(model.challengePrompt)
                 let decision = try XCTUnwrap(model.respondToChallenge(id: oldPrompt.id, approve: false, number: ""))
                 await decision.value
@@ -678,6 +690,7 @@ final class MSALMfaSampleModelTests: XCTestCase
                     XCTAssertEqual(saved?.name, "Late confirmation")
                     let replacement = session()
                     model.receivePushSessions([replacement])
+                    await model.presentationTask?.value
                     XCTAssertTrue(model.challengePrompt?.session === replacement)
                 }
             }
@@ -697,11 +710,13 @@ final class MSALMfaSampleModelTests: XCTestCase
             await fulfillment(of: [activation.entered], timeout: 2)
             model.cancelRegistration()
             model.receivePushSessions([old, unrelated])
+            await model.presentationTask?.value
             XCTAssertTrue(model.challengePrompt?.session === old)
             model.setAccountsVisible(accountsVisible)
             activation.resume(result())
             let navigates = await registration.value
             XCTAssertFalse(navigates)
+            await model.presentationTask?.value
             if accountsVisible
             {
                 XCTAssertTrue(model.challengePrompt?.session === unrelated)
@@ -710,6 +725,7 @@ final class MSALMfaSampleModelTests: XCTestCase
             {
                 XCTAssertNil(model.challengePrompt)
                 model.setAccountsVisible(true)
+                await model.presentationTask?.value
                 XCTAssertTrue(model.challengePrompt?.session === unrelated)
             }
         }
@@ -764,6 +780,7 @@ final class MSALMfaSampleModelTests: XCTestCase
                 let deletion = Task { await model.deleteRegistration(id: "registration-a") }
                 await fulfillment(of: [tokenGate.entered], timeout: 2)
                 model.receivePushSessions([challengeB])
+                await model.presentationTask?.value
                 XCTAssertTrue(model.challengePrompt?.session === challengeB)
                 if outcome == .tokenFailure
                 {
@@ -778,6 +795,7 @@ final class MSALMfaSampleModelTests: XCTestCase
                     graphGate.resume(())
                 }
                 await deletion.value
+                await model.presentationTask?.value
                 if accountsVisible
                 {
                     XCTAssertTrue(model.challengePrompt?.session === challengeB)
@@ -786,6 +804,7 @@ final class MSALMfaSampleModelTests: XCTestCase
                 {
                     XCTAssertNil(model.challengePrompt)
                     model.setAccountsVisible(true)
+                    await model.presentationTask?.value
                     XCTAssertTrue(model.challengePrompt?.session === challengeB)
                 }
             }
@@ -801,6 +820,7 @@ final class MSALMfaSampleModelTests: XCTestCase
             return .approved
         }, authenticate: { _ in await authentication.wait() })
         model.receivePushSessions([session(requiresAppLock: true)])
+        await model.presentationTask?.value
         let prompt = try XCTUnwrap(model.challengePrompt)
 
         let attempt = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
@@ -828,6 +848,7 @@ final class MSALMfaSampleModelTests: XCTestCase
             if contexts.count == 1 { await authentication.wait() }
         }, notifications: notifications)
         model.receivePushSessions([session(requiresAppLock: true)])
+        await model.presentationTask?.value
         let prompt = try XCTUnwrap(model.challengePrompt)
 
         let attempt = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
@@ -839,6 +860,7 @@ final class MSALMfaSampleModelTests: XCTestCase
         await attempt.value
 
         XCTAssertEqual(decisions, 0)
+        await model.presentationTask?.value
         let restored = try XCTUnwrap(model.challengePrompt)
         XCTAssertTrue(restored.session === prompt.session)
         let retry = try XCTUnwrap(model.respondToChallenge(id: restored.id, approve: true, number: ""))
@@ -859,6 +881,7 @@ final class MSALMfaSampleModelTests: XCTestCase
             return .approved
         }, authenticate: { _ in await authentication.wait() })
         model.receivePushSessions([session(requiresAppLock: true)])
+        await model.presentationTask?.value
         let prompt = try XCTUnwrap(model.challengePrompt)
 
         let attempt = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
@@ -866,6 +889,7 @@ final class MSALMfaSampleModelTests: XCTestCase
         attempt.cancel()
         authentication.resume(())
         await attempt.value
+        await model.presentationTask?.value
 
         XCTAssertTrue(model.challengePrompt?.session === prompt.session)
     }
@@ -882,6 +906,7 @@ final class MSALMfaSampleModelTests: XCTestCase
             return .approved
         }, notifications: notifications)
         model.receivePushSessions([session(requiresAppLock: true)])
+        await model.presentationTask?.value
         let prompt = try XCTUnwrap(model.challengePrompt)
 
         let attempt = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
@@ -900,6 +925,7 @@ final class MSALMfaSampleModelTests: XCTestCase
         var captured: Bool?
         let model = makeModel(respond: { _, _, config in captured = config.requiresAppLock; return .approved })
         model.receivePushSessions([session()])
+        await model.presentationTask?.value
         let prompt = try XCTUnwrap(model.challengePrompt)
         model.requiresAppLock = true
 
@@ -946,6 +972,7 @@ final class MSALMfaSampleModelTests: XCTestCase
             await approval.value
 
             XCTAssertEqual(decisions, 0)
+            await model.presentationTask?.value
             let restored = try XCTUnwrap(model.challengePrompt)
             XCTAssertTrue(restored.session === original)
             XCTAssertNotEqual(restored.id, first.id)
@@ -972,6 +999,7 @@ final class MSALMfaSampleModelTests: XCTestCase
         }, loadChallenges: { [original] })
         model.requiresAppLock = true
         model.receivePushSessions([original])
+        await model.presentationTask?.value
         let prompt = try XCTUnwrap(model.challengePrompt)
 
         let approval = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
@@ -980,6 +1008,7 @@ final class MSALMfaSampleModelTests: XCTestCase
         XCTAssertNil(model.challengePrompt)
         model.receivePushSessions([original])
         await model.refreshChallenge()
+        await model.presentationTask?.value
         XCTAssertNil(model.challengePrompt)
     }
 
@@ -990,7 +1019,6 @@ final class MSALMfaSampleModelTests: XCTestCase
         notifications: NotificationCenter = NotificationCenter(),
         loadChallenges: @escaping () async throws -> [MSALNativeAuthMFAAuthSession] = { [] },
         handlePush: @escaping @MainActor ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },
-        isActiveSession: @escaping @MainActor (MSALNativeAuthMFAAuthSession) async -> Bool = { _ in false },
         activate: ((MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult)? = nil,
         loadRegistrations: @escaping () async throws -> [MSALNativeAuthMFARegistrationResult] = { [] },
         deleteRegistration: @escaping (String) async throws -> Void = { _ in }
@@ -1001,7 +1029,6 @@ final class MSALMfaSampleModelTests: XCTestCase
             registerForPush: { .init(deviceToken: Data([1]), environment: .sandbox) },
             loadChallenges: loadChallenges,
             handlePush: handlePush,
-            isActiveSession: isActiveSession,
             respond: respond,
             authenticate: authenticate,
             notifications: notifications,
@@ -1017,12 +1044,14 @@ final class MSALMfaSampleModelTests: XCTestCase
         registrationId: String = "registration",
         guid: String = "abcdefab-cdef-abcd-efab-cdefabcdefab",
         numberMatching: Bool = false,
-        requiresAppLock: Bool = false
+        requiresAppLock: Bool = false,
+        activityCheck: @escaping @Sendable (MSALNativeAuthMFAAuthSession) async -> Bool = { _ in true }
     ) -> MSALNativeAuthMFAAuthSession
     {
         MSALNativeAuthMFAAuthSession(
             guid: guid, registrationId: registrationId, accountName: "Account",
-            username: "account@example.test", requiresNumberMatching: numberMatching, requiresAppLock: requiresAppLock
+            username: "account@example.test", requiresNumberMatching: numberMatching, requiresAppLock: requiresAppLock,
+            activityCheck: activityCheck
         )
     }
 
