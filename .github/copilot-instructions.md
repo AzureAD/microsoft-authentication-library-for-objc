@@ -238,10 +238,10 @@ Agents may run builds and tests locally. Prefer `--no-clean` to reuse DerivedDat
 
 ```bash
 ./build.py                                             # all targets (CI only)
-./build.py --no-clean --targets iosFramework           # iOS framework only
-./build.py --no-clean --targets macFramework           # macOS framework only
-./build.py --no-clean --targets visionOSFramework      # visionOS framework
-./build.py --no-clean --no-xcpretty --targets iosFramework  # iOS without xcpretty
+./build.py --no-clean --targets iosFramework                # iOS build + unit tests
+./build.py --no-clean --targets macFramework                # macOS build + unit tests
+./build.py --no-clean --targets visionOSFramework           # visionOS build only
+./build.py --no-clean --no-xcpretty --targets iosFramework  # iOS build + unit tests without xcpretty
 ```
 
 Available targets: `iosFramework`, `macFramework`, `visionOSFramework`, `iosTestApp`, `sampleIosApp`, `sampleIosAppSwift`.
