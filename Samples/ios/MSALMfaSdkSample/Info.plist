@@ -8,12 +8,15 @@
     <string>$(MSAL_MFA_CLIENT_ID)</string>
     <key>MSALMfaEEIDClientId</key>
     <string>$(MSAL_MFA_EEID_CLIENT_ID)</string>
+    <key>MSALMfaRegistrationScheme</key>
+    <string>$(MSAL_MFA_REGISTRATION_SCHEME)</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
             <key>CFBundleURLSchemes</key>
             <array>
                 <string>msauth.$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+                <string>$(MSAL_MFA_REGISTRATION_SCHEME)</string>
             </array>
         </dict>
     </array>

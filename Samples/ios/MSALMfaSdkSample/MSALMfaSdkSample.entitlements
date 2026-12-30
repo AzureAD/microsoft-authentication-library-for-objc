@@ -4,5 +4,11 @@
 <dict>
     <key>aps-environment</key>
     <string>$(MSAL_MFA_APNS_ENVIRONMENT)</string>
+    <key>com.apple.developer.associated-domains</key>
+    <array>
+        <string>applinks:login.microsoftonline.com</string>
+        <string>applinks:login.chinacloudapi.cn</string>
+        <string>applinks:login.microsoftonline.us</string>
+    </array>
 </dict>
 </plist>

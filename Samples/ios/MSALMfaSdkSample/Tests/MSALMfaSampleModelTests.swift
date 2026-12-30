@@ -26,6 +26,7 @@
 //------------------------------------------------------------------------------
 
 import XCTest
+import Combine
 import SwiftUI
 import UIKit
 import LocalAuthentication
@@ -36,6 +37,103 @@ import UserNotifications
 final class MSALMfaSampleModelTests: XCTestCase
 {
     private enum Failure: Error { case detailsLookup }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor
+    func testSimulatedLinkPreservesEncodingAndRejectsInvalidPayloads()
+    {
+        let link = "https://login.microsoftonline.com/authenticatorApp/activateAccount?accountType=mfa&code=a%2Bb&url=https%3A%2F%2Fexample.invalid"
+
+        let received = MSALMfaSampleAccountsView.simulatedLink(Data(link.utf8))
+
+        XCTAssertEqual(received?.absoluteString, link)
+        XCTAssertNil(MSALMfaSampleAccountsView.simulatedLink(Data([0xff])))
+        XCTAssertNil(MSALMfaSampleAccountsView.simulatedLink(Data("phonefactor://activate_account".utf8)))
+        XCTAssertNil(MSALMfaSampleAccountsView.simulatedLink(Data((link + "\n").utf8)))
+    }
+    #endif
+
+    @MainActor
+    func testUniversalLinkRequiresTrustedLoginHostAndMFAActivation() throws
+    {
+        let path = "/authenticatorApp/activateAccount"
+        let fields = "code=fixture&url=https%3A%2F%2Fexample.invalid%2Ffixture"
+        for host in ["login.microsoftonline.com", "login.microsoftonline.us", "login.chinacloudapi.cn"]
+        {
+            let url = try XCTUnwrap(URL(string: "https://\(host)\(path)?accountType=mfa&\(fields)"))
+            XCTAssertTrue(MSALMfaSampleAccountsView.isRegistrationLink(url))
+        }
+
+        let route = "https://login.microsoftonline.com\(path)"
+        for link in ["\(route)?\(fields)", "\(route)?accountType=msa&\(fields)",
+                     "\(route)?accountType=mfa&accountType=mfa&\(fields)",
+                     "https://login.microsoftonline.com.example\(path)?accountType=mfa&\(fields)",
+                     "https://login.microsoftonline.com:8443\(path)?accountType=mfa&\(fields)",
+                     "\(route)/other?accountType=mfa&\(fields)"]
+        {
+            let url = try XCTUnwrap(URL(string: link))
+            XCTAssertFalse(MSALMfaSampleAccountsView.isRegistrationLink(url))
+        }
+    }
+
+    @MainActor
+    func testRegistrationLinkRequiresAnActivationRouteAndUniqueFields() throws
+    {
+        let route = "phonefactor://activate_account"
+        let fields = "code=fixture&url=https%3A%2F%2Fexample.invalid%2Ffixture"
+        let valid = try XCTUnwrap(URL(string: "\(route)?\(fields)"))
+        XCTAssertTrue(MSALMfaSampleAccountsView.isRegistrationLink(valid))
+
+        for link in ["phonefactor://auth?\(fields)", "\(route)?code=fixture", "\(route)?\(fields)&code=other",
+                     "\(route)?\(fields)&url=other", "\(route)?\(fields)#fragment"]
+        {
+            let url = try XCTUnwrap(URL(string: link))
+            XCTAssertFalse(MSALMfaSampleAccountsView.isRegistrationLink(url))
+        }
+    }
+
+    @MainActor
+    func testEmptyRegistrationListRequiresSuccessfulRestore() async
+    {
+        var shouldFail = false
+        let model = makeModel(loadRegistrations: {
+            if shouldFail { throw Failure.detailsLookup }
+            return []
+        })
+        XCTAssertFalse(model.hasRestoredRegistrations)
+
+        await model.restoreRegistrations()
+        XCTAssertTrue(model.hasRestoredRegistrations)
+        XCTAssertTrue(model.registrations.isEmpty)
+
+        shouldFail = true
+        await model.restoreRegistrations()
+        XCTAssertFalse(model.hasRestoredRegistrations)
+        XCTAssertNotNil(model.serviceFailure)
+    }
+
+    @MainActor
+    func testSuccessfulDeletionSupersedesForegroundRestore() async
+    {
+        let saved = result()
+        let restore = Gate<Void>()
+        var suspendRestore = false
+        let model = makeModel(loadRegistrations: {
+            if suspendRestore { await restore.wait() }
+            return [saved]
+        })
+        await model.restoreRegistrations()
+        suspendRestore = true
+        let refresh = Task { await model.restoreRegistrations() }
+        await fulfillment(of: [restore.entered], timeout: 2)
+
+        await model.deleteRegistration(id: saved.registrationId)
+        restore.resume(())
+        await refresh.value
+
+        XCTAssertTrue(model.hasRestoredRegistrations)
+        XCTAssertTrue(model.registrations.isEmpty)
+    }
 
     @MainActor
     private final class Gate<Value: Sendable>
@@ -88,6 +186,43 @@ final class MSALMfaSampleModelTests: XCTestCase
         delegate.select(.legacy)
         XCTAssertTrue(delegate.model === legacy)
         XCTAssertTrue(delegate.model.requiresAppLock)
+    }
+
+    @MainActor
+    func testCancelRefresh_doesNotPublishDuringTeardownOrDiscardPendingChallenge()
+    {
+        let model = makeModel()
+        let challenge = session()
+        model.receivePushSessions([challenge])
+        let controller = MSALMfaSampleChallengeAlertController(model: model, content: AnyView(EmptyView()), onResponse: { _, _, _ in })
+        var published = false
+        let observation = model.objectWillChange.sink { _ in published = true }
+
+        controller.cancelRefresh()
+
+        observation.cancel()
+        XCTAssertFalse(published)
+        XCTAssertTrue(model.challengePrompt?.session === challenge)
+    }
+
+    @MainActor
+    func testCancelAccountsRefresh_defersPublicationAndIgnoresLateResult() async
+    {
+        let discovery = Gate<[MSALNativeAuthMFAAuthSession]>()
+        let model = makeModel(loadChallenges: { await discovery.wait() })
+        let refresh = Task { await model.refreshChallengeFromAccounts() }
+        await fulfillment(of: [discovery.entered], timeout: 2)
+        var published = false
+        let observation = model.objectWillChange.sink { _ in published = true }
+
+        model.cancelAccountsRefresh()
+
+        observation.cancel()
+        XCTAssertFalse(published)
+        discovery.resume([session()])
+        await refresh.value
+        XCTAssertFalse(model.isLoadingChallenge)
+        XCTAssertNil(model.challengePrompt)
     }
 
     @MainActor
@@ -307,6 +442,22 @@ final class MSALMfaSampleModelTests: XCTestCase
         XCTAssertTrue(model.challengePrompt?.session === unrelated)
         model.dismissChallenge()
         XCTAssertNil(model.challengePrompt)
+    }
+
+    @MainActor
+    func testLinkRegistration_blocksScannerUntilActivationCompletes() async
+    {
+        let activation = Gate<MSALNativeAuthMFARegistrationResult>()
+        let model = makeModel(activate: { _ in await activation.wait() })
+
+        let registration = Task { await model.registerQRCode("fixture") }
+        await fulfillment(of: [activation.entered], timeout: 2)
+        XCTAssertFalse(model.canStartRegistration)
+
+        activation.resume(result())
+        let registered = await registration.value
+        XCTAssertTrue(registered)
+        XCTAssertTrue(model.canStartRegistration)
     }
 
     @MainActor
