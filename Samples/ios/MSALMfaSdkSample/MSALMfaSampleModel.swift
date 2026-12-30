@@ -174,6 +174,7 @@ final class MSALMfaSampleModel: ObservableObject
     @Published private(set) var isAcquiringDeletionToken = false
     @Published var requiresAppLock = false
     @Published private var outstandingOperations = 0
+    @Published private var queuedSessions: [MSALNativeAuthMFAAuthSession] = []
 
     var canSwitchClient: Bool
     {
@@ -184,7 +185,6 @@ final class MSALMfaSampleModel: ObservableObject
     private let deleteRegistrationRequest: (String) async throws -> Void
     private var isApplicationActive = false
     private var isAccountsVisible = true
-    private var queuedSessions: [MSALNativeAuthMFAAuthSession] = []
     private(set) var presentationTask: Task<Void, Never>?
     private var receivedSessions: Set<ChallengeKey> = []
     private var submittedSessions: Set<ChallengeKey> = []

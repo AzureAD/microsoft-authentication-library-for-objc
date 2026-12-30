@@ -495,6 +495,26 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
+    func testPresentation_discardingLastInactiveSessionNotifiesClientPicker() async
+    {
+        let check = Gate<Bool>()
+        let model = makeModel()
+        model.receivePushSessions([session(activityCheck: { _ in await check.wait() })])
+        await fulfillment(of: [check.entered], timeout: 2)
+        XCTAssertFalse(model.canSwitchClient)
+        var published = false
+        let observation = model.objectWillChange.sink { _ in published = true }
+
+        check.resume(false)
+        await model.presentationTask?.value
+        observation.cancel()
+
+        XCTAssertTrue(published)
+        XCTAssertTrue(model.canSwitchClient)
+        XCTAssertNil(model.challengePrompt)
+    }
+
+    @MainActor
     func testPresentation_rechecksVisibilityAfterActivityCheckAndSkipsInactiveSession() async
     {
         let check = Gate<Bool>()
