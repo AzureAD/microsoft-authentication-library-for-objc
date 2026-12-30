@@ -27,11 +27,7 @@ final class MFAPlaywright {
         case unexpectedQRCount(count: Int, width: Int, height: Int)
         case missingQRMessage
         case malformedRegistrationURL
-        case unexpectedHTTPSRegistrationLink
         case unexpectedRegistrationScheme
-        case unexpectedRegistrationHost
-        case unexpectedRegistrationPath
-        case unexpectedRegistrationURLComponents
         case invalidPlaywrightAccountConfiguration
         case passwordSubmissionFailed
         case manualSetupFailed
@@ -182,30 +178,8 @@ final class MFAPlaywright {
         guard let url = URL(string: payload, encodingInvalidCharacters: false), url.absoluteString == payload,
               let scheme = url.scheme?.lowercased() else { throw Failure.malformedRegistrationURL }
         // Never include the activation payload in XCTest errors or rewrite it to force a scheme match.
-        guard url.user == nil, url.password == nil, url.fragment == nil,
-              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {
-            throw Failure.unexpectedRegistrationURLComponents
-        }
-        func uniqueValue(_ name: String) -> String? {
-            let values = items.filter { $0.name == name }
-            return values.count == 1 ? values.first?.value : nil
-        }
-        guard uniqueValue("code")?.isEmpty == false, uniqueValue("url")?.isEmpty == false else {
-            throw Failure.unexpectedRegistrationURLComponents
-        }
-        if scheme == "https" {
-            let loginHosts = ["login.microsoftonline.com", "login.microsoftonline.us", "login.chinacloudapi.cn"]
-            guard let host = url.host?.lowercased(), loginHosts.contains(host), url.port == nil || url.port == 443,
-                  url.path(percentEncoded: true).caseInsensitiveCompare("/authenticatorApp/activateAccount") == .orderedSame,
-                  uniqueValue("accountType")?.lowercased() == "mfa" else {
-                throw Failure.unexpectedHTTPSRegistrationLink
-            }
-            return url
-        }
-        guard scheme == "phonefactor" else { throw Failure.unexpectedRegistrationScheme }
-        guard url.host?.lowercased() == "activate_account" else { throw Failure.unexpectedRegistrationHost }
-        guard url.path(percentEncoded: true).isEmpty else { throw Failure.unexpectedRegistrationPath }
-        guard url.port == nil else { throw Failure.unexpectedRegistrationURLComponents }
+        guard scheme == "https" || scheme == "phonefactor" else { throw Failure.unexpectedRegistrationScheme }
+        try MFARegistrationLink.validateRoute(url)
         return url
     }
 

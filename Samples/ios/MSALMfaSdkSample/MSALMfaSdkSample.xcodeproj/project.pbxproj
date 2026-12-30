@@ -17,9 +17,11 @@
 		FA3000000000000000000016 /* MSALMfaSampleCameraScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3000000000000000000029 /* MSALMfaSampleCameraScanner.swift */; };
 		FA3000000000000000000017 /* MSALMfaSamplePushRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA300000000000000000002A /* MSALMfaSamplePushRegistration.swift */; };
 		FA3000000000000000000018 /* MSALMfaSampleAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA300000000000000000002B /* MSALMfaSampleAppDelegate.swift */; };
+		FA3000000000000000000019 /* MFARegistrationLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA300000000000000000002E /* MFARegistrationLink.swift */; };
 		FA3200000000000000000011 /* common/MFAE2ETestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000021 /* common/MFAE2ETestCase.swift */; };
 		FA3200000000000000000017 /* common/MFAAutomationHelperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000028 /* common/MFAAutomationHelperTests.swift */; };
 		FA3200000000000000000018 /* common/MFAPlaywright.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000029 /* common/MFAPlaywright.swift */; };
+		FA3200000000000000000019 /* MFARegistrationLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA300000000000000000002E /* MFARegistrationLink.swift */; };
 		FA3200000000000000000012 /* screens/MFASafariScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000022 /* screens/MFASafariScreen.swift */; };
 		FA3200000000000000000013 /* screens/MFASignInScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000023 /* screens/MFASignInScreen.swift */; };
 		FA3200000000000000000014 /* screens/MFAChallengeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3200000000000000000024 /* screens/MFAChallengeScreen.swift */; };
@@ -205,6 +207,7 @@
 		FA300000000000000000002B /* MSALMfaSampleAppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSALMfaSampleAppDelegate.swift; sourceTree = "<group>"; };
 		FA300000000000000000002C /* MSALMfaSdkSample.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MSALMfaSdkSample.entitlements; sourceTree = "<group>"; };
 		FA300000000000000000002D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		FA300000000000000000002E /* MFARegistrationLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MFARegistrationLink.swift; sourceTree = "<group>"; };
 		FA3200000000000000000021 /* common/MFAE2ETestCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = common/MFAE2ETestCase.swift; sourceTree = "<group>"; };
 		FA3200000000000000000028 /* common/MFAAutomationHelperTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = common/MFAAutomationHelperTests.swift; sourceTree = "<group>"; };
 		FA3200000000000000000029 /* common/MFAPlaywright.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = common/MFAPlaywright.swift; sourceTree = "<group>"; };
@@ -244,6 +247,7 @@
 				FA3000000000000000000021 /* MSALMfaSdkSampleApp.swift */,
 				FA3000000000000000000022 /* MSALMfaSampleModel.swift */,
 				FA3000000000000000000023 /* MSALMfaSampleViews.swift */,
+				FA300000000000000000002E /* MFARegistrationLink.swift */,
 				FA3000000000000000000029 /* MSALMfaSampleCameraScanner.swift */,
 				FA300000000000000000002A /* MSALMfaSamplePushRegistration.swift */,
 				FA300000000000000000002B /* MSALMfaSampleAppDelegate.swift */,
@@ -570,6 +574,7 @@
 				FA3000000000000000000011 /* MSALMfaSdkSampleApp.swift in Sources */,
 				FA3000000000000000000012 /* MSALMfaSampleModel.swift in Sources */,
 				FA3000000000000000000013 /* MSALMfaSampleViews.swift in Sources */,
+				FA3000000000000000000019 /* MFARegistrationLink.swift in Sources */,
 				FA3000000000000000000016 /* MSALMfaSampleCameraScanner.swift in Sources */,
 				FA3000000000000000000017 /* MSALMfaSamplePushRegistration.swift in Sources */,
 				FA3000000000000000000018 /* MSALMfaSampleAppDelegate.swift in Sources */,
@@ -583,6 +588,7 @@
 				FA3200000000000000000011 /* common/MFAE2ETestCase.swift in Sources */,
 				FA3200000000000000000017 /* common/MFAAutomationHelperTests.swift in Sources */,
 				FA3200000000000000000018 /* common/MFAPlaywright.swift in Sources */,
+				FA3200000000000000000019 /* MFARegistrationLink.swift in Sources */,
 				FA3200000000000000000012 /* screens/MFASafariScreen.swift in Sources */,
 				FA3200000000000000000013 /* screens/MFASignInScreen.swift in Sources */,
 				FA3200000000000000000014 /* screens/MFAChallengeScreen.swift in Sources */,

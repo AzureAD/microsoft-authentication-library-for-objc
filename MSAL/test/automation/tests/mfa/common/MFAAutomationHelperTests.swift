@@ -184,7 +184,7 @@ final class MFAAutomationHelperTests: XCTestCase {
     @MainActor
     func testEnrollmentDestinationExcludesIntermediateSignInScreens() {
         let destination = EntraMFAAccountRegistrationTests.enrollmentDestination
-        for label in ["Security info", "Add sign-in method", "Scan the QR code to add your account",
+        for label in ["Security info", "Add sign-in method", "Scan the QR code", "Scan the QR code to add your account",
                       "Keep your account secure", "Let's keep your account secure", "Let\u{2019}s keep your account secure"] {
             XCTAssertTrue(destination.evaluate(with: ["label": label]))
         }

@@ -31,7 +31,8 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     private static let activationCodeLabelPattern = "^Code:[[:space:]]*[0-9]{6,12}$"
     private static let activationScheme = "https"
     private static let activationAddressPrefix = "\(activationScheme)://"
-    private static let qrHeading = "Scan the QR code to add your account"
+    private static let qrHeading = "Scan the QR code"
+    private static let extendedQRHeading = "Scan the QR code to add your account"
     private static let manualHeading = "Enter the following into Microsoft Authenticator"
     private static let pollingInterval: TimeInterval = 0.5
     private static let registrationAlert = "Add account from QR code?"
@@ -245,7 +246,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
     static var enrollmentDestination: NSPredicate {
         let headings = [
             "Security info", "Keep your account secure", "Let's keep your account secure",
-            "Let\u{2019}s keep your account secure", "Set up your account", qrHeading, manualHeading
+            "Let\u{2019}s keep your account secure", "Set up your account", qrHeading, extendedQRHeading, manualHeading
         ]
         return NSPredicate(format: "label BEGINSWITH[c] %@ OR label IN[c] %@", addMethod, headings)
     }

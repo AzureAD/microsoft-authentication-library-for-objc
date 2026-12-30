@@ -282,7 +282,7 @@ struct MSALMfaSampleAccountsView: View
     {
         let scheme = url.scheme?.lowercased()
         let registrationScheme = Bundle.main.object(forInfoDictionaryKey: "MSALMfaRegistrationScheme") as? String
-        guard scheme == "https" || scheme == registrationScheme else
+        guard let scheme, scheme == "https" || scheme == registrationScheme else
         {
             _ = MSALPublicClientApplication.handleMSALResponse(url, sourceApplication: nil)
             return
@@ -294,22 +294,7 @@ struct MSALMfaSampleAccountsView: View
 
     static func isRegistrationLink(_ url: URL) -> Bool
     {
-        guard let host = url.host?.lowercased(), url.user == nil, url.password == nil, url.fragment == nil,
-              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
-        func uniqueValue(_ name: String) -> String?
-        {
-            let values = items.filter { $0.name == name }
-            return values.count == 1 ? values.first?.value : nil
-        }
-        guard uniqueValue("code")?.isEmpty == false, uniqueValue("url")?.isEmpty == false else { return false }
-        if url.scheme?.lowercased() == "https"
-        {
-            let loginHosts = ["login.microsoftonline.com", "login.chinacloudapi.cn", "login.microsoftonline.us"]
-            return loginHosts.contains(host) && (url.port == nil || url.port == 443)
-                && url.path(percentEncoded: true).caseInsensitiveCompare("/authenticatorApp/activateAccount") == .orderedSame
-                && uniqueValue("accountType")?.lowercased() == "mfa"
-        }
-        return host == "activate_account" && url.port == nil && url.path(percentEncoded: true).isEmpty
+        (try? MFARegistrationLink.validateRoute(url)) != nil
     }
 
     private var accountsContent: some View
