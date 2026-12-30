@@ -515,6 +515,48 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
+    func testPresentation_enrollmentDuringActivityCheckRevalidatesBeforeShowingSameGUIDReplacement() async
+    {
+        let check = Gate<Bool>()
+        let original = session(activityCheck: { _ in await check.wait() })
+        let replacement = session(registrationId: original.registrationId, guid: original.guid)
+        let model = makeModel(loadChallenges: { [replacement] })
+        model.receivePushSessions([original])
+        await fulfillment(of: [check.entered], timeout: 2)
+
+        let registered = await model.registerQRCode("replacement")
+        XCTAssertTrue(registered)
+        check.resume(true)
+
+        // The positive result belongs to the previous registration generation.
+        await fulfillment(of: [check.entered], timeout: 2)
+        XCTAssertNil(model.challengePrompt)
+        check.resume(false)
+        await model.presentationTask?.value
+        XCTAssertTrue(model.challengePrompt?.session === replacement)
+    }
+
+    @MainActor
+    func testPresentation_deletionDuringActivityCheckPreservesNextQueuedRequest() async
+    {
+        let check = Gate<Bool>()
+        let original = session(activityCheck: { _ in await check.wait() })
+        let next = session(registrationId: "other", guid: UUID().uuidString)
+        let saved = [result(registrationId: original.registrationId), result(registrationId: next.registrationId)]
+        let model = makeModel(loadRegistrations: { saved })
+        await model.restoreRegistrations()
+        model.receivePushSessions([original, next])
+        await fulfillment(of: [check.entered], timeout: 2)
+
+        await model.deleteRegistration(id: original.registrationId)
+        check.resume(true)
+        await model.presentationTask?.value
+
+        XCTAssertEqual(model.registrations.map(\.id), [next.registrationId])
+        XCTAssertTrue(model.challengePrompt?.session === next)
+    }
+
+    @MainActor
     func testPresentation_rechecksVisibilityAfterActivityCheckAndSkipsInactiveSession() async
     {
         let check = Gate<Bool>()
