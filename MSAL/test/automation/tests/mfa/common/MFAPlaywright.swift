@@ -34,6 +34,7 @@ final class MFAPlaywright {
         case unexpectedRegistrationURLComponents
         case invalidPlaywrightAccountConfiguration
         case passwordSubmissionFailed
+        case manualSetupFailed
         case browserFailed
         case setupFailed(String)
     }
@@ -42,6 +43,7 @@ final class MFAPlaywright {
         enum State: String, Decodable {
             case creatingEnvironment, installingPlaywright, installingChromium, launchingChromium
             case ready, activation, qrImage, qrImageTooLarge, challenge, confirmed, invalidConfiguration, passwordSubmissionFailed, failed
+            case manualSetupFailed
             case invalidPlaywrightPin, environmentCreationFailed, playwrightInstallFailed, chromiumInstallFailed, browserHostStartupFailed
         }
         let state: State
@@ -180,18 +182,22 @@ final class MFAPlaywright {
         guard let url = URL(string: payload, encodingInvalidCharacters: false), url.absoluteString == payload,
               let scheme = url.scheme?.lowercased() else { throw Failure.malformedRegistrationURL }
         // Never include the activation payload in XCTest errors or rewrite it to force a scheme match.
-        guard url.user == nil, url.password == nil, url.fragment == nil else {
+        guard url.user == nil, url.password == nil, url.fragment == nil,
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {
+            throw Failure.unexpectedRegistrationURLComponents
+        }
+        func uniqueValue(_ name: String) -> String? {
+            let values = items.filter { $0.name == name }
+            return values.count == 1 ? values.first?.value : nil
+        }
+        guard uniqueValue("code")?.isEmpty == false, uniqueValue("url")?.isEmpty == false else {
             throw Failure.unexpectedRegistrationURLComponents
         }
         if scheme == "https" {
             let loginHosts = ["login.microsoftonline.com", "login.microsoftonline.us", "login.chinacloudapi.cn"]
             guard let host = url.host?.lowercased(), loginHosts.contains(host), url.port == nil || url.port == 443,
                   url.path(percentEncoded: true).caseInsensitiveCompare("/authenticatorApp/activateAccount") == .orderedSame,
-                  let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {
-                throw Failure.unexpectedHTTPSRegistrationLink
-            }
-            let accountTypes = items.filter { $0.name == "accountType" }
-            guard accountTypes.count == 1, accountTypes.first?.value?.lowercased() == "mfa" else {
+                  uniqueValue("accountType")?.lowercased() == "mfa" else {
                 throw Failure.unexpectedHTTPSRegistrationLink
             }
             return url
@@ -250,6 +256,7 @@ final class MFAPlaywright {
             throw Failure.setupFailed("Check the MSALMfaE2ETests scheme's Prepare MFA browser host action and Python environment.")
         case .invalidConfiguration: throw Failure.invalidPlaywrightAccountConfiguration
         case .passwordSubmissionFailed: throw Failure.passwordSubmissionFailed
+        case .manualSetupFailed: throw Failure.manualSetupFailed
         case .failed: throw Failure.browserFailed
         case .creatingEnvironment, .installingPlaywright, .installingChromium, .launchingChromium,
              .ready, .activation, .qrImage, .challenge, .confirmed: return response

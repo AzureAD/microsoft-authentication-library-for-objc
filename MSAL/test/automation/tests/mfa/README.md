@@ -6,7 +6,9 @@ does not start the browser host or use a configured account.
 
 **Live (opt-in):** Select `MSALMfaE2ETests` only with a dedicated English-language
 iOS simulator and a disposable test account. Registration resets the existing
-Authenticator method and deletion removes it. The live test classes require the
+Authenticator method and deletion removes it. On first registration, the test
+allows notifications for MFA Sample if iOS prompts. It does not change a prior
+denial; enable notifications in Settings before retrying. The live test classes require the
 scheme's `MSAL_MFA_LIVE_TESTS=YES` setting even when selected individually.
 Set `native_auth.eeid_mfa_username` and `native_auth.eeid_mfa_password` in
 `~/aadtests/conf.json` on the Mac. Keep that file private and outside the checkout.

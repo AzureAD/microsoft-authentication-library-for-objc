@@ -295,9 +295,14 @@ final class MSALMfaSampleModel: ObservableObject
         }
     }
 
+    var canStartRegistration: Bool
+    {
+        deletingRegistrationId == nil && !isRegistering
+    }
+
     var canDeleteRegistration: Bool
     {
-        deletingRegistrationId == nil && !isRegistering && !isLoadingChallenge
+        canStartRegistration && !isLoadingChallenge
             && !isRespondingToChallenge && challengePrompt == nil && challengeStatus != .incorrectNumber
     }
 
@@ -836,7 +841,7 @@ final class MSALMfaSampleModel: ObservableObject
 
     func registerQRCode(_ qrCode: String) async -> Bool
     {
-        guard !isRegistering, deletingRegistrationId == nil else { return false }
+        guard canStartRegistration else { return false }
         guard !qrCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else
         {
             validationError = .missingQRCode
@@ -855,7 +860,7 @@ final class MSALMfaSampleModel: ObservableObject
 
     func finishManualEntry(name: String, secret: String) async -> Bool
     {
-        guard !isRegistering, deletingRegistrationId == nil else { return false }
+        guard canStartRegistration else { return false }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else
         {
             validationError = .missingName

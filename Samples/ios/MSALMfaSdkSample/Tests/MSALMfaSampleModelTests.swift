@@ -445,6 +445,22 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
+    func testLinkRegistration_blocksScannerUntilActivationCompletes() async
+    {
+        let activation = Gate<MSALNativeAuthMFARegistrationResult>()
+        let model = makeModel(activate: { _ in await activation.wait() })
+
+        let registration = Task { await model.registerQRCode("fixture") }
+        await fulfillment(of: [activation.entered], timeout: 2)
+        XCTAssertFalse(model.canStartRegistration)
+
+        activation.resume(result())
+        let registered = await registration.value
+        XCTAssertTrue(registered)
+        XCTAssertTrue(model.canStartRegistration)
+    }
+
+    @MainActor
     func testRecoverySnapshot_closesBufferButStillQueuesIncomingSessions() async
     {
         let activation = Gate<MSALNativeAuthMFARegistrationResult>()

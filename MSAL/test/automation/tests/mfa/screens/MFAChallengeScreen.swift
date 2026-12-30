@@ -14,6 +14,7 @@ struct MFAChallengeScreen {
         static let hide = "Hide for 3 seconds"
         static let approve = "Yes"
         static let notificationApp = "MFA Sample"
+        static let allow = "Allow"
         static let notificationBundle = "com.microsoft.azureauthenticator"
         static let notificationBanner = "NotificationShortLookView"
         static let springboard = "com.apple.springboard"
@@ -26,6 +27,32 @@ struct MFAChallengeScreen {
     }
 
     private let sample = XCUIApplication()
+
+    static var notificationPermissionTitle: NSPredicate {
+        let app = Identifier.notificationApp
+        let titles = ["“\(app)”", "\"\(app)\"", app].map { "\($0) Would Like to Send You Notifications" }
+        return NSPredicate(format: "label IN[c] %@", titles)
+    }
+
+    func waitForRegistration(_ registration: XCUIElement) {
+        let springboard = XCUIApplication(bundleIdentifier: Identifier.springboard)
+        let prompt = springboard.alerts.containing(Self.notificationPermissionTitle).firstMatch
+        let timeout = MFAE2ETestCase.Timeout.authentication
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if registration.exists { return }
+            guard prompt.waitForExistence(timeout: MFAE2ETestCase.Timeout.pushDelivery) else { continue }
+            let allow = prompt.buttons[Identifier.allow]
+            guard allow.wait(for: \.isHittable, toEqual: true, timeout: MFAE2ETestCase.Timeout.page) else {
+                XCTFail("The MFA Sample notification prompt did not offer Allow.")
+                return
+            }
+            allow.tap()
+            break
+        }
+        XCTAssertTrue(registration.waitForExistence(timeout: max(0, deadline.timeIntervalSinceNow)),
+                      "The sample did not display a confirmed registration.")
+    }
 
     func launchEnrolledSample() {
         sample.launch()

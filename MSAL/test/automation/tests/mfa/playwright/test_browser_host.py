@@ -19,7 +19,7 @@ from unittest.mock import Mock, patch
 from playwright.sync_api import sync_playwright
 
 from browser_host import (
-    EXPIRED, LOGIN, MAX_QR_BASE64_BYTES, SECURITY, FlowError, PasswordSubmissionError, advance_registration,
+    EXPIRED, LOGIN, MAX_QR_BASE64_BYTES, SECURITY, FlowError, ManualSetupError, PasswordSubmissionError, advance_registration,
     parse_account, read_challenge, registration_details, run_browser, sign_in,
 )
 from host_launcher import SetupError, browser_python, main, remove_owned_socket, serve
@@ -298,6 +298,69 @@ class BrowserHostTests(unittest.TestCase):
         self.page.set_content("<h2>Enter the following into Microsoft Authenticator</h2>")
         with self.assertRaisesRegex(FlowError, "Expected QR enrollment"):
             registration_details(self.page, use_qr=True)
+
+    def test_short_qr_heading_blocks_next_until_manual_link_appears(self):
+        self.page.set_content("""
+            <h2>Scan the QR code</h2>
+            <p>Use the Microsoft Authenticator app to scan the QR code.</p>
+            <button onclick="document.body.textContent = 'Advanced too early'">Next</button>
+            <a hidden href="#" onclick="showDetails(); return false">Can't scan the QR code?</a>
+            <script>
+                setTimeout(() => document.querySelector('a').hidden = false, 250);
+                function showDetails() {
+                    document.body.innerHTML =
+                        '<p>https://mobileappcommunicator.auth.microsoft.com/fixture</p><p>123456</p>';
+                }
+            </script>
+        """)
+
+        response = registration_details(self.page)
+
+        self.assertEqual(response["state"], "activation")
+
+    def test_disabled_next_during_loading_does_not_block_manual_setup(self):
+        self.page.set_content("""
+            <button disabled>Next</button>
+            <script>
+                setTimeout(() => document.body.innerHTML =
+                    '<p>https://mobileappcommunicator.auth.microsoft.com/fixture</p><p>123456</p>', 250);
+            </script>
+        """)
+
+        self.assertEqual(registration_details(self.page)["state"], "activation")
+
+    def test_missing_manual_link_reports_setup_failure(self):
+        self.page.set_default_timeout(1000)
+        self.page.set_content("<h2>Scan the QR code</h2><button>Next</button>")
+
+        with self.assertRaises(ManualSetupError):
+            registration_details(self.page)
+
+    def test_two_headingless_steps_reuse_next_without_advancing_activation(self):
+        self.page.set_content("""
+            <p id="instruction">Install the app</p>
+            <button onclick="advance()">Next</button>
+            <script>
+                let clicks = 0;
+                function advance() {
+                    const instruction = document.querySelector('#instruction');
+                    if (++clicks === 1) {
+                        setTimeout(() => instruction.textContent = 'Open the app', 250);
+                    } else if (clicks === 2 && instruction.textContent === 'Open the app') {
+                        instruction.textContent = 'Enter the following into Microsoft Authenticator';
+                        document.body.insertAdjacentHTML('beforeend',
+                            '<p>https://mobileappcommunicator.auth.microsoft.com/fixture</p><p>123456</p>');
+                    } else {
+                        document.body.textContent = 'Advanced too early';
+                    }
+                }
+            </script>
+        """)
+
+        response = registration_details(self.page)
+
+        self.assertEqual(response["state"], "activation")
+        self.assertEqual(self.page.evaluate("clicks"), 2)
 
     def test_reused_next_waits_for_simulator_registration(self):
         self.page.set_content("""

@@ -81,6 +81,16 @@ final class MFAAutomationHelperTests: XCTestCase {
         }
     }
 
+    func testRegistrationLinksRequireOneNonemptyCodeAndURL() {
+        let routes = ["phonefactor://activate_account?", "https://login.microsoftonline.com/authenticatorApp/activateAccount?accountType=mfa&"]
+        for route in routes {
+            for query in ["code=a", "url=b", "code=&url=b", "code=a&url=", "code&url=b", "code=a&url",
+                          "code=a&url=b&code=a", "code=a&url=b&url=b", "code=a&url=b&code", "code=a&url=b&url="] {
+                XCTAssertThrowsError(try MFAPlaywright.registrationURL(from: route + query))
+            }
+        }
+    }
+
     @MainActor
     func testSafariAddressAcceptsKeyboardDecorations() {
         let host = "login.microsoftonline.com"
@@ -161,6 +171,14 @@ final class MFAAutomationHelperTests: XCTestCase {
         XCTAssertFalse(matches("\(host).example", "Secure", secureIcon: true))
         XCTAssertFalse(matches("Not secure, \(host)", "Secure"))
         XCTAssertFalse(matches("Address", "Secure", secureIcon: true))
+    }
+
+    @MainActor
+    func testNotificationPermissionOnlyMatchesTheSampleNotificationRequest() {
+        let title = MFAChallengeScreen.notificationPermissionTitle
+        XCTAssertTrue(title.evaluate(with: ["label": "“MFA Sample” Would Like to Send You Notifications"]))
+        XCTAssertFalse(title.evaluate(with: ["label": "“Other App” Would Like to Send You Notifications"]))
+        XCTAssertFalse(title.evaluate(with: ["label": "“MFA Sample” Would Like to Access the Camera"]))
     }
 
     @MainActor

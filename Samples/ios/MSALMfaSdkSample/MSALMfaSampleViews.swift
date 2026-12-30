@@ -165,7 +165,7 @@ struct MSALMfaSampleAccountsView: View
                     .accessibilityLabel("Scan QR code")
                     .accessibilityHint("Opens the camera to scan an account QR code.")
                     .accessibilityIdentifier("mfa.openScanner")
-                    .disabled(model.deletingRegistrationId != nil)
+                    .disabled(!model.canStartRegistration)
                 }
                 .padding()
             }

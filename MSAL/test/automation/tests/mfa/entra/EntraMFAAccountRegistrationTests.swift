@@ -166,8 +166,7 @@ final class EntraMFAAccountRegistrationTests: MFAE2ETestCase {
                 try safari.verifyAddress(expectedHosts: [Self.enrollmentHost, Self.loginHost])
                 try enterRegistration(openRegistration(in: safari.app), in: sample)
             }
-            XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: Timeout.authentication),
-                          "The sample did not display a confirmed registration.")
+            challenge.waitForRegistration(rows.firstMatch)
             verifyAccount(rows, username: account.username)
             switch flow {
             case .chromium(let browser), .chromiumQR(let browser):

@@ -30,6 +30,7 @@ MAX_COMMAND_BYTES = 32
 MAX_QR_BASE64_BYTES = 500 * 1024  # Leave room for JSON framing within the 512 KiB response.
 MAX_QR_DIMENSION = 1024
 MAX_NEXT_STEPS = 4
+QR_HEADING = re.compile(r"^Scan the QR code(?: to add your account)?$", re.I)
 APPROVAL = re.compile(r"approve sign[- ]in request|try it out|enter the number shown in the app", re.I)
 EXPIRED = 'The session has expired. Please choose "Back" and try again.'
 CONFIRMATION = re.compile(r"^Authenticator Added$", re.I)
@@ -45,6 +46,10 @@ class FlowError(Exception):
 
 
 class PasswordSubmissionError(FlowError):
+    pass
+
+
+class ManualSetupError(FlowError):
     pass
 
 
@@ -195,15 +200,15 @@ def registration_details(page, *, use_qr=False):
     picker = page.get_by_text(re.compile(r"^(Choose|Select) a method", re.I))
     method = page.get_by_role("button", name=re.compile(r"^(Microsoft Authenticator|Authenticator app)$", re.I))
     show = page.get_by_text("Show QR code", exact=True)
-    manual = page.get_by_text(re.compile(r"scan the QR code\?", re.I))
+    manual = page.get_by_text(re.compile(r"scan\s+the\s+QR\s+code\?", re.I)).filter(visible=True)
     address = page.get_by_text(ADDRESS)
-    qr = page.get_by_text("Scan the QR code to add your account")
+    qr = page.get_by_text(QR_HEADING)
     manual_heading = page.get_by_text("Enter the following into Microsoft Authenticator")
     # The wizard reuses Next across screens. Only advance_registration may click it
     # on the activation screen, after XCUITest has verified the registered account.
     activation = address.or_(manual_heading).or_(qr).or_(manual).filter(visible=True)
     setup = page.locator("body").filter(has_not=activation)
-    next_button = setup.get_by_role("button", name="Next", exact=True)
+    next_button = setup.get_by_role("button", name="Next", exact=True, disabled=False)
     actions = [stay, manual, qr, show, method, picker, next_button, add]
     for _ in range(len(actions) + MAX_NEXT_STEPS):
         action = wait_for_one(address, manual_heading, *actions)
@@ -218,30 +223,40 @@ def registration_details(page, *, use_qr=False):
                 break
             if use_qr and (action is qr or action is manual):
                 return registration_image(page)
-            if action is qr:
-                action = manual
+            if action is qr or action is manual:
+                try:
+                    manual.click()
+                except PlaywrightError as error:
+                    raise ManualSetupError("Could not open manual setup from the QR screen") from error
+                break
             if action is add:
                 reset_existing_method(page)
             if action is next_button:
-                headings = setup.get_by_role("heading").all_inner_texts()
-                next_button.click()
-                actions.remove(next_button)
-                if headings:
-                    previous = page.get_by_role("heading", name=headings[-1].strip(), exact=True)
-                    new_step = setup.filter(has_not=previous).filter(has=page.get_by_role("heading"))
-                    next_button = new_step.get_by_role("button", name="Next", exact=True)
-                    actions.append(next_button)
+                # Some steps reuse the same button and expose only instruction text, not headings.
+                previous = page.locator("body").inner_text()
+                # Activation may replace the setup step between selection and click.
+                try:
+                    next_button.click()
+                except PlaywrightTimeout:
+                    if activation.first.is_visible():
+                        continue
+                    raise
+                page.wait_for_function(
+                    "previous => document.body && document.body.innerText.trim() && document.body.innerText !== previous",
+                    arg=previous, timeout=PAGE_TIMEOUT,
+                )
                 continue
             action.click()
-            if action is manual:
-                break
         actions.remove(action)
     else:
         raise FlowError("Enrollment wizard did not reach manual setup")
 
-    address.wait_for()
     code = page.get_by_text(CODE).filter(visible=True)
-    code.first.wait_for()
+    try:
+        address.wait_for()
+        code.first.wait_for()
+    except PlaywrightError as error:
+        raise ManualSetupError("Manual setup did not expose the activation URL and code") from error
     require_origin(page, SECURITY, LOGIN)
     endpoint = ADDRESS.fullmatch(address.inner_text().strip())
     value = CODE.fullmatch(code.inner_text().strip())
@@ -348,7 +363,12 @@ def run_browser(connection):
     except (FlowError, PlaywrightError, OSError, KeyError, ValueError, TypeError) as error:
         # Playwright diagnostics can include typed values and redirect URLs.
         print(str(error) if isinstance(error, FlowError) else type(error).__name__, flush=True)
-        state = "passwordSubmissionFailed" if isinstance(error, PasswordSubmissionError) else "failed"
+        if isinstance(error, PasswordSubmissionError):
+            state = "passwordSubmissionFailed"
+        elif isinstance(error, ManualSetupError):
+            state = "manualSetupFailed"
+        else:
+            state = "failed"
         send(connection, {"state": state})
 
 
