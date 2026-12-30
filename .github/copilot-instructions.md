@@ -227,6 +227,8 @@ Review the diff against these rules:
 
 The repository uses a Python script `build.py` to manage build and test operations.
 
+Agents may run builds and tests locally. Prefer `--no-clean` to reuse DerivedData between runs. Reserve clean builds for CI or deliberate troubleshooting.
+
 ### Prerequisites
 1. **Submodules:** `git submodule update --init --recursive`
 2. **Xcode:** 15+ (CI uses Xcode 16.2).
@@ -235,11 +237,11 @@ The repository uses a Python script `build.py` to manage build and test operatio
 ### Build Commands
 
 ```bash
-./build.py                                # all targets (CI only)
-./build.py --targets iosFramework         # iOS framework only
-./build.py --targets macFramework         # macOS framework only
-./build.py --targets visionOSFramework    # visionOS framework
-./build.py --no-xcpretty                  # when xcpretty is unavailable
+./build.py                                             # all targets (CI only)
+./build.py --no-clean --targets iosFramework           # iOS framework only
+./build.py --no-clean --targets macFramework           # macOS framework only
+./build.py --no-clean --targets visionOSFramework      # visionOS framework
+./build.py --no-clean --no-xcpretty --targets iosFramework  # iOS without xcpretty
 ```
 
 Available targets: `iosFramework`, `macFramework`, `visionOSFramework`, `iosTestApp`, `sampleIosApp`, `sampleIosAppSwift`.
@@ -247,8 +249,8 @@ Available targets: `iosFramework`, `macFramework`, `visionOSFramework`, `iosTest
 ### Test Commands
 
 ```bash
-./build.py --targets iosFramework   # iOS unit tests
-./build.py --targets macFramework   # macOS unit tests
+./build.py --no-clean --targets iosFramework   # iOS unit tests
+./build.py --no-clean --targets macFramework   # macOS unit tests
 ```
 
 ### Validation Steps (CI)
