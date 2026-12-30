@@ -27,11 +27,21 @@
 
 import Foundation
 
-internal final class MSALNativeAuthSASLegacyGetEndpointsRequest: MSALNativeAuthSASLegacyPhoneAppRequest {
+private extension MSALNativeAuthSASPhoneAppOperation {
+    static let getEndpoints = Self("GetEndpoints")
+}
+
+internal final class MSALNativeAuthSASLegacyGetEndpointsRequest: MSALNativeAuthSASPhoneAppRequest {
     init(
         endpoint: URL,
         makeSessionManager: SessionFactory
     ) throws {
-        try super.init(operation: .getEndpoints, endpoint: endpoint, fields: [], makeSessionManager: makeSessionManager)
+        try super.init(
+            operation: .getEndpoints,
+            endpoint: endpoint,
+            fields: [],
+            route: MSALNativeAuthSASLegacyRoute.phoneApp,
+            makeSessionManager: makeSessionManager
+        )
     }
 }

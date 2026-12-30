@@ -50,15 +50,18 @@ internal struct MSALNativeAuthMFAKeychain: MSALNativeAuthMFAStoring {
     }
 
     private let operations: Operations
+    private let service: String
 
-    init(operations: Operations = .live) {
+    init(operations: Operations = .live, eeidClientId: UUID? = nil) {
         self.operations = operations
+        service = eeidClientId.map { "com.microsoft.msal.mfa.eeid.v1." + $0.uuidString.lowercased() }
+            ?? "com.microsoft.msal.mfa.v1"
     }
 
     private var query: [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "com.microsoft.msal.mfa.v1",
+            kSecAttrService as String: service,
             kSecAttrAccount as String: "registration-state",
             kSecAttrSynchronizable as String: false
         ]

@@ -6,6 +6,7 @@
 * Use one internal result-preparation contract for all authentication schemes, allowing caller-key DPoP results to retain the raw access token without SDK-managed signing.
 * Reject authentication-scheme construction failures consistently in silent and interactive token acquisition.
 * Update IdentityCore to preserve caller-key DPoP Broker cache isolation and return interaction-required when silent acquisition needs an interactive Broker route.
+* Add an experimental EEID SAS client and a Legacy/EEID selector to the iOS MFA sample. Legacy remains the default. The two clients use separate registration and push state. Both can skip the initial challenge lookup for complete enhanced pushes and still submit decisions to SAS.
 * Add host-provided App Lock verification for experimental MFA approvals. Legacy SAS or the app can require fresh verification; denial skips it. The iOS sample supports biometrics or device passcode.
 * Implement the concrete legacy SAS client for experimental MFA enrollment, V2 push-token validation, pending-request discovery, enhanced-push challenges, and approval/denial. Validate service endpoints and XML responses, cache endpoint discovery in memory, and use global activated/previous tokens for legacy polling.
 * Share SAS activation/validation XML parsing across clients. Require activation identity, a valid Base32 secret, and a nonempty validation account name. Reject unexpected SOAP and PhoneApp roots, preserve optional activation routing metadata, and accept absent or empty deprecated group keys in legacy enrollment and discovery.

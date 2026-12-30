@@ -34,15 +34,30 @@
                ReferencedContainer = "container:MSALMfaSdkSample.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FA3200000000000000000002"
+               BuildableName = "MSALMfaE2ETests.xctest"
+               BlueprintName = "MSALMfaE2ETests"
+               ReferencedContainer = "container:MSALMfaSdkSample.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
       buildConfiguration = "Debug"
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
-      shouldUseLaunchSchemeArgsEnv = "YES">
+      shouldUseLaunchSchemeArgsEnv = "NO">
       <Testables>
-         <TestableReference skipped = "NO">
+         <TestableReference
+            skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "FA3100000000000000000002"
@@ -50,6 +65,24 @@
                BlueprintName = "MSALMfaSampleModelTests"
                ReferencedContainer = "container:MSALMfaSdkSample.xcodeproj">
             </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FA3200000000000000000002"
+               BuildableName = "MSALMfaE2ETests.xctest"
+               BlueprintName = "MSALMfaE2ETests"
+               ReferencedContainer = "container:MSALMfaSdkSample.xcodeproj">
+            </BuildableReference>
+            <SkippedTests>
+               <Test
+                  Identifier = "EntraMFAAccountRegistrationTests">
+               </Test>
+               <Test
+                  Identifier = "EntraMFAAuthenticationTests">
+               </Test>
+            </SkippedTests>
          </TestableReference>
       </Testables>
    </TestAction>

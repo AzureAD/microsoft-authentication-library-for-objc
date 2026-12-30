@@ -60,10 +60,10 @@ internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable, Equatable {
     /// Last SAS endpoint associated with enrollment validation or challenge retrieval; also seeds endpoint discovery.
     var endpoint: URL
 
-    /// Server-provided scope used to select a discovered SAS endpoint; initially empty until challenge retrieval.
+    /// Scope supplied by activation or a later challenge to select a discovered SAS endpoint.
     var replicationScope: String
 
-    /// Server-provided SAS routing-header value; empty until supplied by a challenge response.
+    /// SAS routing-header value supplied by activation or a later challenge.
     var routingHint: String
 
     /// Server-provided tenant country code for SAS routing, not a device locale; empty when unavailable.

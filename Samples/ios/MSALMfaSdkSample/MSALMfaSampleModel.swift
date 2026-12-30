@@ -161,6 +161,7 @@ final class MSALMfaSampleModel: ObservableObject
     }
 
     @Published private(set) var registrations: [MSALMfaSampleRegistration] = []
+    @Published private(set) var hasRestoredRegistrations = false
     @Published private(set) var isRegistering = false
     @Published private(set) var validationError: ValidationError?
     @Published private(set) var challengePrompt: ChallengePrompt?
@@ -172,6 +173,12 @@ final class MSALMfaSampleModel: ObservableObject
     @Published private(set) var deletionFailure: String?
     @Published private(set) var isAcquiringDeletionToken = false
     @Published var requiresAppLock = false
+    @Published private var outstandingOperations = 0
+
+    var canSwitchClient: Bool
+    {
+        outstandingOperations == 0 && canDeleteRegistration && queuedSessions.isEmpty && accountsRefresh == nil
+    }
 
     private(set) var registrationRevision = 0
     private let deleteRegistrationRequest: (String) async throws -> Void
@@ -192,7 +199,7 @@ final class MSALMfaSampleModel: ObservableObject
     private let loadRegistrations: () async throws -> [MSALNativeAuthMFARegistrationResult]
     private var activeOperation: UUID?
     private var challengeOperation: UUID?
-    private var accountsRefresh: (id: UUID, task: Task<Void, Never>)?
+    @Published private var accountsRefresh: (id: UUID, task: Task<Void, Never>)?
     private var challengeResponse: (id: UUID, task: Task<Void, Never>)?
     private var deletionChallengeRefresh: (id: UUID, task: Task<Void, Never>)?
     private let waitForDeletionRefresh: @MainActor () async throws -> Void
@@ -265,6 +272,9 @@ final class MSALMfaSampleModel: ObservableObject
     func restoreRegistrations() async
     {
         guard deletingRegistrationId == nil else { return }
+        hasRestoredRegistrations = false
+        outstandingOperations += 1
+        defer { outstandingOperations -= 1 }
         let revision = registrationRevision
         do
         {
@@ -275,6 +285,7 @@ final class MSALMfaSampleModel: ObservableObject
                     source: registrations.first(where: { $0.id == result.registrationId })?.source ?? .qrCode)
             }
             serviceFailure = nil
+            hasRestoredRegistrations = true
         }
         catch
         {
@@ -284,9 +295,14 @@ final class MSALMfaSampleModel: ObservableObject
         }
     }
 
+    var canStartRegistration: Bool
+    {
+        deletingRegistrationId == nil && !isRegistering
+    }
+
     var canDeleteRegistration: Bool
     {
-        deletingRegistrationId == nil && !isRegistering && !isLoadingChallenge
+        canStartRegistration && !isLoadingChallenge
             && !isRespondingToChallenge && challengePrompt == nil && challengeStatus != .incorrectNumber
     }
 
@@ -312,6 +328,8 @@ final class MSALMfaSampleModel: ObservableObject
         {
             try await deleteRegistrationRequest(id)
             registrations.removeAll { $0.id == id }
+            // Deletion invalidates any foreground restore that cleared the ready flag.
+            hasRestoredRegistrations = true
             if challengeStatus != .incorrectNumber { challengeStatus = nil }
         }
         catch is CancellationError
@@ -470,6 +488,8 @@ final class MSALMfaSampleModel: ObservableObject
     func processPush(_ payload: [AnyHashable: Any]) async -> Bool
     {
         guard !Task.isCancelled else { return false }
+        outstandingOperations += 1
+        defer { outstandingOperations -= 1 }
         let generations = registrationGenerations
         let revision = deletionRevision
         do
@@ -640,6 +660,8 @@ final class MSALMfaSampleModel: ObservableObject
     {
         guard canHandleChallenges, !isLoadingChallenge, !isRespondingToChallenge,
               challengePrompt == nil, challengeStatus != .incorrectNumber, !Task.isCancelled else { return }
+        outstandingOperations += 1
+        defer { outstandingOperations -= 1 }
         let operation = UUID()
         let requestedGenerations = registrationGenerations
         challengeOperation = operation
@@ -706,9 +728,15 @@ final class MSALMfaSampleModel: ObservableObject
         presentNextPush()
     }
 
+    func cancelAccountsRefresh()
+    {
+        // SwiftUI can dismantle the controller during a view update. Let the task publish cleanup when it returns.
+        accountsRefresh?.task.cancel()
+    }
+
     func cancelChallengeFlow()
     {
-        accountsRefresh?.task.cancel()
+        cancelAccountsRefresh()
         accountsRefresh = nil
         challengePrompt = nil
         isLoadingChallenge = false
@@ -813,7 +841,7 @@ final class MSALMfaSampleModel: ObservableObject
 
     func registerQRCode(_ qrCode: String) async -> Bool
     {
-        guard !isRegistering, deletingRegistrationId == nil else { return false }
+        guard canStartRegistration else { return false }
         guard !qrCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else
         {
             validationError = .missingQRCode
@@ -832,7 +860,7 @@ final class MSALMfaSampleModel: ObservableObject
 
     func finishManualEntry(name: String, secret: String) async -> Bool
     {
-        guard !isRegistering, deletingRegistrationId == nil else { return false }
+        guard canStartRegistration else { return false }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else
         {
             validationError = .missingName
@@ -869,6 +897,8 @@ final class MSALMfaSampleModel: ObservableObject
     ) async -> Bool
     {
         guard !isRegistering, !Task.isCancelled else { return false }
+        outstandingOperations += 1
+        defer { outstandingOperations -= 1 }
         let operation = UUID()
         registrationRequestSequence += 1
         let requestSequence = registrationRequestSequence

@@ -142,6 +142,7 @@ private final class MSALNativeAuthMFASerializedSASRequestMock: MSALNativeAuthMFA
 final class MSALNativeAuthMFAURLSessionMock: URLSession, @unchecked Sendable {
     struct State: Sendable {
         var statusCode = 204
+        var responseHeaders: [String: String]?
         var responseBody = Data()
         var cancelBeforeTaskCreation = false
         var cancelAfterCompletion = false
@@ -175,7 +176,7 @@ final class MSALNativeAuthMFAURLSessionMock: URLSession, @unchecked Sendable {
         return MSALNativeAuthMFAURLSessionDataTaskMock { [state] in
             state.withValue { $0.events.append("resumed") }
             guard let url = request.url,
-                  let response = HTTPURLResponse(url: url, statusCode: snapshot.statusCode, httpVersion: nil, headerFields: nil) else {
+                  let response = HTTPURLResponse(url: url, statusCode: snapshot.statusCode, httpVersion: nil, headerFields: snapshot.responseHeaders) else {
                 completionHandler(nil, nil, MSALNativeAuthMFAError.Reason.invalidResponse)
                 return
             }

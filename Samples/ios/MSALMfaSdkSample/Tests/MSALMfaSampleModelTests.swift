@@ -26,6 +26,8 @@
 //------------------------------------------------------------------------------
 
 import XCTest
+import Combine
+import SwiftUI
 import UIKit
 import LocalAuthentication
 import UserNotifications
@@ -35,6 +37,103 @@ import UserNotifications
 final class MSALMfaSampleModelTests: XCTestCase
 {
     private enum Failure: Error { case detailsLookup }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor
+    func testSimulatedLinkPreservesEncodingAndRejectsInvalidPayloads()
+    {
+        let link = "https://login.microsoftonline.com/authenticatorApp/activateAccount?accountType=mfa&code=a%2Bb&url=https%3A%2F%2Fexample.invalid"
+
+        let received = MSALMfaSampleAccountsView.simulatedLink(Data(link.utf8))
+
+        XCTAssertEqual(received?.absoluteString, link)
+        XCTAssertNil(MSALMfaSampleAccountsView.simulatedLink(Data([0xff])))
+        XCTAssertNil(MSALMfaSampleAccountsView.simulatedLink(Data("phonefactor://activate_account".utf8)))
+        XCTAssertNil(MSALMfaSampleAccountsView.simulatedLink(Data((link + "\n").utf8)))
+    }
+    #endif
+
+    @MainActor
+    func testUniversalLinkRequiresTrustedLoginHostAndMFAActivation() throws
+    {
+        let path = "/authenticatorApp/activateAccount"
+        let fields = "code=fixture&url=https%3A%2F%2Fexample.invalid%2Ffixture"
+        for host in ["login.microsoftonline.com", "login.microsoftonline.us", "login.chinacloudapi.cn"]
+        {
+            let url = try XCTUnwrap(URL(string: "https://\(host)\(path)?accountType=mfa&\(fields)"))
+            XCTAssertTrue(MSALMfaSampleAccountsView.isRegistrationLink(url))
+        }
+
+        let route = "https://login.microsoftonline.com\(path)"
+        for link in ["\(route)?\(fields)", "\(route)?accountType=msa&\(fields)",
+                     "\(route)?accountType=mfa&accountType=mfa&\(fields)",
+                     "https://login.microsoftonline.com.example\(path)?accountType=mfa&\(fields)",
+                     "https://login.microsoftonline.com:8443\(path)?accountType=mfa&\(fields)",
+                     "\(route)/other?accountType=mfa&\(fields)"]
+        {
+            let url = try XCTUnwrap(URL(string: link))
+            XCTAssertFalse(MSALMfaSampleAccountsView.isRegistrationLink(url))
+        }
+    }
+
+    @MainActor
+    func testRegistrationLinkRequiresAnActivationRouteAndUniqueFields() throws
+    {
+        let route = "phonefactor://activate_account"
+        let fields = "code=fixture&url=https%3A%2F%2Fexample.invalid%2Ffixture"
+        let valid = try XCTUnwrap(URL(string: "\(route)?\(fields)"))
+        XCTAssertTrue(MSALMfaSampleAccountsView.isRegistrationLink(valid))
+
+        for link in ["phonefactor://auth?\(fields)", "\(route)?code=fixture", "\(route)?\(fields)&code=other",
+                     "\(route)?\(fields)&url=other", "\(route)?\(fields)#fragment"]
+        {
+            let url = try XCTUnwrap(URL(string: link))
+            XCTAssertFalse(MSALMfaSampleAccountsView.isRegistrationLink(url))
+        }
+    }
+
+    @MainActor
+    func testEmptyRegistrationListRequiresSuccessfulRestore() async
+    {
+        var shouldFail = false
+        let model = makeModel(loadRegistrations: {
+            if shouldFail { throw Failure.detailsLookup }
+            return []
+        })
+        XCTAssertFalse(model.hasRestoredRegistrations)
+
+        await model.restoreRegistrations()
+        XCTAssertTrue(model.hasRestoredRegistrations)
+        XCTAssertTrue(model.registrations.isEmpty)
+
+        shouldFail = true
+        await model.restoreRegistrations()
+        XCTAssertFalse(model.hasRestoredRegistrations)
+        XCTAssertNotNil(model.serviceFailure)
+    }
+
+    @MainActor
+    func testSuccessfulDeletionSupersedesForegroundRestore() async
+    {
+        let saved = result()
+        let restore = Gate<Void>()
+        var suspendRestore = false
+        let model = makeModel(loadRegistrations: {
+            if suspendRestore { await restore.wait() }
+            return [saved]
+        })
+        await model.restoreRegistrations()
+        suspendRestore = true
+        let refresh = Task { await model.restoreRegistrations() }
+        await fulfillment(of: [restore.entered], timeout: 2)
+
+        await model.deleteRegistration(id: saved.registrationId)
+        restore.resume(())
+        await refresh.value
+
+        XCTAssertTrue(model.hasRestoredRegistrations)
+        XCTAssertTrue(model.registrations.isEmpty)
+    }
 
     @MainActor
     private final class Gate<Value: Sendable>
@@ -59,6 +158,184 @@ final class MSALMfaSampleModelTests: XCTestCase
             continuation = nil
             XCTAssertNotNil(pending)
             pending?.resume(returning: value)
+        }
+    }
+
+    @MainActor
+    func testSwitchClient_isolatesStateAndWaitsForPushDelivery() async
+    {
+        let delegate = MSALMfaSampleAppDelegate(sdk: .shared, eeidClientId: UUID())
+        let gate = Gate<[MSALNativeAuthMFAAuthSession]>()
+        let legacy = makeModel(handlePush: { _ in await gate.wait() })
+        delegate.model = legacy
+        legacy.requiresAppLock = true
+        let push = delegate.pushRegistration
+        let delivery = Task { await legacy.processPush([:]) }
+        await fulfillment(of: [gate.entered], timeout: 2)
+
+        delegate.select(.eeid)
+        XCTAssertEqual(delegate.client, .legacy)
+        gate.resume([])
+        _ = await delivery.value
+        delegate.select(.eeid)
+
+        XCTAssertEqual(delegate.client, .eeid)
+        XCTAssertFalse(delegate.model === legacy)
+        XCTAssertFalse(delegate.pushRegistration === push)
+        XCTAssertFalse(delegate.model.requiresAppLock)
+        delegate.select(.legacy)
+        XCTAssertTrue(delegate.model === legacy)
+        XCTAssertTrue(delegate.model.requiresAppLock)
+    }
+
+    @MainActor
+    func testCancelRefresh_doesNotPublishDuringTeardownOrDiscardPendingChallenge()
+    {
+        let model = makeModel()
+        let challenge = session()
+        model.receivePushSessions([challenge])
+        let controller = MSALMfaSampleChallengeAlertController(model: model, content: AnyView(EmptyView()), onResponse: { _, _, _ in })
+        var published = false
+        let observation = model.objectWillChange.sink { _ in published = true }
+
+        controller.cancelRefresh()
+
+        observation.cancel()
+        XCTAssertFalse(published)
+        XCTAssertTrue(model.challengePrompt?.session === challenge)
+    }
+
+    @MainActor
+    func testCancelAccountsRefresh_defersPublicationAndIgnoresLateResult() async
+    {
+        let discovery = Gate<[MSALNativeAuthMFAAuthSession]>()
+        let model = makeModel(loadChallenges: { await discovery.wait() })
+        let refresh = Task { await model.refreshChallengeFromAccounts() }
+        await fulfillment(of: [discovery.entered], timeout: 2)
+        var published = false
+        let observation = model.objectWillChange.sink { _ in published = true }
+
+        model.cancelAccountsRefresh()
+
+        observation.cancel()
+        XCTAssertFalse(published)
+        discovery.resume([session()])
+        await refresh.value
+        XCTAssertFalse(model.isLoadingChallenge)
+        XCTAssertNil(model.challengePrompt)
+    }
+
+    @MainActor
+    func testActiveRoot_switchingToEEIDRestoresRegistrationsRefreshesAPNsAndPresentsChallenge() async throws
+    {
+        let legacyReady = expectation(description: "Legacy lifecycle ran")
+        let refreshed = expectation(description: "EEID requested an APNs token")
+        let saved = result()
+        let challenge = session()
+        let eeid = makeModel(handlePush: { _ in [challenge] }, loadRegistrations: { [saved] })
+        eeid.setApplicationActive(false)
+        let legacyPush = MSALMfaSamplePushRegistration(isAuthorized: {
+            legacyReady.fulfill()
+            return false
+        })
+        weak var registration: MSALMfaSamplePushRegistration?
+        let eeidPush = MSALMfaSamplePushRegistration(
+            environment: { .sandbox },
+            registerForRemoteNotifications: {
+                registration?.didRegister(deviceToken: Data([1]))
+                refreshed.fulfill()
+            },
+            isAuthorized: { true },
+            updatePushRegistration: { _, _ in }
+        )
+        registration = eeidPush
+        let delegate = MSALMfaSampleAppDelegate(
+            legacy: .init(model: makeModel(), push: legacyPush),
+            eeid: .init(model: eeid, push: eeidPush)
+        )
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: MSALMfaSampleRoot(delegate: delegate, phase: .active))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        await fulfillment(of: [legacyReady], timeout: 2)
+
+        delegate.select(.eeid)
+        await fulfillment(of: [refreshed], timeout: 2)
+
+        XCTAssertTrue(delegate.model === eeid)
+        XCTAssertEqual(eeid.registrations.map(\.id), [saved.registrationId])
+        let handled = await delegate.model.processPush([:])
+        XCTAssertTrue(handled)
+        XCTAssertTrue(eeid.challengePrompt?.session === challenge)
+    }
+
+    @MainActor
+    func testCancelUpdateWait_releasesSelectorAndRoutesLateValidationToOriginalClient() async throws
+    {
+        for origin in [MSALMfaSampleAppDelegate.Client.legacy, .eeid]
+        {
+            let started = expectation(description: "Start succeeded, waiting for validation")
+            let settled = expectation(description: "Active and queued waits settled")
+            let (callbacks, sender) = AsyncStream<Void>.makeStream()
+            defer { sender.finish() }
+            let push = MSALMfaSamplePushRegistration(
+                environment: { .sandbox },
+                updatePushRegistration: { _, _ in
+                    started.fulfill()
+                    for await _ in callbacks { return }
+                    try Task.checkCancellation()
+                }
+            )
+            var deliveries = 0
+            let original = makeModel(handlePush: { _ in
+                deliveries += 1
+                return []
+            })
+            let other = makeModel(handlePush: { _ in
+                XCTFail("Late validation went to the selected client")
+                return []
+            })
+            let source = MSALMfaSampleAppDelegate.ClientState(model: original, push: push)
+            let destination = MSALMfaSampleAppDelegate.ClientState(model: other, push: .init())
+            let delegate = MSALMfaSampleAppDelegate(
+                legacy: origin == .legacy ? source : destination,
+                eeid: origin == .eeid ? source : destination
+            )
+            delegate.select(origin)
+            let next: MSALMfaSampleAppDelegate.Client = origin == .legacy ? .eeid : .legacy
+            let update = try XCTUnwrap(push.didRegister(deviceToken: Data([1])))
+            await fulfillment(of: [started], timeout: 2)
+            let queued = try XCTUnwrap(push.didRegister(deviceToken: Data([2])))
+            Task {
+                await update.value
+                await queued.value
+                settled.fulfill()
+            }
+            delegate.select(next)
+            XCTAssertEqual(delegate.client, origin)
+
+            push.cancelUpdateWait()
+            await fulfillment(of: [settled], timeout: 2)
+            XCTAssertFalse(push.isBusy)
+            XCTAssertNil(push.backgroundFailure)
+            delegate.select(next)
+            XCTAssertEqual(delegate.client, next)
+
+            let legacyURL = "https://mobileappcommunicator.auth.microsoft.com/mac/MobileAppCommunicator.svc"
+            let eeidURL = "mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc?ts=true"
+            let validation = [
+                "type": "validate", "validationScenario": "DeviceTokenChangeV2",
+                "url": origin == .legacy ? legacyURL : eeidURL
+            ]
+            let content = UNMutableNotificationContent()
+            content.userInfo = origin == .legacy ? validation : ["data": validation]
+            let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+            let completed = expectation(description: "Late validation delivered")
+            delegate.processNotification(request) { completed.fulfill() }
+            await fulfillment(of: [completed], timeout: 2)
+            XCTAssertEqual(deliveries, 1)
+            XCTAssertEqual(delegate.client, next)
         }
     }
 
@@ -165,6 +442,22 @@ final class MSALMfaSampleModelTests: XCTestCase
         XCTAssertTrue(model.challengePrompt?.session === unrelated)
         model.dismissChallenge()
         XCTAssertNil(model.challengePrompt)
+    }
+
+    @MainActor
+    func testLinkRegistration_blocksScannerUntilActivationCompletes() async
+    {
+        let activation = Gate<MSALNativeAuthMFARegistrationResult>()
+        let model = makeModel(activate: { _ in await activation.wait() })
+
+        let registration = Task { await model.registerQRCode("fixture") }
+        await fulfillment(of: [activation.entered], timeout: 2)
+        XCTAssertFalse(model.canStartRegistration)
+
+        activation.resume(result())
+        let registered = await registration.value
+        XCTAssertTrue(registered)
+        XCTAssertTrue(model.canStartRegistration)
     }
 
     @MainActor

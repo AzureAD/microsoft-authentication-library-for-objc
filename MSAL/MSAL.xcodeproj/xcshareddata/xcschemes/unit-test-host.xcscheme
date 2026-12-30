@@ -32,6 +32,9 @@
             reference = "container:test/testplan/NativeAuthEndToEndTestPlan.xctestplan"
             default = "YES">
          </TestPlanReference>
+         <TestPlanReference
+            reference = "container:test/testplan/MFA Integration Tests.xctestplan">
+         </TestPlanReference>
       </TestPlans>
       <Testables>
          <TestableReference

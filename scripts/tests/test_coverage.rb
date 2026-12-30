@@ -450,12 +450,18 @@ class CoverageTests < Minitest::Test
     %w[iOS macOS].each do |platform|
       job = jobs.find { |item| item['jobName'] == "Validate_Pull_Request_#{platform}" }
       build = job.fetch('steps').find { |step| step['displayName'] == 'Run Build script & check for Errors' }
-      expected = platform == 'iOS' ? 'iosFramework iosTestApp sampleIosApp sampleIosAppSwift' : 'macFramework'
-      assert_includes build.fetch('inputs')['script'], "./build.py --coverage --targets #{expected}"
+      expected = platform == 'iOS' ? 'iosFramework' : 'macFramework'
+      assert job.fetch('steps').find { |step| step['checkout'] == 'self' }.fetch('clean')
+      assert_match %r{\./build\.py --no-clean --coverage --targets #{expected} 2>}, build.fetch('inputs')['script']
       assert_equal 1, build.fetch('inputs')['script'].scan('./build.py').length
       assert job.fetch('steps').any? { |step| step['template'] == 'templates/coverage-handoff.yml' }
       refute job.fetch('steps').any? { |step| step['task'] == 'PublishCodeCoverageResults@2' }
     end
+    apps = jobs.find { |job| job['jobName'] == 'Validate_iOS_Apps' }
+    assert_empty apps.fetch('dependsOn', [])
+    app_build = apps.fetch('steps').find { |step| step['task'] == 'Bash@3' }
+    assert_equal './build.py --targets iosTestApp sampleIosApp sampleIosAppSwift', app_build.dig('inputs', 'script').strip
+    assert_equal 1, publication.fetch('steps').find { |step| step['checkout'] == 'self' }.fetch('fetchDepth')
     assert_equal %w[Validate_Pull_Request_iOS Validate_Pull_Request_macOS], publication['dependsOn']
     assert_equal 'succeededOrFailed()', publication['condition']
     assert_equal({ 'name' => 'AcesShared', 'os' => 'macOS',

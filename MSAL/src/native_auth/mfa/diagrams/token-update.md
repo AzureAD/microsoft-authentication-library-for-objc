@@ -20,6 +20,7 @@ sequenceDiagram
         SAS-->>SDK: Endpoint map
     end
     SDK->>SDK: Select validated destination and capture live attempt
+    Note over SDK,SAS: Both clients use the replacement token's APNs environment
     SDK->>SAS: PhoneAppStartDeviceTokenChangeV2Request
     SAS-->>SDK: Success
     Note over App,SDK: Caller stays pending with no local validation deadline
@@ -35,7 +36,7 @@ sequenceDiagram
     SDK-->>App: updatePushRegistration succeeds
 ```
 
-Validation can also finish before the start request returns. The manager retains that early result and consumes it after the start succeeds.
+Completion uses the account and token captured at Start, even if a newer APNs observation arrives. Validation can also finish before the start request returns. The manager retains that early result and consumes it after the start succeeds.
 
 ## Validation-push correlation
 
@@ -161,5 +162,5 @@ The manager keeps encoded tokens distinct, including environment-qualified value
 
 - [Device token encoder](../notification/MSALNativeAuthMFADeviceToken.swift) and [validation notification](../notification/MSALNativeAuthSASValidationNotification.swift): local processing, with no SAS request.
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `updateDeviceToken`, `processNotification`, `waitForValidation`, `persistConfirmedTokenChange`.
-- [SAS operations](../network/sas/client/MSALNativeAuthSASClient.swift): `startDeviceTokenChange`, `completeDeviceTokenChange`.
+- [SAS operations](../network/sas/client/shared/MSALNativeAuthSASClient.swift): `startDeviceTokenChange`, `completeDeviceTokenChange`.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): failure recovery and retry, partial persistence, token-update waiting, cancellation, early/duplicate callbacks, and newer-token overlap.
