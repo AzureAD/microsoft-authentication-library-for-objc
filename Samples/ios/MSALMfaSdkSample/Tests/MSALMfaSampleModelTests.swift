@@ -140,10 +140,12 @@ final class MSALMfaSampleModelTests: XCTestCase
     {
         private(set) var entered = XCTestExpectation(description: "Operation suspended")
         private var continuation: CheckedContinuation<Value, Never>?
+        private var earlyResults: [Value] = []
 
         func wait() async -> Value
         {
-            await withCheckedContinuation
+            if !earlyResults.isEmpty { return earlyResults.removeFirst() }
+            return await withCheckedContinuation
             {
                 continuation = $0
                 entered.fulfill()
@@ -155,9 +157,26 @@ final class MSALMfaSampleModelTests: XCTestCase
             let pending = continuation
             continuation = nil
             entered = XCTestExpectation(description: "Operation suspended")
-            XCTAssertNotNil(pending)
-            pending?.resume(returning: value)
+            // XCTest continues after a timeout, even if the operation hasn't reached wait() yet.
+            if let pending { pending.resume(returning: value) }
+            else { earlyResults.append(value) }
         }
+    }
+
+    @MainActor
+    func testGate_resumeBeforeWaitDeliversResultWithoutSuspending() async
+    {
+        let gate = Gate<Bool>()
+        let finished = expectation(description: "Early result delivered")
+        gate.resume(false)
+
+        Task {
+            let result = await gate.wait()
+            XCTAssertFalse(result)
+            finished.fulfill()
+        }
+
+        await fulfillment(of: [finished], timeout: 2)
     }
 
     @MainActor
@@ -757,6 +776,85 @@ final class MSALMfaSampleModelTests: XCTestCase
                 }
             }
         }
+    }
+
+    @MainActor
+    func testCancelledEnrollment_sameGUIDReplacementSurvivesNavigationBeforeConfirmation() async throws
+    {
+        try await verifyReplacementBeforeConfirmation(submitOriginal: false)
+    }
+
+    @MainActor
+    func testCancelledEnrollment_submittedOriginalDoesNotBlockSameGUIDReplacement() async throws
+    {
+        try await verifyReplacementBeforeConfirmation(submitOriginal: true)
+    }
+
+    @MainActor
+    private func verifyReplacementBeforeConfirmation(submitOriginal: Bool) async throws
+    {
+        let activation = Gate<MSALNativeAuthMFARegistrationResult>()
+        let model = makeModel(activate: { _ in await activation.wait() })
+        let original = session()
+        let replacement = session(registrationId: original.registrationId, guid: original.guid)
+        model.receivePushSessions([original])
+        await model.presentationTask?.value
+        let prompt = try XCTUnwrap(model.challengePrompt)
+        XCTAssertTrue(prompt.session === original)
+        if submitOriginal
+        {
+            let decision = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: false, number: ""))
+            await decision.value
+            XCTAssertEqual(model.challengeStatus, .denied)
+        }
+
+        model.setAccountsVisible(false)
+        model.cancelChallengeFlow()
+        let registration = Task { await model.registerQRCode("replacement") }
+        await fulfillment(of: [activation.entered], timeout: 2)
+        model.cancelRegistration()
+        model.setAccountsVisible(true)
+        model.receivePushSessions([original])
+        await model.presentationTask?.value
+        XCTAssertNil(model.challengePrompt)
+
+        model.receivePushSessions([replacement])
+        await model.presentationTask?.value
+        XCTAssertTrue(model.challengePrompt?.session === replacement)
+
+        activation.resume(result())
+        let navigates = await registration.value
+        await model.presentationTask?.value
+        XCTAssertFalse(navigates)
+        XCTAssertTrue(model.challengePrompt?.session === replacement)
+    }
+
+    @MainActor
+    func testLateConfirmation_doesNotOfferAnotherDecisionAfterReplacementTimesOut() async throws
+    {
+        let activation = Gate<MSALNativeAuthMFARegistrationResult>()
+        let replacement = session()
+        let model = makeModel(
+            respond: { _, _, _ in throw URLError(.timedOut) },
+            loadChallenges: { [replacement] },
+            activate: { _ in await activation.wait() }
+        )
+        let registration = Task { await model.registerQRCode("replacement") }
+        await fulfillment(of: [activation.entered], timeout: 2)
+        model.cancelRegistration()
+        model.receivePushSessions([replacement])
+        await model.presentationTask?.value
+        let prompt = try XCTUnwrap(model.challengePrompt)
+        let decision = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: false, number: ""))
+        await decision.value
+
+        activation.resume(result())
+        let navigates = await registration.value
+        await model.refreshChallenge()
+
+        XCTAssertFalse(navigates)
+        XCTAssertNil(model.challengePrompt)
+        XCTAssertEqual(model.challengeStatus, .noPendingChallenge)
     }
 
     @MainActor

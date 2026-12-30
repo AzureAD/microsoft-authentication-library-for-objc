@@ -5929,19 +5929,30 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         provider.state.withValue { $0.result = .success(tokenResult) }
         graph.state.withValue { $0.result = .failure(Failure.httpFailure(statusCode: 500)) }
         let sut = try makeManager()
+        let session = try await issueSession(sut, guid: guid)
+        let savesBeforeDeletion = storage.state.snapshot.saveAttempts.count
+        graph.state.withValue {
+            $0.onSend = {
+                let activeDuringDeletion = await session.isActive
+                XCTAssertFalse(activeDuringDeletion)
+            }
+        }
 
         // Act
         let error = await captureMFAOperationError {
             try await sut.deleteAuthMethod(registrationId: account.phoneAppDetailId, tokenProvider: provider)
         }
+        let activeAfterFailure = await session.isActive
+        withExtendedLifetime(sut) {}
 
         // Assert
+        XCTAssertTrue(activeAfterFailure)
         let failure = try XCTUnwrap(error as? MSALNativeAuthMFAError)
         XCTAssertEqual(failure.reason, .httpFailure(statusCode: 500))
         XCTAssertTrue(failure.isGeneralError)
         XCTAssertFalse(failure.isUserSignedInWithMismatchedAccount)
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
-        XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+        XCTAssertEqual(storage.state.snapshot.saveAttempts.count, savesBeforeDeletion)
         XCTAssertTrue(sas.state.snapshot.invalidatedEndpoints.isEmpty)
     }
 
@@ -6250,6 +6261,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let nestedError = MSALNativeAuthMFAMockState<Error?>(nil)
         graph.state.withValue {
             $0.onSend = {
+                let activeDuringDeletion = await session.isActive
+                XCTAssertFalse(activeDuringDeletion)
                 let error = await captureMFAOperationError { try await sut.respond(authSession: session, action: .deny) }
                 nestedError.withValue { $0 = error }
             }
@@ -6257,8 +6270,11 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
         // Act
         try await sut.deleteAuthMethod(registrationId: account.phoneAppDetailId, tokenProvider: provider)
+        let activeAfterDeletion = await session.isActive
+        withExtendedLifetime(sut) {}
 
         // Assert
+        XCTAssertFalse(activeAfterDeletion)
         XCTAssertEqual((nestedError.snapshot as? MSALNativeAuthMFAError)?.reason, .operationInProgress)
         XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
         XCTAssertEqual(sas.state.snapshot.calls, [

@@ -186,8 +186,9 @@ final class MSALMfaSampleModel: ObservableObject
     private var isApplicationActive = false
     private var isAccountsVisible = true
     private(set) var presentationTask: Task<Void, Never>?
-    private var receivedSessions: Set<ChallengeKey> = []
-    private var submittedSessions: Set<ChallengeKey> = []
+    // A session can arrive before its registration generation is known to the sample.
+    private let presentedSessions = NSHashTable<MSALNativeAuthMFAAuthSession>(options: [.weakMemory, .objectPointerPersonality])
+    private let submittedSessions = NSHashTable<MSALNativeAuthMFAAuthSession>(options: [.weakMemory, .objectPointerPersonality])
     private var registrationGenerations: [String: UUID] = [:]
     private var registrationRequestSequence = 0
     private var confirmedRegistrationRequests: [String: Int] = [:]
@@ -396,7 +397,7 @@ final class MSALMfaSampleModel: ObservableObject
         stopDeletionChallengeRefresh()
         if let prompt = challengePrompt,
            prompt.key.registrationId != deletingRegistrationId,
-           !submittedSessions.contains(prompt.key)
+           !submittedSessions.contains(prompt.session)
         {
             requeuePrompt(prompt)
         }
@@ -538,7 +539,7 @@ final class MSALMfaSampleModel: ObservableObject
 
     private func requeuePrompt(_ prompt: ChallengePrompt)
     {
-        receivedSessions.remove(prompt.key)
+        presentedSessions.remove(prompt.session)
         queuedSessions.removeAll { $0 === prompt.session }
         queuedSessions.insert(prompt.session, at: 0)
     }
@@ -546,8 +547,6 @@ final class MSALMfaSampleModel: ObservableObject
     private func invalidateRegistrationChallenges(_ registrationId: String, preserveSessions: Bool = false)
     {
         registrationGenerations[registrationId] = UUID()
-        receivedSessions = receivedSessions.filter { $0.registrationId != registrationId }
-        submittedSessions = submittedSessions.filter { $0.registrationId != registrationId }
         if !preserveSessions { queuedSessions.removeAll { $0.registrationId == registrationId } }
         if let prompt = challengePrompt, prompt.key.registrationId == registrationId
         {
@@ -575,7 +574,8 @@ final class MSALMfaSampleModel: ObservableObject
                 guard !Task.isCancelled, canPresentPush else { return }
                 guard queuedSessions.first === session, key == challengeKey(session) else { continue }
                 queuedSessions.removeFirst()
-                guard active, !submittedSessions.contains(key), receivedSessions.insert(key).inserted else { continue }
+                guard active, !submittedSessions.contains(session), !presentedSessions.contains(session) else { continue }
+                presentedSessions.add(session)
                 challengeStatus = nil
                 challengePrompt = ChallengePrompt(session: session, key: key)
             }
@@ -633,7 +633,7 @@ final class MSALMfaSampleModel: ObservableObject
             guard challengeOperation == operation, !Task.isCancelled else { return }
             let sessions = retrieved.filter {
                 requestedGenerations[$0.registrationId] == registrationGenerations[$0.registrationId]
-                    && !submittedSessions.contains(challengeKey($0))
+                    && !submittedSessions.contains($0)
             }
             if automatically
             {
@@ -649,7 +649,7 @@ final class MSALMfaSampleModel: ObservableObject
             let key = challengeKey(session)
             queuedSessions.removeAll { $0 === session }
             challengePrompt = ChallengePrompt(session: session, key: key)
-            receivedSessions.insert(key)
+            presentedSessions.add(session)
             receivePushSessions(Array(sessions.dropFirst()))
         }
         catch
@@ -728,7 +728,7 @@ final class MSALMfaSampleModel: ObservableObject
             self.appLockVerifier = verifier
             do
             {
-                self.submittedSessions.insert(prompt.key)
+                self.submittedSessions.add(prompt.session)
                 let result = try await self.respond(
                     prompt.session, approve ? .approve(number: submittedNumber) : .deny,
                     .init(requiresAppLock: requiresAppLock, verifier: verifier)
@@ -751,10 +751,9 @@ final class MSALMfaSampleModel: ObservableObject
             }
             catch _ where verifier.didFail
             {
-                guard self.challengeOperation == operation, prompt.key == self.challengeKey(prompt.session) else { return }
-                self.submittedSessions.remove(prompt.key)
-                self.receivedSessions.remove(prompt.key)
-                self.queuedSessions.insert(prompt.session, at: 0)
+                guard self.challengeOperation == operation else { return }
+                self.submittedSessions.remove(prompt.session)
+                self.requeuePrompt(prompt)
             }
             catch let error as MSALNativeAuthMFAError
             {
