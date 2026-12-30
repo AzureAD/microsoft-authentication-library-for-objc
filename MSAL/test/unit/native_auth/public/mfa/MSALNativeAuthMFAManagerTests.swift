@@ -4950,6 +4950,7 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             let active = await session.isActive
             XCTAssertTrue(active)
             XCTAssertEqual(sas.state.snapshot.calls, calls)
+            withExtendedLifetime(manager) {}
         }
 
         let activeAfterRelease = await session.isActive
