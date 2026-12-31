@@ -478,16 +478,13 @@ public actor MSALNativeAuthMFAManager {
         }
     }
 
-    /// Lets the sample reconcile a buffered push after enrollment without reviving a replaced session.
-    /// This is a snapshot only. `respond` rechecks the session before submitting a decision.
-    @_spi(MFA)
-    public func isActiveSession(_ session: MSALNativeAuthMFAAuthSession) -> Bool {
+    // MARK: - Private
+
+    private func isActiveSession(_ session: MSALNativeAuthMFAAuthSession) -> Bool {
         guard let id = UUID(uuidString: session.guid), let context = sessionContexts[id],
               context.session === session, decisionReservations[id] == nil else { return false }
         return (try? validateSessionContext(context)) != nil
     }
-
-    // MARK: - Private
 
     private func withErrorMapping<Value: Sendable>(
         correlationId: UUID = UUID(),
@@ -1525,7 +1522,10 @@ public actor MSALNativeAuthMFAManager {
             accountName: matchingAccount.name,
             username: matchingAccount.username,
             requiresNumberMatching: challenge.requiresNumberMatching,
-            requiresAppLock: challenge.requiresAppLock
+            requiresAppLock: challenge.requiresAppLock,
+            activityCheck: { [weak self] session in
+                await self?.isActiveSession(session) ?? false
+            }
         )
         guard let accountIndex = updatedState.accounts.firstIndex(where: { $0.phoneAppDetailId == matchingAccount.phoneAppDetailId }) else {
             throw Failure.unknownAccount

@@ -4938,6 +4938,27 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
     }
 
+    func testIsActive_whenManagerReleased_shouldReturnFalseWithoutRetainingManager() async throws {
+        let sas = try XCTUnwrap(self.sas)
+        let session: MSALNativeAuthMFAAuthSession
+        weak var owner: MSALNativeAuthMFAManager?
+        do {
+            let manager = try makeManager()
+            owner = manager
+            session = try await issueSession(manager, guid: guid)
+            let calls = sas.state.snapshot.calls
+            let active = await session.isActive
+            XCTAssertTrue(active)
+            XCTAssertEqual(sas.state.snapshot.calls, calls)
+            withExtendedLifetime(manager) {}
+        }
+
+        let activeAfterRelease = await session.isActive
+
+        XCTAssertNil(owner)
+        XCTAssertFalse(activeAfterRelease)
+    }
+
     func testRespond_whenMixedCaseDeliveryRepeats_shouldShareContextReservationAndCompletion() async throws {
         // Arrange
         let sas = try XCTUnwrap(self.sas)
@@ -4954,6 +4975,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             $0.decision = .success(())
             $0.onDecision = {
                 sas.state.withValue { $0.onDecision = nil }
+                let activeDuringDecision = await original.isActive
+                XCTAssertFalse(activeDuringDecision)
                 let pushError = await captureMFAOperationError { try await sut.handlePushNotification(payload: sas.notificationPayload()) }
                 let decisionError = await captureMFAOperationError { try await sut.respond(authSession: original, action: .deny) }
                 blockedPush.withValue { $0 = pushError }
@@ -4963,8 +4986,10 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
         // Act
         let decision = try await sut.respond(authSession: original, action: .deny)
+        let activeAfterDecision = await original.isActive
 
         // Assert
+        XCTAssertFalse(activeAfterDecision)
         XCTAssertTrue(duplicate.isEmpty)
         XCTAssertEqual(decision, .denied)
         XCTAssertTrue((blockedPush.snapshot as? MSALNativeAuthMFAError)?.isInvalidChallenge == true)
@@ -5005,9 +5030,11 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
             let reconstructed = MSALNativeAuthMFAAuthSession(
                 guid: guid, registrationId: try XCTUnwrap(original).registrationId,
                 accountName: try XCTUnwrap(original).accountName, username: try XCTUnwrap(original).username,
-                requiresNumberMatching: false
+                requiresNumberMatching: false, activityCheck: { _ in false }
             )
             clock.withValue { $0 = Date(timeIntervalSince1970: 100) }
+            let activeAtExpiration = await original?.isActive
+            XCTAssertEqual(activeAtExpiration, false)
             sas.state.withValue {
                 $0.notification = .success(nil)
                 $0.discoveries = [.success(nil)]
@@ -5182,7 +5209,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let original = try XCTUnwrap(issuedSessions.first)
         let reconstructed = MSALNativeAuthMFAAuthSession(
             guid: original.guid, registrationId: original.registrationId,
-            accountName: original.accountName, username: original.username, requiresNumberMatching: original.requiresNumberMatching
+            accountName: original.accountName, username: original.username, requiresNumberMatching: original.requiresNumberMatching,
+            activityCheck: { _ in false }
         )
         let callCount = sas.state.snapshot.calls.count
 
@@ -5901,19 +5929,30 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         provider.state.withValue { $0.result = .success(tokenResult) }
         graph.state.withValue { $0.result = .failure(Failure.httpFailure(statusCode: 500)) }
         let sut = try makeManager()
+        let session = try await issueSession(sut, guid: guid)
+        let savesBeforeDeletion = storage.state.snapshot.saveAttempts.count
+        graph.state.withValue {
+            $0.onSend = {
+                let activeDuringDeletion = await session.isActive
+                XCTAssertFalse(activeDuringDeletion)
+            }
+        }
 
         // Act
         let error = await captureMFAOperationError {
             try await sut.deleteAuthMethod(registrationId: account.phoneAppDetailId, tokenProvider: provider)
         }
+        let activeAfterFailure = await session.isActive
+        withExtendedLifetime(sut) {}
 
         // Assert
+        XCTAssertTrue(activeAfterFailure)
         let failure = try XCTUnwrap(error as? MSALNativeAuthMFAError)
         XCTAssertEqual(failure.reason, .httpFailure(statusCode: 500))
         XCTAssertTrue(failure.isGeneralError)
         XCTAssertFalse(failure.isUserSignedInWithMismatchedAccount)
         XCTAssertEqual(storage.state.snapshot.stored.accounts.map(\.phoneAppDetailId), [account.phoneAppDetailId])
-        XCTAssertTrue(storage.state.snapshot.saveAttempts.isEmpty)
+        XCTAssertEqual(storage.state.snapshot.saveAttempts.count, savesBeforeDeletion)
         XCTAssertTrue(sas.state.snapshot.invalidatedEndpoints.isEmpty)
     }
 
@@ -6222,6 +6261,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         let nestedError = MSALNativeAuthMFAMockState<Error?>(nil)
         graph.state.withValue {
             $0.onSend = {
+                let activeDuringDeletion = await session.isActive
+                XCTAssertFalse(activeDuringDeletion)
                 let error = await captureMFAOperationError { try await sut.respond(authSession: session, action: .deny) }
                 nestedError.withValue { $0 = error }
             }
@@ -6229,8 +6270,11 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
 
         // Act
         try await sut.deleteAuthMethod(registrationId: account.phoneAppDetailId, tokenProvider: provider)
+        let activeAfterDeletion = await session.isActive
+        withExtendedLifetime(sut) {}
 
         // Assert
+        XCTAssertFalse(activeAfterDeletion)
         XCTAssertEqual((nestedError.snapshot as? MSALNativeAuthMFAError)?.reason, .operationInProgress)
         XCTAssertTrue(storage.state.snapshot.stored.accounts.isEmpty)
         XCTAssertEqual(sas.state.snapshot.calls, [
@@ -8740,8 +8784,8 @@ final class MSALNativeAuthMFAManagerTests: XCTestCase {
         }
         let replacement = try await sut.handlePushNotification(payload: sas.notificationPayload())
         let currentSession = try XCTUnwrap(replacement.first)
-        let oldIsActive = await sut.isActiveSession(oldSession)
-        let currentIsActive = await sut.isActiveSession(currentSession)
+        let oldIsActive = await oldSession.isActive
+        let currentIsActive = await currentSession.isActive
 
         // Assert
         XCTAssertEqual((error as? MSALNativeAuthMFAError)?.reason, .invalidSession)

@@ -60,9 +60,21 @@ public final class MSALNativeAuthMFAAuthSession: Sendable {
     /// Denial does not require App Lock. The host may additionally require it for all approvals.
     public let requiresAppLock: Bool
 
+    /// Whether the issuing manager still considers this session active locally.
+    /// Check before presenting a queued request. This returns false if the manager is gone, the registration
+    /// was replaced or deleted, the session expired or completed, or a decision is in progress.
+    /// This snapshot makes no network request and does not reserve the session. `respond` checks again,
+    /// and the service can still reject the decision.
+    public var isActive: Bool {
+        get async { await activityCheck(self) }
+    }
+
+    private let activityCheck: @Sendable (MSALNativeAuthMFAAuthSession) async -> Bool
+
     internal init(
         guid: String, registrationId: String, accountName: String, username: String, requiresNumberMatching: Bool,
-        requiresAppLock: Bool = false
+        requiresAppLock: Bool = false,
+        activityCheck: @escaping @Sendable (MSALNativeAuthMFAAuthSession) async -> Bool
     ) {
         self.guid = guid
         self.registrationId = registrationId
@@ -70,5 +82,6 @@ public final class MSALNativeAuthMFAAuthSession: Sendable {
         self.username = username
         self.requiresNumberMatching = requiresNumberMatching
         self.requiresAppLock = requiresAppLock
+        self.activityCheck = activityCheck
     }
 }
